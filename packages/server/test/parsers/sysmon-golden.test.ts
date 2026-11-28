@@ -17,6 +17,7 @@ import { createDetector } from '../../src/detection/index.js';
 import { parseConcatenatedJson } from '../../src/detection/json-stream.js';
 import {
   evaluateRegression,
+  PROCESS_CREATION_FOLDER,
   readExpectedMatches,
   REGRESSION_DIR,
 } from '../../src/detection/regression.js';
@@ -153,27 +154,29 @@ describe('golden: SigmaHQ regression samples through parse → detect (sysmon pa
   });
 
   it('gives every file at least the matches its info.yml expects', () => {
-    const byFile = new Map<string, { matched: number; events: number; ruleName: string }>();
+    const byFile = new Map<string, { matched: number; events: number }>();
     samples.forEach((sample, i) => {
-      const file = byFile.get(sample.path) ?? { matched: 0, events: 0, ruleName: sample.ruleName };
+      const file = byFile.get(sample.path) ?? { matched: 0, events: 0 };
       file.events += 1;
       if (nested.verdicts[i]?.detected) file.matched += 1;
       byFile.set(sample.path, file);
     });
     const failing = [...byFile].filter(
-      ([, file]) =>
-        file.matched < Math.min(readExpectedMatches(rulesDir, file.ruleName), file.events),
+      ([path, file]) => file.matched < Math.min(readExpectedMatches(rulesDir, path), file.events),
     );
     expect(failing.map(([path]) => path)).toEqual([]);
   });
 
   it('reaches the same verdict as evaluating Event.EventData directly (S2)', async () => {
     const { loadRuleSet } = await import('../../src/detection/index.js');
-    const direct = evaluateRegression(loadRuleSet(rulesDir), rulesDir).map((r) => ({
-      key: `${r.sample.path}#${r.sample.index}`,
-      detected: r.passed,
-    }));
-    expect(nested.verdicts).toEqual(direct);
+    const ruleSet = loadRuleSet(rulesDir);
+    const verdicts = (direct: boolean) =>
+      evaluateRegression(ruleSet, rulesDir, { folder: PROCESS_CREATION_FOLDER, direct }).map(
+        (r) => ({ key: `${r.sample.path}#${r.sample.index}`, detected: r.passed }),
+      );
+    expect(nested.verdicts).toEqual(verdicts(true));
+    // And as the windows_event parser (S13), which the rules report uses.
+    expect(nested.verdicts).toEqual(verdicts(false));
   });
 
   it('reaches the same verdict for the flat shape', () => {

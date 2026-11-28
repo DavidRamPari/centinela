@@ -6,7 +6,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { loadRuleSet } from '../index.js';
-import { evaluateRegression, summarizeRegressionFiles } from '../regression.js';
+import {
+  evaluateRegression,
+  summarizeRegressionFiles,
+  summarizeRegressionFolders,
+} from '../regression.js';
 import { buildRulesReport, reportSummary } from '../report.js';
 import { readSigmaCommit } from '../rules/loader.js';
 import { parseReportArgs, REPORT_USAGE, type ReportArgs } from './args.js';
@@ -26,11 +30,13 @@ function main(argv: string[]): number {
   try {
     const ruleSet = loadRuleSet(args.rulesDir);
     const regression = evaluateRegression(ruleSet, args.rulesDir);
+    const regressionFiles = summarizeRegressionFiles(regression, args.rulesDir);
     const input = {
       ruleSet,
       sigmaCommit: readSigmaCommit(args.rulesDir),
       regression,
-      regressionFiles: summarizeRegressionFiles(regression, args.rulesDir),
+      regressionFiles,
+      regressionFolders: summarizeRegressionFolders(regressionFiles),
     };
     process.stdout.write(`npm run rules:report\n${reportSummary(input)}\n`);
     mkdirSync(dirname(args.out), { recursive: true });

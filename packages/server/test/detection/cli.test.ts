@@ -30,11 +30,14 @@ describe('npm run rules:report', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('npm run rules:report');
     expect(result.stdout).toMatch(/sigma\/windows\/process_creation\s+1193 files/);
-    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/1231/);
+    expect(result.stdout).toMatch(/sigma\/windows\/builtin\/security\s+146 files/);
+    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/2409/);
+    expect(result.stdout).toMatch(/sigma\/windows\/registry\/registry_set\s+43\/43\s+files/);
     const report = readFileSync(join(scratch, 'report.md'), 'utf8');
     expect(report).toContain('# Rules report');
     expect(report).toContain('## Skipped rules by reason');
     expect(report).toContain('## SigmaHQ regression samples');
+    expect(report).toContain('| `sigma/windows/powershell/powershell_script` | 65 |');
     expect(report).toContain('`centinela-ssh-bruteforce-success` | temporal_ordered');
   }, 120_000);
 
