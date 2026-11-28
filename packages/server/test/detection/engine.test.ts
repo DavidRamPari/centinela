@@ -213,3 +213,45 @@ describe('createDetector', () => {
     expect(() => detector.process(sudoEvent(0))).toThrow();
   });
 });
+
+describe('shared predicates across events (S13-15)', () => {
+  // Both rules share the selection, so it is evaluated once per event and its result
+  // memoized. The engine reuses one memo for every event: a result computed for one event
+  // must not answer for the next. The second event passes the prefilter (its Image is the
+  // literal the rules require) but not the selection (its command line differs).
+  const shared = { 'Image|endswith': '\\whoami.exe', 'CommandLine|contains': '/priv' };
+  const memoRuleSet = ruleSetFrom({
+    'centinela/windows/a.yml': sigmaRule({
+      name: 'whoami-a',
+      logsource: { product: 'windows', category: 'process_creation' },
+      detection: { s: shared, condition: 's' },
+    }),
+    'centinela/windows/b.yml': sigmaRule({
+      name: 'whoami-b',
+      logsource: { product: 'windows', category: 'process_creation' },
+      detection: { s: shared, f: { User: 'ANDES\\j.mamani' }, condition: 's and not f' },
+    }),
+  });
+  const whoami = (ts: string, commandLine: string) =>
+    makeEvent({
+      ts,
+      logsources: [{ product: 'windows', category: 'process_creation' }],
+      fields: {
+        Image: 'C:\\Windows\\System32\\whoami.exe',
+        CommandLine: commandLine,
+        User: 'ANDES\\m.condori',
+      },
+    });
+
+  it('evaluates the shared selection again for every event', () => {
+    const engine = createEngine(memoRuleSet);
+    const titles = (ts: string, commandLine: string) =>
+      engine
+        .process(whoami(ts, commandLine))
+        .map((c) => c.rule.title)
+        .sort();
+    expect(titles(at(0), 'whoami /priv')).toEqual(['Test rule whoami-a', 'Test rule whoami-b']);
+    expect(titles(at(1), 'whoami /all')).toEqual([]);
+    expect(titles(at(2), 'whoami /priv')).toHaveLength(2);
+  });
+});
