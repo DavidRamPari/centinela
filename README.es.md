@@ -120,7 +120,7 @@ npm run dev                            # API en :3000 (modo watch), panel en htt
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint y revisión de Prettier · `tsc` en cada paquete · Prettier con escritura |
 | `npm run db:migrate` | aplica las migraciones pendientes a `DATABASE_URL` |
 | `npm run demo [-- --reset]` | genera, ingiere y detecta el conjunto de demostración, y lo contrasta con la verdad de referencia |
-| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`) |
+| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | escribe los logs de demostración y `ground-truth.json` (por defecto en `samples/`) |
 | `npm run rules:report` · `npm run bench` | informe de carga de reglas ([docs/rules-report.md](docs/rules-report.md)) · benchmark del motor |
 | `npm run content:validate` | pasa cada caso de prueba del paquete de contenido por el motor y escribe el informe |

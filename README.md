@@ -120,7 +120,7 @@ npm run dev                            # API on :3000 (watch mode), dashboard on
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint and Prettier check · `tsc` for every package · Prettier write |
 | `npm run db:migrate` | apply pending migrations to `DATABASE_URL` |
 | `npm run demo [-- --reset]` | generate, ingest and detect the demo data set, then check it against the ground truth |
-| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`) |
+| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | write the demo logs and `ground-truth.json` (default `samples/`) |
 | `npm run rules:report` · `npm run bench` | rule loading report ([docs/rules-report.md](docs/rules-report.md)) · engine benchmark |
 | `npm run content:validate` | run every content-pack fixture through the engine and write the report |
