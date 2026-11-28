@@ -1,24 +1,25 @@
 /**
- * Windows detection (S5): Centinela's own Windows rules on hand-built Sysmon lines, and
- * loggen's Windows data through the sysmon parser and the detector. Every Windows scenario
- * must raise its expected rules, and the workstations' background traffic must raise no
- * alert at all, at any level (S2's scenario test covers high and critical for every host).
+ * Windows detection (S5, S13): Centinela's own Windows rules on hand-built Sysmon lines,
+ * and loggen's Windows data (Sysmon through the sysmon parser, the Security log through
+ * the windows_event parser) through the detector. Every Windows scenario must raise its
+ * expected rules, and the workstations' background traffic must raise no alert at all, at
+ * any level (S2's scenario test covers high and critical for every host).
  */
 import { join } from 'node:path';
 import type { NormalizedEvent } from '@centinela/shared';
 import { describe, expect, it } from 'vitest';
 import { FILE_SOURCES, generate, type GeneratedLine } from '../../../loggen/src/index.js';
 import { createDetector, loadRuleSet } from '../../src/detection/index.js';
-import { sysmonParser } from '../../src/parsers/windows/index.js';
+import { sysmonParser, windowsEventParser } from '../../src/parsers/windows/index.js';
 import { repoRoot } from '../../src/paths.js';
 import type { AlertCandidate } from '../../src/pipeline/types.js';
 
 const rulesDir = join(repoRoot, 'rules');
 const RECEIVED_AT = new Date('2026-10-26T00:00:00Z');
 
-function toEvent(line: string, id: number): NormalizedEvent {
-  const parsed = sysmonParser.parse(line, {
-    source: 'sysmon',
+function toEvent(line: string, id: number, parser = sysmonParser): NormalizedEvent {
+  const parsed = parser.parse(line, {
+    source: parser.source,
     host: 'unknown',
     receivedAt: RECEIVED_AT,
     timezone: 'UTC',
@@ -179,8 +180,15 @@ describe('loggen Windows data through the sysmon parser and the detector', () =>
       startMs: Date.parse('2026-10-20T00:00:00Z'),
       small,
     });
-    const lines = result.lines.filter((l) => FILE_SOURCES[l.file] === 'sysmon');
-    const events = lines.map((line, i) => ({ line, event: toEvent(line.text, i) }));
+    const lines = result.lines.filter((l) => l.host.startsWith('ws-'));
+    const events = lines.map((line, i) => ({
+      line,
+      event: toEvent(
+        line.text,
+        i,
+        FILE_SOURCES[line.file] === 'sysmon' ? sysmonParser : windowsEventParser,
+      ),
+    }));
     events.sort((a, b) => Date.parse(a.event.ts) - Date.parse(b.event.ts));
     const detector = createDetector({ rulesDir });
     const hits: Array<{ line: GeneratedLine; rule: string; level: string }> = [];
@@ -202,7 +210,7 @@ describe('loggen Windows data through the sysmon parser and the detector', () =>
   ])('%s sample: every Windows scenario fires its expected rules', (_label, small) => {
     const { result, hits } = windowsRun(small);
     const windows = result.groundTruth.scenarios.filter((s) => s.host.startsWith('ws-'));
-    expect(windows).toHaveLength(8);
+    expect(windows).toHaveLength(12);
     const missing = windows.flatMap((truth) =>
       truth.expected
         .filter((rule) => !hits.some((h) => h.line.scenario === truth.id && h.rule === rule))
@@ -213,10 +221,61 @@ describe('loggen Windows data through the sysmon parser and the detector', () =>
 
   it('background traffic of the workstations fires no rule at any level', () => {
     const { lines, hits } = windowsRun(false);
-    expect(lines.filter((l) => l.scenario === null).length).toBeGreaterThan(2000);
-    const background = hits
-      .filter((h) => h.line.scenario === null)
-      .map((h) => `${h.level} ${h.rule}`);
-    expect(background).toEqual([]);
+    const background = lines.filter((l) => l.scenario === null);
+    expect(background.filter((l) => l.file === 'sysmon').length).toBeGreaterThan(2000);
+    expect(background.filter((l) => l.file === 'security').length).toBeGreaterThan(500);
+    const fired = hits.filter((h) => h.line.scenario === null).map((h) => `${h.level} ${h.rule}`);
+    expect(fired).toEqual([]);
+  });
+
+  it('the background processes, logged as Security event 4688 instead, fire no rule either', () => {
+    // The workstations do not audit process creation; this rewrites each background
+    // process start as the 4688 Windows would log, with the field names it has.
+    const { lines } = windowsRun(false);
+    const starts = lines
+      .filter((l) => l.scenario === null && l.file === 'sysmon')
+      .map((l) => toEvent(l.text, 0))
+      .filter((event) => event.action === 'process_start');
+    expect(starts.length).toBeGreaterThan(500);
+    const detector = createDetector({ rulesDir });
+    const fired: string[] = [];
+    starts.forEach((event, i) => {
+      const [domain, name] = String(event.fields.User).split('\\');
+      const security = JSON.stringify({
+        Event: {
+          System: {
+            Provider: { '#attributes': { Name: 'Microsoft-Windows-Security-Auditing' } },
+            EventID: 4688,
+            Keywords: '0x8020000000000000',
+            TimeCreated: { '#attributes': { SystemTime: event.ts } },
+            Channel: 'Security',
+            Computer: event.host,
+          },
+          EventData: {
+            SubjectUserSid: 'S-1-5-18',
+            SubjectUserName: `${event.host.toUpperCase()}$`,
+            SubjectDomainName: 'ANDES',
+            SubjectLogonId: '0x3e7',
+            NewProcessId: `0x${Number(event.fields.ProcessId).toString(16)}`,
+            NewProcessName: event.fields.Image,
+            TokenElevationType: '%%1938',
+            ProcessId: `0x${Number(event.fields.ParentProcessId).toString(16)}`,
+            CommandLine: event.fields.CommandLine,
+            TargetUserSid: 'S-1-0-0',
+            TargetUserName: name ?? '-',
+            TargetDomainName: domain ?? '-',
+            TargetLogonId: event.fields.LogonId,
+            ParentProcessName: event.fields.ParentImage,
+            MandatoryLabel: 'S-1-16-8192',
+          },
+        },
+      });
+      const parsed = toEvent(security, i, windowsEventParser);
+      expect(parsed.logsources[0]).toEqual({ product: 'windows', category: 'process_creation' });
+      for (const candidate of detector.process(parsed)) {
+        fired.push(`${candidate.rule.level} ${ruleNames.get(candidate.rule.id) ?? ''}`);
+      }
+    });
+    expect(fired).toEqual([]);
   });
 });

@@ -132,8 +132,9 @@ describe('Windows scenarios', () => {
     }
   });
 
-  it('happens during Lima working hours', () => {
-    for (const truth of result.groundTruth.scenarios.filter((s) => s.host.startsWith('ws-'))) {
+  it('happens during Lima working hours, while the user is at the workstation', () => {
+    const ids = new Set(WINDOWS_SCENARIOS.map((s) => s.id));
+    for (const truth of result.groundTruth.scenarios.filter((s) => ids.has(s.id))) {
       const limaHour = (new Date(truth.start).getUTCHours() + 24 - 5) % 24;
       expect(limaHour, truth.id).toBeGreaterThanOrEqual(9);
       expect(limaHour, truth.id).toBeLessThan(18);
