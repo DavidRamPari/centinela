@@ -32,6 +32,7 @@ const DEFAULT_HOST: Readonly<Record<SourceType, string>> = {
   nginx_access: 'web-01',
   apache_access: 'intranet-01',
   sysmon: 'ws-0142',
+  windows_event: 'ws-0142',
 };
 
 export default function IngestPage() {

@@ -333,7 +333,7 @@ describe('ingest v2', () => {
       ['a regex', ['web-(01|02)']],
       ['a star in the middle', ['web-*-01']],
       ['a space', ['web 01']],
-      ['an unknown source', { sources: ['windows_event'] }],
+      ['an unknown source', { sources: ['evtx'] }],
       ['a pattern that is too long', ['a'.repeat(300)]],
       ['too many hosts', Array.from({ length: 101 }, (_, i) => `h${i}`)],
     ])('refuses a scope with %s', async (_name, scope) => {

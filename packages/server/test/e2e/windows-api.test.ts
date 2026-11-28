@@ -81,7 +81,10 @@ describe('Sysmon through the HTTP API', () => {
       host: 'ws-0142',
       category: 'process',
       user: 'm.condori',
-      logsources: [{ product: 'windows', category: 'process_creation' }],
+      logsources: [
+        { product: 'windows', category: 'process_creation' },
+        { product: 'windows', service: 'sysmon' },
+      ],
     });
     expect(word?.fields.Image).toBe(
       'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',

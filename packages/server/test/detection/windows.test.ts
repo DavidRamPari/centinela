@@ -9,7 +9,7 @@ import type { NormalizedEvent } from '@centinela/shared';
 import { describe, expect, it } from 'vitest';
 import { FILE_SOURCES, generate, type GeneratedLine } from '../../../loggen/src/index.js';
 import { createDetector, loadRuleSet } from '../../src/detection/index.js';
-import { sysmonParser } from '../../src/parsers/sysmon/index.js';
+import { sysmonParser } from '../../src/parsers/windows/index.js';
 import { repoRoot } from '../../src/paths.js';
 import type { AlertCandidate } from '../../src/pipeline/types.js';
 

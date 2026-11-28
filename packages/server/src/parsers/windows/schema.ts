@@ -1,10 +1,14 @@
 /**
- * The two JSON shapes a Sysmon line may take (ARCHITECTURE §4.4), validated with zod:
+ * The three JSON shapes a Windows event may take (ARCHITECTURE §4.4), validated with zod:
  *
  * - nested, as Windows event exports and SigmaHQ's regression samples write it:
- *   `{"Event": {"System": {"EventID": 1, "Computer": "...", "TimeCreated":
- *   {"#attributes": {"SystemTime": "..."}}}, "EventData": {"Image": "...", ...}}}`;
- * - flat: `{"EventID": 1, "Computer": "...", "UtcTime": "...", "Image": "...", ...}`.
+ *   `{"Event": {"System": {"Provider": {"#attributes": {"Name": "..."}}, "EventID": 4625,
+ *   "Channel": "Security", "Computer": "...", "TimeCreated": {"#attributes":
+ *   {"SystemTime": "..."}}}, "EventData": {...}}}`, with `UserData` instead of
+ *   `EventData` for some events;
+ * - flat: `{"EventID": 1, "Computer": "...", "Channel": "...", "UtcTime": "...", ...}`;
+ * - Winlogbeat's: `{"@timestamp": "...", "winlog": {"event_id": "4625", "channel":
+ *   "Security", "provider_name": "...", "computer_name": "...", "event_data": {...}}}`.
  *
  * Only the envelope is typed; event data stays a record of unknown values and is turned
  * into fields in `fields.ts`. zod's records drop `__proto__` keys, so attacker-chosen
@@ -41,11 +45,15 @@ export const nestedEventSchema = z.object({
     System: z.object({
       Provider: attributesOf(z.object({ Name: z.string().optional() })),
       EventID: eventIdSchema,
+      Channel: z.string().optional(),
       Computer: z.string().optional(),
+      /** A bit mask in hexadecimal: `0x8010000000000000` is an audit failure. */
+      Keywords: z.string().optional(),
       TimeCreated: attributesOf(z.object({ SystemTime: z.string().optional() })),
     }),
     // Events without data carry `null` or an empty element in some exports.
     EventData: dataSchema.nullish(),
+    UserData: dataSchema.nullish(),
   }),
 });
 export type NestedEvent = z.infer<typeof nestedEventSchema>;
@@ -57,5 +65,25 @@ export const flatEnvelopeSchema = z.object({
   TimeCreated: z.string().optional(),
   ProviderName: z.string().optional(),
   Channel: z.string().optional(),
+  Keywords: z.string().optional(),
 });
 export type FlatEnvelope = z.infer<typeof flatEnvelopeSchema>;
+
+/**
+ * Winlogbeat's event (`winlog.*`, ECS `@timestamp`). Winlogbeat 7 writes `event_id` as a
+ * number, 8 as a string; `keywords` are names (`Audit Failure`), not the bit mask.
+ */
+export const winlogbeatEventSchema = z.object({
+  '@timestamp': z.string().optional(),
+  winlog: z.object({
+    event_id: eventIdSchema,
+    channel: z.string().optional(),
+    provider_name: z.string().optional(),
+    computer_name: z.string().optional(),
+    keywords: z.array(z.string()).optional(),
+    time_created: z.string().optional(),
+    event_data: dataSchema.nullish(),
+    user_data: dataSchema.nullish(),
+  }),
+});
+export type WinlogbeatEvent = z.infer<typeof winlogbeatEventSchema>;

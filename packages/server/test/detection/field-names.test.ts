@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { FILE_SOURCES, generate } from '../../../loggen/src/index.js';
 import { asciiEqualIgnoringCase, asciiLower, EventView } from '../../src/detection/event-view.js';
 import { createDetector } from '../../src/detection/index.js';
-import { sysmonParser } from '../../src/parsers/sysmon/index.js';
+import { sysmonParser } from '../../src/parsers/windows/index.js';
 import { repoRoot } from '../../src/paths.js';
 import { fieldMatches } from './helpers.js';
 

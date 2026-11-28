@@ -215,6 +215,15 @@ interface SysmonInput {
   integrityLevel?: string;
 }
 
+/** A Security log sign-in (4624) or failed sign-in (4625), as the windows_event parser reads it. */
+interface WindowsLogonInput {
+  ts: number;
+  host: string;
+  user: string;
+  ip: string;
+  success: boolean;
+}
+
 class EventFactory {
   readonly events: NormalizedEvent[] = [];
   private pid = 1200;
@@ -417,6 +426,66 @@ class EventFactory {
           'host.name': input.host,
           'process.name': processName,
           'user.name': input.user,
+          ...eventData,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  windowsLogon(input: WindowsLogonInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const eventId = input.success ? 4624 : 4625;
+    const outcome = input.success ? 'success' : 'failure';
+    const eventData = {
+      TargetUserName: input.user,
+      TargetDomainName: input.host,
+      LogonType: '3',
+      AuthenticationPackageName: 'NTLM',
+      IpAddress: input.ip,
+      IpPort: String(int(this.rng, 49_152, 65_535)),
+      ...(input.success ? {} : { Status: '0xc000006d', SubStatus: '0xc000006a' }),
+    };
+    const provider = 'Microsoft-Windows-Security-Auditing';
+    const message = JSON.stringify({
+      Event: {
+        System: {
+          Provider: { '#attributes': { Name: provider } },
+          EventID: eventId,
+          Channel: 'Security',
+          Computer: input.host,
+          TimeCreated: { '#attributes': { SystemTime: ts } },
+        },
+        EventData: eventData,
+      },
+    });
+    return this.push(
+      {
+        ts,
+        source: 'windows_event',
+        host: input.host,
+        logsources: [{ product: 'windows', service: 'security' }],
+        category: 'authentication',
+        action: 'windows_logon',
+        outcome,
+        user: input.user,
+        srcIp: input.ip,
+        srcPort: Number(eventData.IpPort),
+        message: truncate(message),
+        fields: compact({
+          'event.action': 'windows_logon',
+          'event.outcome': outcome,
+          'event.category': 'authentication',
+          'event.code': String(eventId),
+          'event.provider': provider,
+          'winlog.channel': 'Security',
+          'host.name': input.host,
+          'user.name': input.user,
+          'source.ip': input.ip,
+          EventID: eventId,
+          Provider_Name: provider,
+          Channel: 'Security',
+          Computer: input.host,
           ...eventData,
         }),
       },
@@ -1117,6 +1186,22 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
     status: 'closed',
     resolution: 'true_positive',
   });
+
+  // Windows Security log (S13): failed and successful network sign-ins on WS-0187. Built
+  // last, so the events above keep their ids.
+  for (const [minutes, success] of [
+    [320, false],
+    [319, false],
+    [318, true],
+  ] as const) {
+    f.windowsLogon({
+      ts: ago(minutes),
+      host: 'WS-0187',
+      user: 'soporte',
+      ip: '10.20.10.31',
+      success,
+    });
+  }
 
   const events = [...f.events].sort(compareDesc);
   const sortedAlerts = alerts.sort((a, b) => compareAlertDesc(a.alert, b.alert));

@@ -2,8 +2,8 @@ import { normalizedEventSchema, type NormalizedEvent } from '@centinela/shared';
 import { describe, expect, it } from 'vitest';
 import { logsourcesFor } from '../../src/db/logsources.js';
 import { MAX_LINE_LENGTH } from '../../src/parsers/common.js';
-import { MAX_DATA_FIELDS } from '../../src/parsers/sysmon/fields.js';
-import { parseSysmonTime, sysmonParser } from '../../src/parsers/sysmon/index.js';
+import { MAX_DATA_FIELDS } from '../../src/parsers/windows/fields.js';
+import { parseWindowsTime, sysmonParser } from '../../src/parsers/windows/index.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
 
 const ctx: IngestContext = {
@@ -82,7 +82,10 @@ describe('sysmon parser: event ID 1 (process creation)', () => {
       ts: '2026-10-21T14:36:05.123Z',
       source: 'sysmon',
       host: 'ws-0142',
-      logsources: [{ product: 'windows', category: 'process_creation' }],
+      logsources: [
+        { product: 'windows', category: 'process_creation' },
+        { product: 'windows', service: 'sysmon' },
+      ],
       category: 'process',
       action: 'process_start',
       outcome: 'success',
@@ -93,6 +96,11 @@ describe('sysmon parser: event ID 1 (process creation)', () => {
     expect(event.fields).toMatchObject({
       EventID: 1,
       Computer: 'ws-0142',
+      Provider_Name: 'Microsoft-Windows-Sysmon',
+      Channel: 'Microsoft-Windows-Sysmon/Operational',
+      'event.code': '1',
+      'event.provider': 'Microsoft-Windows-Sysmon',
+      'winlog.channel': 'Microsoft-Windows-Sysmon/Operational',
       'event.action': 'process_start',
       'event.category': 'process',
       'event.outcome': 'success',
@@ -115,11 +123,30 @@ describe('sysmon parser: event ID 1 (process creation)', () => {
     expect(parse(line).message).toBe(line);
   });
 
-  it('gives the same fields for the flat shape', () => {
+  it('gives the same event for the flat shape, whose envelope keys are also data', () => {
     const fromNested = parse(nested(1, PROCESS_DATA));
-    const fromFlat = parse(flat({ ...PROCESS_DATA, Computer: 'ws-0142' }));
-    expect(fromFlat.fields).toEqual(fromNested.fields);
-    expect({ ...fromFlat, message: '' }).toEqual({ ...fromNested, message: '' });
+    const fromFlat = parse(
+      flat({
+        ...PROCESS_DATA,
+        Computer: 'ws-0142',
+        ProviderName: 'Microsoft-Windows-Sysmon',
+        Channel: 'Microsoft-Windows-Sysmon/Operational',
+      }),
+    );
+    expect(fromFlat.fields).toEqual({
+      ...fromNested.fields,
+      ProviderName: 'Microsoft-Windows-Sysmon',
+    });
+    const { fields: _flatFields, ...flatRest } = fromFlat;
+    const { fields: _nestedFields, ...nestedRest } = fromNested;
+    expect({ ...flatRest, message: '' }).toEqual({ ...nestedRest, message: '' });
+  });
+
+  it('takes an event that names neither provider nor channel for Sysmon', () => {
+    const event = parse(flat(PROCESS_DATA));
+    expect(event.action).toBe('process_start');
+    expect(event.fields.Provider_Name).toBeUndefined();
+    expect(event.fields['event.provider']).toBeUndefined();
   });
 
   it('matches field names case-sensitively: other spellings stay separate fields', () => {
@@ -173,7 +200,10 @@ describe('sysmon parser: event IDs 3, 11 and others', () => {
     const event = parse(nested(3, network));
     expect(event).toMatchObject({
       ts: '2026-10-21T14:41:10.004Z',
-      logsources: [{ product: 'windows', category: 'network_connection' }],
+      logsources: [
+        { product: 'windows', category: 'network_connection' },
+        { product: 'windows', service: 'sysmon' },
+      ],
       category: 'network',
       action: 'network_connection',
       outcome: 'success',
@@ -236,7 +266,10 @@ describe('sysmon parser: event IDs 3, 11 and others', () => {
       }),
     );
     expect(event).toMatchObject({
-      logsources: [{ product: 'windows', category: 'file_event' }],
+      logsources: [
+        { product: 'windows', category: 'file_event' },
+        { product: 'windows', service: 'sysmon' },
+      ],
       category: 'file',
       action: 'file_create',
       outcome: 'success',
@@ -249,15 +282,25 @@ describe('sysmon parser: event IDs 3, 11 and others', () => {
     });
   });
 
-  it.each([5, 13, 22])('maps event ID %i to `other` with the windows logsource', (id) => {
+  it.each([30, 254, 999])('maps event ID %i, which has no category, to `other`', (id) => {
     const event = parse(nested(id, { UtcTime: '2026-10-21 14:41:11.250', Image: 'C:\\x.exe' }));
     expect(event).toMatchObject({
-      logsources: [{ product: 'windows' }],
+      logsources: [{ product: 'windows', service: 'sysmon' }],
       category: 'other',
       action: 'other',
       outcome: 'unknown',
     });
     expect(event.fields.EventID).toBe(id);
+  });
+
+  it("keeps another provider's event out of Sysmon's logsources", () => {
+    const system = { Provider: { '#attributes': { Name: 'Microsoft-Windows-Kernel-General' } } };
+    const event = parse(nested(1, PROCESS_DATA, system));
+    expect(event.logsources).toEqual([{ product: 'windows' }]);
+    expect(event.fields.Provider_Name).toBe('Microsoft-Windows-Kernel-General');
+    // As in S5, the data still gives the account and the process.
+    expect(event.user).toBe('m.condori');
+    expect(event.fields['process.name']).toBe('powershell.exe');
   });
 
   it("reads another provider's event 1 as `other`, never as a process start", () => {
@@ -270,8 +313,15 @@ describe('sysmon parser: event IDs 3, 11 and others', () => {
   });
 
   it('gives the logsources that reading events back from the database rebuilds', () => {
-    for (const id of [1, 3, 11, 7]) {
-      const event = parse(nested(id, PROCESS_DATA));
+    const kernel = { Provider: { '#attributes': { Name: 'Microsoft-Windows-Kernel-General' } } };
+    const lines = [
+      ...[1, 3, 11, 7, 12, 13, 22, 999].map((id) => nested(id, PROCESS_DATA)),
+      nested(12, { ...PROCESS_DATA, EventType: 'DeleteValue' }),
+      nested(1, PROCESS_DATA, kernel),
+      flat(PROCESS_DATA),
+    ];
+    for (const line of lines) {
+      const event = parse(line);
       expect(event.logsources).toEqual(logsourcesFor('sysmon', event.action, event.fields));
     }
   });
@@ -289,12 +339,14 @@ describe('sysmon parser: time and host', () => {
   });
 
   it('reads UtcTime as UTC whatever the ingest time zone', () => {
-    expect(parseSysmonTime('2026-10-21 14:36:05.123')).toBe(Date.parse('2026-10-21T14:36:05.123Z'));
-    expect(parseSysmonTime('2026-10-21T14:36:05.1234567Z')).toBe(
+    expect(parseWindowsTime('2026-10-21 14:36:05.123')).toBe(
       Date.parse('2026-10-21T14:36:05.123Z'),
     );
-    expect(parseSysmonTime('2026-10-21T09:36:05-05:00')).toBe(Date.parse('2026-10-21T14:36:05Z'));
-    expect(parseSysmonTime('2026-02-30 10:00:00.000')).toBeUndefined();
+    expect(parseWindowsTime('2026-10-21T14:36:05.1234567Z')).toBe(
+      Date.parse('2026-10-21T14:36:05.123Z'),
+    );
+    expect(parseWindowsTime('2026-10-21T09:36:05-05:00')).toBe(Date.parse('2026-10-21T14:36:05Z'));
+    expect(parseWindowsTime('2026-02-30 10:00:00.000')).toBeUndefined();
   });
 
   it('rejects events without a usable time', () => {
