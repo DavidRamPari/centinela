@@ -105,6 +105,21 @@ describe("Centinela's rules (ARCHITECTURE §6.1)", () => {
       false,
     ],
     ['centinela-web-not-found', { category: 'webserver' }, 'informational', true],
+    // S13: the Windows Security log.
+    ['centinela-win-logon-failure', { product: 'windows', service: 'security' }, 'low', true],
+    [
+      'centinela-win-logon-success',
+      { product: 'windows', service: 'security' },
+      'informational',
+      true,
+    ],
+    ['centinela-win-audit-log-cleared', { product: 'windows', service: 'security' }, 'high', false],
+    [
+      'centinela-win-local-admin-group-member-added',
+      { product: 'windows', service: 'security' },
+      'medium',
+      false,
+    ],
   ];
 
   it.each(base)(
@@ -200,6 +215,30 @@ describe("Centinela's rules (ARCHITECTURE §6.1)", () => {
       false,
       'medium',
       ['T1595.002'],
+    ],
+    [
+      'centinela-win-bruteforce',
+      'event_count',
+      ['centinela-win-logon-failure'],
+      ['source.ip', 'host.name'],
+      5,
+      10,
+      null,
+      false,
+      'high',
+      ['T1110.001'],
+    ],
+    [
+      'centinela-win-bruteforce-success',
+      'temporal_ordered',
+      ['centinela-win-bruteforce', 'centinela-win-logon-success'],
+      ['source.ip'],
+      30,
+      null,
+      null,
+      false,
+      'critical',
+      ['T1110.001', 'T1078'],
     ],
   ];
 

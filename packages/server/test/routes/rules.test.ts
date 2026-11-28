@@ -115,9 +115,10 @@ describe('rules API', () => {
       expect(await all('supported=false')).toEqual([]);
     });
 
-    it('lists the fourteen Centinela rules with their names', async () => {
+    it('lists the twenty Centinela rules with their names', async () => {
       const names = (await all('origin=centinela')).map((r) => r.name).sort();
-      expect(names).toHaveLength(14);
+      expect(names).toHaveLength(20);
+      expect(names).toContain('centinela-win-bruteforce-success');
       expect(names).toContain('centinela-ssh-bruteforce-success');
       expect(names).toContain('centinela-win-lolbin-network-connection');
     });
