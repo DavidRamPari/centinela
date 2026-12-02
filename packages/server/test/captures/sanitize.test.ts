@@ -239,6 +239,11 @@ describe('capture sanitizer', () => {
       `${'1.'.repeat(30_000)}`,
       `${'\\\\'.repeat(30_000)}`,
       `for user ${'x'.repeat(60_000)}`,
+      // Long runs of what a pattern trims from the end, followed by something else.
+      `${':'.repeat(60_000)}a`,
+      `${'.'.repeat(60_000)}:0`,
+      `for user ${'"'.repeat(60_000)}x`,
+      `for user a${'\\'.repeat(60_000)}b\\x`,
     ];
     const sanitizer = new Sanitizer();
     const started = performance.now();

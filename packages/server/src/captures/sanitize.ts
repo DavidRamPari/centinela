@@ -239,6 +239,17 @@ const EMAIL_DOMAIN = /^[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+$/;
 /** A JSON string literal; the alternatives are disjoint, so matching is linear. */
 const JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
 
+/**
+ * `text` without the run of `characters` that ends it. A loop from the end: a pattern such
+ * as `/[.:]+$/` retries from every position of a long run that does not reach the end,
+ * which is quadratic.
+ */
+function trimEnd(text: string, characters: string): string {
+  let end = text.length;
+  while (end > 0 && characters.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
 /** A to Z lower-cased and nothing else, so indexes never move. */
 function asciiLower(text: string): string {
   return text.replace(/[A-Z]+/g, (run) => run.toLowerCase());
@@ -453,7 +464,7 @@ export class Sanitizer {
     if (access?.[1] !== undefined) this.learnAccount(access[1]);
     for (const pattern of USER_AFTER) {
       for (const match of line.matchAll(pattern)) {
-        if (match[1] !== undefined) this.learnAccount(match[1].replace(/["',]+$/, ''));
+        if (match[1] !== undefined) this.learnAccount(trimEnd(match[1], `"',`));
       }
     }
     for (const pattern of PROFILE_PATHS) {
@@ -473,7 +484,7 @@ export class Sanitizer {
     if (text.startsWith('S-1-')) return;
     const slash = text.lastIndexOf('\\');
     if (slash !== -1) {
-      this.learnDomain(text.slice(0, slash).replace(/\\+$/, ''));
+      this.learnDomain(trimEnd(text.slice(0, slash), '\\'));
       this.learnUser(text.slice(slash + 1));
       return;
     }
@@ -638,8 +649,7 @@ export class Sanitizer {
     return text.replace(HEX_COLON_RUN, (run: string) => {
       if (!run.includes(':')) return run;
       // A sentence may end right after the address: `from 2001:db8::7.`
-      const trailing = /[.:]+$/.exec(run)?.[0] ?? '';
-      const candidate = isIPv6(run) ? run : run.slice(0, run.length - trailing.length);
+      const candidate = isIPv6(run) ? run : trimEnd(run, '.:');
       const rest = run.slice(candidate.length);
       if (!isIPv6(candidate)) return run;
       const lower = asciiLower(candidate);
