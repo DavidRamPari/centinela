@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and Windows Sysmon events, detects attacks with 2,429 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
+Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and the Windows event log (Security, Sysmon and PowerShell), detects attacks with 2,429 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
 
 ![The Overview: new alerts by severity and the ones to start with](docs/screenshots/overview.png)
 
