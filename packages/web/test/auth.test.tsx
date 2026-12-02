@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ApiError, apiRequest, onUnauthorized } from '../src/api/client';
 import { actionKey, formatDetails } from '../src/features/auth/audit-format';
-import { MOCK_PASSWORD, MOCK_USERNAME } from '../src/features/auth/mocks';
+import { MOCK_PASSWORD, MOCK_USERNAME, audit } from '../src/features/auth/mocks';
 import { loginPath, safeNextPath } from '../src/features/auth/next-path';
 import { currentSearch, renderApp } from './render';
 import { server } from './setup';
@@ -301,6 +301,24 @@ describe('security page', () => {
     expect(
       within(screen.getByRole('table', { name: 'Audit log' })).getByText('Signed in'),
     ).toBeInTheDocument();
+  });
+
+  it('shows an action this version does not know as it is stored (S14-R10)', async () => {
+    // A row a newer version wrote, still in the log after a rollback.
+    audit({
+      actor: MOCK_USERNAME,
+      action: 'case.create<b>',
+      target: 'case-7',
+      details: { title: 'x' },
+    });
+    const { container } = renderApp({ path: '/security', language: 'es' });
+    const table = await screen.findByRole('table', { name: 'Registro de auditoría' });
+    const row = within(table).getByText('case.create<b>').closest('tr');
+    if (!row) throw new Error('no row for the unknown action');
+    expect(within(row).getByText('case-7')).toBeInTheDocument();
+    expect(container.querySelector('b')).toBeNull();
+    // The entries this version knows are still translated next to it.
+    expect(within(table).getAllByText('Inicio de sesión fallido').length).toBeGreaterThan(0);
   });
 
   it('formats details and action keys', () => {

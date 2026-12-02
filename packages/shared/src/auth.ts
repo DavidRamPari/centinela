@@ -132,12 +132,27 @@ export const AUDIT_ACTIONS = [
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;
 
+/** The longest action name an entry may carry. */
+export const MAX_AUDIT_ACTION_LENGTH = 100;
+
+/**
+ * The action of a stored entry: one of `AUDIT_ACTIONS`, or a name this version does not
+ * know. Entries are never rewritten, so after a rollback the log holds actions a newer
+ * version wrote; they must not stop the log from being read (S14-R10). Writing an entry
+ * and filtering the log still take only known actions (`auditActionSchema`).
+ */
+export const storedAuditActionSchema = z.string().min(1).max(MAX_AUDIT_ACTION_LENGTH);
+
+export function isAuditAction(action: string): action is AuditAction {
+  return auditActionSchema.safeParse(action).success;
+}
+
 export const auditEntrySchema = z.object({
   id: z.uuid(),
   at: utcTimestampSchema,
   /** Signed-in analyst, or the attempted user name for a failed login (attacker-chosen). */
   actor: z.string().nullable(),
-  action: auditActionSchema,
+  action: storedAuditActionSchema,
   /** Alert, rule or token id the action applies to. */
   target: z.string().nullable(),
   ip: z.string().nullable(),
