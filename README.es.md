@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español**
 
-Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web y el registro de eventos de Windows (Seguridad, Sysmon y PowerShell), detecta ataques con 2,429 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
+Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web y el registro de eventos de Windows (Seguridad, Sysmon y PowerShell), detecta ataques con 2,436 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
 
 ![El Resumen: alertas nuevas por severidad y las primeras que conviene revisar](docs/screenshots/overview.png)
 
@@ -16,7 +16,7 @@ Centinela es un proyecto de aprendizaje que implementa de punta a punta el núcl
 
 ## Puntos destacados
 
-**Un motor Sigma escrito desde cero.** Compila las 2,409 reglas de SigmaHQ incluidas en el repositorio y las 20 reglas propias de Centinela ([informe de reglas](docs/rules-report.md)): modificadores de valor desde `contains` hasta `windash`, `base64offset`, `re`, `cidr`, `fieldref` y comparaciones numéricas, la gramática completa de condiciones, el enrutamiento por `logsource` y las correlaciones Sigma (`event_count`, `value_count`, `temporal`, `temporal_ordered`, encadenamiento). No admite el modificador `expand`, las condiciones de agregación, `near` ni las condiciones de rango o ausencia en correlaciones, y marca como no soportada cualquier regla que los use. Las expresiones regulares de las reglas corren en RE2, en tiempo lineal. Con un índice de literales y un prefiltro evalúa **85,255 eventos/s** en una mezcla de Linux y web y **5,956 eventos/s** en creación de procesos de Windows, donde cada evento pasa por 1,193 reglas (un solo hilo, máquina virtual en la nube con 4 vCPU Intel Xeon a 2.10 GHz, Node.js 22.22.0). Diseño, semántica y benchmark: [docs/DETECTION.md](docs/DETECTION.md) (en inglés).
+**Un motor Sigma escrito desde cero.** Compila las 2,416 reglas de SigmaHQ incluidas en el repositorio y las 20 reglas propias de Centinela ([informe de reglas](docs/rules-report.md)): modificadores de valor desde `contains` hasta `windash`, `base64offset`, `re`, `cidr`, `fieldref` y comparaciones numéricas, la gramática completa de condiciones, el enrutamiento por `logsource` y las correlaciones Sigma (`event_count`, `value_count`, `temporal`, `temporal_ordered`, encadenamiento). No admite el modificador `expand`, las condiciones de agregación, `near` ni las condiciones de rango o ausencia en correlaciones, y marca como no soportada cualquier regla que los use. Las expresiones regulares de las reglas corren en RE2, en tiempo lineal. Con un índice de literales y un prefiltro evalúa **85,255 eventos/s** en una mezcla de Linux y web y **5,956 eventos/s** en creación de procesos de Windows, donde cada evento pasa por 1,193 reglas (un solo hilo, máquina virtual en la nube con 4 vCPU Intel Xeon a 2.10 GHz, Node.js 22.22.0). Diseño, semántica y benchmark: [docs/DETECTION.md](docs/DETECTION.md) (en inglés).
 
 **Calidad de detección medida contra la verdad de referencia.** Un generador con semilla escribe tres días de logs de una empresa ficticia con 23 escenarios de ataque etiquetados (fuerza bruta, password spraying, inyección SQL, sondeos de Log4Shell, una webshell, PowerShell codificado, LOLBins, volcado de credenciales y más). La prueba de punta a punta y `npm run demo` detectan **23/23 escenarios**, y el tráfico de fondo no genera **ninguna alerta alta ni crítica**. Con las muestras de regresión de SigmaHQ: **459 de 471 eventos coinciden y pasan 438 de 441 archivos**, también a través del pipeline completo. Cómo se mide: [docs/DETECTION.md](docs/DETECTION.md#how-detection-quality-is-measured).
 
@@ -120,7 +120,7 @@ npm run dev                            # API en :3000 (modo watch), panel en htt
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint y revisión de Prettier · `tsc` en cada paquete · Prettier con escritura |
 | `npm run db:migrate` | aplica las migraciones pendientes a `DATABASE_URL` |
 | `npm run demo [-- --reset]` | genera, ingiere y detecta el conjunto de demostración, y lo contrasta con la verdad de referencia |
-| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`) |
+| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`, `syslog`, `fortigate`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | escribe los logs de demostración y `ground-truth.json` (por defecto en `samples/`) |
 | `npm run rules:report` · `npm run bench` | informe de carga de reglas ([docs/rules-report.md](docs/rules-report.md)) · benchmark del motor |
 | `npm run content:validate` | pasa cada caso de prueba del paquete de contenido por el motor y escribe el informe |

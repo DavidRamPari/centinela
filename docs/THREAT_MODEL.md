@@ -30,6 +30,7 @@ flowchart LR
   subgraph Untrusted["Untrusted: log sources and the Internet"]
     LOG["Logged systems (A1 writes content)"]
     SHIP["Log shipper / curl (ingest token)"]
+    SYS["Syslog senders: firewalls, servers"]
     WEB["Other websites (A3)"]
   end
   subgraph Browser["Analyst's browser"]
@@ -37,6 +38,9 @@ flowchart LR
   end
   subgraph Edge["Reverse proxy (nginx)"]
     NG["Static files + /api proxy"]
+  end
+  subgraph Collector["Syslog collector (S16, its own process)"]
+    COL["TLS / TCP / UDP listeners, disk spool"]
   end
   subgraph Server["Centinela server (Node.js)"]
     ING["POST /api/ingest (bearer token, rate limit)"]
@@ -51,7 +55,10 @@ flowchart LR
   REPO["Repository: rules/, data/ (trusted)"]
 
   LOG -->|log lines| SHIP
+  LOG -->|log lines| SYS
   SHIP -->|"TB1: HTTPS + bearer token"| NG
+  SYS -->|"TB6: syslog, TLS or plain"| COL
+  COL -->|"TB1: HTTPS + the collector's token"| NG
   UI -->|"TB2: HTTPS + session cookie + X-CSRF-Token"| NG
   WEB -.->|"cross-site requests (blocked)"| NG
   NG -->|"TB5: proxied /api"| ING
@@ -73,6 +80,7 @@ flowchart LR
 | TB3 | Server → PostgreSQL | Parameterized queries only; values as parameters or arrays (`unnest`, `jsonb_to_recordset`), never concatenated |
 | TB4 | Repository → server | Rules load only from `rules/` (no symbolic links, files ≤ 1 MB); no API writes rule files |
 | TB5 | Proxy → server | `TRUST_PROXY` decides whether `X-Forwarded-For` is believed |
+| TB6 | Syslog senders → collector (S16) | Each listener's allowed networks, checked before a byte is read (for TLS, before the handshake); TLS with optional client certificates; plain TCP and UDP only where configured, never UDP from every address; message size, rate per address, connection, frame and idle limits; only syslog with a priority is forwarded, in an envelope that records the transport and the sender's address |
 
 ## STRIDE
 
@@ -81,6 +89,7 @@ flowchart LR
 | **S**poofing the analyst | A2 guesses the admin password | argon2id (64 MiB, 3 passes); per-IP lockout after 5 failures for 15 min; 30 requests/min on `/api/auth/*`; at most 4 parallel password checks; production refuses missing, weak or development credentials | `test/auth/login.test.ts`, `lockout.test.ts`, `startup.test.ts`, `config.test.ts` |
 | Spoofing via a stolen session | Session cookie read by script or another site | `HttpOnly`, `Secure`, `__Host-` (no subdomain can set or overwrite it), `SameSite=Strict`; the unprefixed development cookies are never read over HTTPS or in production; the database stores only an HMAC of the token; idle and absolute expiry; new token on every sign-in | `login.test.ts`, `cookies.test.ts`, `sessions.test.ts` |
 | Spoofing a log source | A2 sends events without a token | Bearer token, constant-time comparison of the environment token, 256-bit stored tokens, revocation; an address that sent 30 requests without a valid token in a minute is refused until the minute ends, whatever token it then sends | `test/auth/tokens.test.ts`, `test/ingest/router.test.ts`, `test/ingest/ingest-v2.test.ts` |
+| Spoofing a syslog sender | A2 sends syslog to the collector, or forges a UDP datagram from a sender's address | Allowed networks per listener; TLS, with client certificates (`mtls`) where senders can present them; UDP never open to every address; every event records `syslog.transport` and `syslog.peer`; the collector's token scoped to its senders' hosts | `packages/collector/test/collector.test.ts`; residual: UDP and plain TCP from inside an allowed network |
 | **T**ampering through CSRF | A3 makes the browser close alerts or disable rules | Double-submit token bound to the session, `SameSite=Strict`, JSON-only bodies | `test/auth/csrf.test.ts`, `protected-routes.test.ts` |
 | Tampering with detection | Disabling rules, editing rules | Rule flags only through the authenticated API (audited); rule files only from the repository | `protected-routes.test.ts`, `audit.test.ts` |
 | Tampering with evidence | A4 injects fake events | Tokens are revocable, labeled and show their last use; a token can be scoped to source types and hosts, checked on the request and on the host each parsed event names (S11); every event records the stream, and so the token, that delivered it | `test/ingest/ingest-v2.test.ts`, `test/ingest/scope.test.ts`; residual: a token holder writes anything within its scope |
@@ -88,6 +97,7 @@ flowchart LR
 | **I**nformation disclosure | Alerts cached by a proxy or browser; errors leaking internals; secrets in logs | `Cache-Control: no-store` on every API answer; problem+json without internal messages; pino redacts `Authorization`, `Cookie`, `X-CSRF-Token` and `Set-Cookie`; configuration errors name variables, never values; token secrets shown once and stored hashed | `test/security/headers.test.ts`, `test/routes/errors.test.ts`, `config.test.ts` |
 | Information disclosure through the browser | Injected markup sending data elsewhere | CSP `connect-src 'self'`, `img-src 'self'`, `form-action 'self'`; `Referrer-Policy: no-referrer` | `packages/web/test/csp.test.ts` |
 | Clickjacking | A3 frames the dashboard | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on HTML and API | `csp.test.ts`, `headers.test.ts` |
+| Denial of service against the collector | Floods, slow or endless frames, lying lengths, connection storms, a server that is down for days | Message size, messages per second per address, connections per listener and per address, a deadline for each frame and the TLS handshake, idle timeout, a bounded spool that drops the oldest and counts it; framing that never holds more than one message per connection | `packages/collector/test/framing.test.ts`, `collector.test.ts`, `spool.test.ts` |
 | **D**enial of service | Floods, huge bodies, pathological lines, many live streams | Body limits (5 MB ingest once decoded, so a gzip body that inflates past it is refused after 5 MB of output; 100 kB JSON, 4 kB sign-in), rate limits per token and per address, at most `INGEST_MAX_PENDING` ingest requests in progress and `INGEST_MAX_PENDING_PER_TOKEN` per token (`503` or `429` with `Retry-After` before the body is read), 1,000-line batches, 65,536-character read cap and 8,192-character fields, linear-time regexes, entity caps, at most 50 SSE clients with slow-client eviction, bounded lockout table, at most 100,000 events waiting to be evaluated and 1,000 delivery streams per token | S1, S2, S4 tests; `lockout.test.ts`; `test/pipeline/live-pipeline.test.ts` |
 | Denial of service against the analyst | A2 triggers the lockout from the analyst's IP | Lockout is per IP, not per account, and temporary | Residual (below) |
 | **E**levation of privilege | Reaching admin functions without a session; executing content | One role; every route behind the guard by default, including routes added later; log content is never executed, evaluated or passed to a shell | `protected-routes.test.ts` |
@@ -109,6 +119,8 @@ A1 cannot sign in, but every string they put in a log line is stored, matched, s
 - **A token holder writes anything within its scope.** A compromised shipper (A4) can insert fake events, for the sources and hosts its token names, and flood ingestion within its own rate limit. Scope each token to the host it runs on (S11) and revoke it when the host is compromised. An unscoped token and `INGEST_TOKEN` can still write for any source and host. A token that sends its bodies slowly holds at most `INGEST_MAX_PENDING_PER_TOKEN` (4) of the 16 places among the ingest requests in progress, for up to five minutes each, so it slows the other shippers without stopping them; several compromised tokens together could still take every place ([decisions/S11.md](decisions/S11.md), S11-09).
 - **Timestamps chosen by the sender.** Event time is taken from the log line, so a token holder (A4), or a host with a wrong clock, chooses it. It can no longer blind correlation, which one event dated far ahead did until S12 ([decisions/S10.md](decisions/S10.md) S10-04): detection runs on the earlier of the event's time and the moment Centinela received it, an event dated more than a day ahead is rejected, and both cases are regression tests (`test/pipeline/future-timestamps.test.ts`). What remains: a sender can date its events in the past. They are evaluated when they arrive and counted as late, an alert shows the times the sender wrote, and a correlation ignores a match more than 60 seconds older than the newest match of its group, so backdated events about a group that already has newer matches are stored but not correlated ([ARCHITECTURE.md](ARCHITECTURE.md) §6 and §6.2).
 - **Text past the first 8,192 characters of a field is not matched.** A1 controls command lines and PowerShell script blocks, and can put what a rule looks for after that point: the rule does not see it. Long script blocks are common, so three SigmaHQ regression samples already miss this way ([decisions/S13.md](decisions/S13.md), S13-08). The cut bounds storage and matching work (§ denial of service above); reading more of the fields that carry code is open for a later session.
+- **Syslog without TLS.** Anyone who can send to an allowed network can forge a UDP datagram from any sender's address there, and anyone on the path can read or change plain TCP. The collector cannot tell: it marks the transport (`syslog.transport`: `udp`, `tcp`, `tls` or `mtls`) and the address it saw, and only `mtls` authenticates the sender. Plain TCP and UDP are off unless configured ([decisions/S16.md](decisions/S16.md)).
+- **The collector delivers at least once.** A crash after the server stored a batch and before the collector recorded it sends that batch again, so its events are stored twice; alerts are deduplicated, events are not. Past `spool.max_bytes` the oldest waiting messages are dropped, and messages over an address's rate are dropped as they arrive; both are counted in the collector's log, not in Centinela.
 - **Lockout as a nuisance.** Anyone who can send requests from the analyst's IP (shared NAT, or every client behind a proxy when `TRUST_PROXY` is not set) can lock sign-in for 15 minutes. Lockout and rate-limit state is in memory: a restart clears it, and several server processes would not share it (one process is a design assumption, D-003).
 - **Distributed guessing.** Many source IPs each get 5 attempts per 15 minutes. argon2id cost and a strong password (12+ characters enforced by `npm run hash-password`) are the remaining defense; there is no account-wide lockout, to avoid locking the only admin out.
 - **Single account, no second factor.** No per-analyst identities or roles; the audit log shows the shared admin name and the client IP.
