@@ -1,0 +1,76 @@
+# Centinela syslog collector: an example configuration. Every key is checked when the
+# collector starts; an unknown key or a wrong value stops it with the reason.
+#
+#   COLLECTOR_TOKEN=<ingest token> npx centinela-collector --config collector.yml
+#
+# Create the token in Centinela (Security > Ingest tokens), limited to the sources
+# `syslog` and `fortigate` and to the hosts below, so a stolen collector token writes only
+# for these senders.
+
+server:
+  # Centinela's address; the collector posts to <url>/api/ingest.
+  url: https://centinela.example.internal
+  # The token is read from COLLECTOR_TOKEN, or from this file (one line).
+  # token_file: /run/secrets/collector-token
+  # A private CA for the server's certificate, if it is not signed by a public one.
+  # ca_file: /etc/centinela-collector/server-ca.pem
+  # http:// sends the token in clear and is refused unless this is true.
+  allow_http: false
+
+listeners:
+  # Syslog over TLS (RFC 5425), the port senders should use.
+  - protocol: tls
+    host: 0.0.0.0
+    port: 6514
+    # Only these networks may connect; the rest is refused and counted.
+    allow: [10.20.0.0/16]
+    cert_file: /etc/centinela-collector/collector.pem
+    key_file: /etc/centinela-collector/collector-key.pem
+    # With a client CA, senders must present a certificate signed by it: their messages
+    # are marked `mtls`, the only transport that authenticates the sender.
+    # client_ca_file: /etc/centinela-collector/senders-ca.pem
+
+  # Plain TCP and UDP are off unless listed. Anyone on the path can read and change plain
+  # TCP, and anyone can forge the source address of a UDP datagram: list only the
+  # networks of the devices that cannot speak TLS. Messages keep how they arrived
+  # (`syslog.transport`), so an analyst can tell.
+  # - protocol: udp
+  #   host: 0.0.0.0
+  #   port: 514
+  #   allow: [10.20.0.1/32]
+
+senders:
+  # The most specific `match` wins: fw-01 below, linux-servers for the rest of the /24.
+  - name: fw-01
+    match: 10.20.0.1/32
+    source: fortigate
+    # The host recorded for messages that do not name one (FortiGate names itself).
+    host: fw-01
+    # For timestamps without an offset.
+    timezone: America/Lima
+  - name: linux-servers
+    match: 10.20.0.0/24
+    source: syslog
+    # The Sigma product of these senders: linux opens SigmaHQ's Linux rules.
+    product: linux
+    host: linux-servers
+    timezone: UTC
+
+spool:
+  # Messages wait here until the server has stored them. Keep it on a disk of its own,
+  # or at least one where filling max_bytes cannot stop anything else.
+  directory: /var/lib/centinela-collector
+  max_bytes: 104857600 # 100 MiB; past it the oldest messages are dropped and counted
+
+limits:
+  max_message_bytes: 16384
+  messages_per_second: 1000 # per sender address
+  max_connections: 256 # per listener
+  max_connections_per_address: 16
+  idle_timeout_seconds: 900
+  frame_timeout_seconds: 30
+
+batch:
+  max_messages: 1000
+  max_bytes: 1048576
+  flush_ms: 1000
