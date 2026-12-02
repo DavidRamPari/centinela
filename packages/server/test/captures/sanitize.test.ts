@@ -169,6 +169,28 @@ describe('capture sanitizer', () => {
     expect(lines[2]).toContain('from 2001:db8::1 port 51000');
   });
 
+  it('replaces the SID of an Entra ID account, the same way each time', () => {
+    const sid = 'S-1-12-1-3421785410-1247812349-2384756134-1092837465';
+    const { lines } = sanitizeLines([
+      winevtlog(
+        4624,
+        { TargetUserSid: sid, TargetUserName: 'mtorres', TargetDomainName: 'AzureAD' },
+        `An account was successfully logged on.\r\n\tSecurity ID:\t\t${sid}`,
+      ),
+      `{"UserID":"${sid}"}`,
+    ]);
+    const text = lines.join('\n');
+    for (const part of sid.split('-').slice(4)) expect(text).not.toContain(part);
+    const placeholder = 'S-1-12-1-1000000000-1000000000-1000000000-1000000001';
+    const logon = JSON.parse(lines[0] ?? '') as {
+      Message: string;
+      EventData: Record<string, unknown>;
+    };
+    expect(logon.EventData.TargetUserSid).toBe(placeholder);
+    expect(logon.Message).toContain(`Security ID:\t\t${placeholder}`);
+    expect(lines[1]).toBe(`{"UserID":"${placeholder}"}`);
+  });
+
   it('replaces an address that ends a sentence or starts a reverse lookup name', () => {
     const { lines } = sanitizeLines([
       'Nov 30 09:00:01 host01 sshd[1]: Connection reset by 190.237.12.34.',

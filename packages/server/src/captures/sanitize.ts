@@ -228,6 +228,8 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
 
 const SID = /\bS-1-5-21-(\d{1,10})-(\d{1,10})-(\d{1,10})((?:-\d{1,10})?)\b/g;
+/** An Entra ID (Azure AD) account: its four numbers are the account's object id. */
+const ENTRA_SID = /\bS-1-12-1-(\d{1,10})-(\d{1,10})-(\d{1,10})-(\d{1,10})\b/g;
 /**
  * Four numbers, not inside a longer dotted number (a version such as `5.1.2.3.4`). A dot
  * may follow when no digit does: the end of a sentence, or a reverse lookup name
@@ -352,6 +354,7 @@ export class Sanitizer {
   private readonly labels = new Mapping((n) => `org${pad(n)}`);
   private readonly extras = new Mapping((n) => `redacted${pad(n)}`);
   private readonly sids = new Map<string, string>();
+  private readonly entraSids = new Map<string, string>();
   private readonly ipv4 = new Map<string, string>();
   private readonly ipv6 = new Map<string, string>();
   private readonly macs = new Map<string, string>();
@@ -573,15 +576,29 @@ export class Sanitizer {
   }
 
   private replaceSids(text: string): string {
-    return text.replace(SID, (sid: string, a: string, b: string, c: string, rid: string) => {
-      const key = `${a}-${b}-${c}`;
-      let placeholder = this.sids.get(key);
+    const domains = text.replace(
+      SID,
+      (sid: string, a: string, b: string, c: string, rid: string) => {
+        const key = `${a}-${b}-${c}`;
+        let placeholder = this.sids.get(key);
+        if (placeholder === undefined) {
+          placeholder = `S-1-5-21-1000000000-1000000000-${1000000001 + this.sids.size}`;
+          this.sids.set(key, placeholder);
+        }
+        this.count('sid');
+        return sid === placeholder + rid ? sid : `${placeholder}${rid}`;
+      },
+    );
+    return domains.replace(ENTRA_SID, (_sid: string, ...parts: string[]) => {
+      const key = parts.slice(0, 4).join('-');
+      let placeholder = this.entraSids.get(key);
       if (placeholder === undefined) {
-        placeholder = `S-1-5-21-1000000000-1000000000-${1000000001 + this.sids.size}`;
-        this.sids.set(key, placeholder);
+        const n = 1000000001 + this.entraSids.size;
+        placeholder = `S-1-12-1-1000000000-1000000000-1000000000-${n}`;
+        this.entraSids.set(key, placeholder);
       }
       this.count('sid');
-      return sid === placeholder + rid ? sid : `${placeholder}${rid}`;
+      return placeholder;
     });
   }
 

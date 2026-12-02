@@ -142,6 +142,10 @@ describe('captures are sanitized', () => {
     for (const [sid] of text.matchAll(/S-1-5-21-[\d-]+/g)) {
       expect(sid).toMatch(/^S-1-5-21-1000000000-1000000000-100000000\d/);
     }
+    // Entra ID accounts: the four numbers are the account's object id.
+    for (const [sid] of text.matchAll(/S-1-12-1-[\d-]+/g)) {
+      expect(sid).toMatch(/^S-1-12-1-1000000000-1000000000-1000000000-100000000\d$/);
+    }
     for (const [email] of text.matchAll(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g)) {
       expect(email).toMatch(/@example\.com$/);
     }
