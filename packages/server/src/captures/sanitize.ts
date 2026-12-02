@@ -1,21 +1,25 @@
 /**
  * Capture sanitizer (S14, PLAN phase 1 rule 5): turns what a shipper really sent into a
  * sample that can be committed to a public repository. User names, host names, domains,
- * SIDs, IP and MAC addresses, e-mail addresses and the names in paths under a user's
- * profile become placeholders. The same value always becomes the same placeholder within
- * a run (`ana` is `user01` on every line and every host), so what the events say about
- * each other survives: one user signing in on two hosts, a brute force from one address.
+ * SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints and the names in
+ * paths under a user's profile become placeholders. The same value always becomes the
+ * same placeholder within a run (`ana` is `user01` on every line and every host), so what
+ * the events say about each other survives: one user signing in on two hosts, a brute
+ * force from one address, two logins with one key.
  *
  * Two passes over all the lines of a run:
  *
  * 1. `learn` finds names where formats put them: JSON keys such as `TargetUserName`,
  *    `Computer` or `TargetDomainName`, `DOMAIN\user` and `user@domain` values, the host
- *    of a syslog header, `for <user> from` and the like in authentication lines, the
- *    remote user of an access log, and profile paths (`C:\Users\<name>`, `/home/<name>`).
- * 2. `sanitize` replaces every occurrence of what was learned, wherever it is (a user name
- *    inside a command line or a rendered message), then every address, SID, MAC address
- *    and e-mail address found by its shape. In a JSON line only string values change:
- *    keys, numbers and the layout stay as the shipper wrote them.
+ *    of a syslog header, `for <user> from` and the like in authentication lines, the key
+ *    ID of an SSH certificate, the remote user of an access log, and profile paths
+ *    (`C:\Users\<name>`, `/home/<name>`).
+ * 2. `sanitize` first replaces what has a shape: key fingerprints, SIDs, e-mail, MAC and
+ *    IP addresses. Then it replaces every occurrence of what was learned (a user name
+ *    inside a command line or a rendered message) in the text between them. The order
+ *    matters: a name inside an address (a user `ada` in `2a01:db9:ada::7`) would split
+ *    it, and the rest would no longer have its shape. In a JSON line only string values
+ *    change: keys, numbers and the layout stay as the shipper wrote them.
  *
  * Learned values are searched as plain text, never compiled as a regex, and the patterns
  * here are linear. Well-known names that identify nobody (`root`, `SYSTEM`, `NT
@@ -35,6 +39,7 @@ export const SANITIZED_KINDS = [
   'ipv6',
   'mac',
   'email',
+  'fingerprint',
   'extra',
 ] as const;
 export type SanitizedKind = (typeof SANITIZED_KINDS)[number];
@@ -202,6 +207,13 @@ const USER_AFTER: readonly RegExp[] = [
   /\b(?:new user|delete user|add|removed) '([^']+)'/g,
 ];
 
+/**
+ * The key ID of an OpenSSH certificate, which its owner chose (`ana@laptop`): sshd logs
+ * `ED25519-CERT SHA256:... ID <key id> (serial 7) CA ED25519 SHA256:...`. The bounded
+ * count keeps the search linear.
+ */
+const CERT_KEY_ID = /\bID (.{1,128}?) \(serial \d{1,20}\) CA /g;
+
 /** `Mmm dd hh:mm:ss host ` or an RFC 3339 time and its host, after an optional `<PRI>`. */
 const SYSLOG_HEADER =
   /^(?:<\d{1,3}>(?:1 )?)?(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?) (\S+) /;
@@ -227,6 +239,17 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
  */
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
 
+/**
+ * An SSH key fingerprint as OpenSSH writes it: `SHA256:` and 43 base64 characters. It
+ * names a key, and a public key published with an account gives the same one (S14-R11).
+ */
+const SSH_SHA256 = /(?<![A-Za-z0-9+/])SHA256:([A-Za-z0-9+/]{43})=?(?![A-Za-z0-9+/=])/g;
+/**
+ * The older form, an MD5 fingerprint: sixteen pairs of hex digits, after `MD5:` or bare,
+ * and not inside a longer run of hex digits and colons.
+ */
+const HEX_FINGERPRINT =
+  /(?:(?<=\bMD5:)|(?<![0-9A-Fa-f:]))[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){15}(?![0-9A-Fa-f:])/g;
 const SID = /\bS-1-5-21-(\d{1,10})-(\d{1,10})-(\d{1,10})((?:-\d{1,10})?)\b/g;
 /** An Entra ID (Azure AD) account: its four numbers are the account's object id. */
 const ENTRA_SID = /\bS-1-12-1-(\d{1,10})-(\d{1,10})-(\d{1,10})-(\d{1,10})\b/g;
@@ -305,6 +328,42 @@ function ipv4Kind(octets: readonly number[]): 'keep' | 'private' | 'public' {
 /** The documentation ranges of RFC 5737, then the benchmarking range of RFC 2544. */
 const PUBLIC_RANGES = ['203.0.113', '198.51.100', '192.0.2'];
 
+/**
+ * A piece of a line. A `fixed` piece was recognized by its shape (an address, a SID, a
+ * fingerprint) and is final: nothing is searched inside it again, so a learned name can
+ * neither split a real address nor change a placeholder.
+ */
+interface Piece {
+  readonly text: string;
+  readonly fixed: boolean;
+}
+
+const fixed = (text: string): Piece => ({ text, fixed: true });
+const plain = (text: string): Piece => ({ text, fixed: false });
+
+/**
+ * `text` cut at the matches of `pattern`. `replace` gives the pieces that take the place
+ * of a match, or undefined for a match that is not what the pattern looks for, which
+ * stays part of the text around it.
+ */
+function cut(
+  text: string,
+  pattern: RegExp,
+  replace: (match: RegExpExecArray) => readonly Piece[] | undefined,
+): Piece[] {
+  const pieces: Piece[] = [];
+  let from = 0;
+  for (const match of text.matchAll(pattern)) {
+    const replaced = replace(match);
+    if (replaced === undefined) continue;
+    if (match.index > from) pieces.push(plain(text.slice(from, match.index)));
+    pieces.push(...replaced);
+    from = match.index + match[0].length;
+  }
+  if (from < text.length) pieces.push(plain(text.slice(from)));
+  return pieces;
+}
+
 /** Placeholders in order of first sight, ASCII case ignored. */
 class Mapping {
   private readonly values = new Map<string, string>();
@@ -359,6 +418,8 @@ export class Sanitizer {
   private readonly ipv6 = new Map<string, string>();
   private readonly macs = new Map<string, string>();
   private readonly emails = new Map<string, string>();
+  private readonly sshFingerprints = new Map<string, string>();
+  private readonly hexFingerprints = new Map<string, string>();
   private readonly counts = new Map<SanitizedKind, number>();
   private sorted: Learned[] | undefined;
 
@@ -422,18 +483,40 @@ export class Sanitizer {
     return all;
   }
 
+  /**
+   * Shapes first, each on the text the ones before it left; then the learned names, in
+   * the text between the shapes only.
+   */
   private sanitizeText(text: string): string {
+    const shapes: ReadonlyArray<(text: string) => Piece[]> = [
+      (t) => this.cutSshFingerprints(t),
+      (t) => this.cutHexFingerprints(t),
+      (t) => this.cutSids(t),
+      (t) => this.cutEntraSids(t),
+      (t) => this.cutEmails(t),
+      (t) => this.cutMacs(t),
+      // IPv6 before IPv4: an address that ends in dotted numbers (`64:ff9b::192.0.2.33`)
+      // is one address.
+      (t) => this.cutIpv6(t),
+      (t) => this.cutIpv4(t),
+    ];
+    let pieces: Piece[] = [plain(text)];
+    for (const shape of shapes) {
+      pieces = pieces.flatMap((piece) => (piece.fixed ? [piece] : shape(piece.text)));
+    }
+    return pieces
+      .map((piece) => (piece.fixed ? piece.text : this.replaceNames(piece.text)))
+      .join('');
+  }
+
+  private replaceNames(text: string): string {
     let out = text;
     for (const { value, placeholder, kind } of this.learned()) {
       const next = replaceWord(out, value, placeholder);
       if (next !== out) this.count(kind);
       out = next;
     }
-    out = this.replaceSids(out);
-    out = this.replaceEmails(out);
-    out = this.replaceMacs(out);
-    out = this.replaceIpv4(out);
-    return this.replaceIpv6(out);
+    return out;
   }
 
   /** Names by the key that holds them, and in every string as in a text line. */
@@ -483,6 +566,9 @@ export class Sanitizer {
     }
     for (const match of line.matchAll(UNC_HOST)) {
       if (match[1] !== undefined) this.learnHost(match[1]);
+    }
+    for (const match of line.matchAll(CERT_KEY_ID)) {
+      if (match[1] !== undefined) this.learnAccount(match[1]);
     }
   }
 
@@ -575,22 +661,53 @@ export class Sanitizer {
     if (dc.length >= 2) this.learnDnsDomain(dc.join('.'));
   }
 
-  private replaceSids(text: string): string {
-    const domains = text.replace(
-      SID,
-      (sid: string, a: string, b: string, c: string, rid: string) => {
-        const key = `${a}-${b}-${c}`;
-        let placeholder = this.sids.get(key);
-        if (placeholder === undefined) {
-          placeholder = `S-1-5-21-1000000000-1000000000-${1000000001 + this.sids.size}`;
-          this.sids.set(key, placeholder);
-        }
-        this.count('sid');
-        return sid === placeholder + rid ? sid : `${placeholder}${rid}`;
-      },
-    );
-    return domains.replace(ENTRA_SID, (_sid: string, ...parts: string[]) => {
-      const key = parts.slice(0, 4).join('-');
+  private cutSshFingerprints(text: string): Piece[] {
+    return cut(text, SSH_SHA256, (match) => {
+      const key = match[1] ?? '';
+      let placeholder = this.sshFingerprints.get(key);
+      if (placeholder === undefined) {
+        // 43 characters, as a real one has, and plainly not one.
+        const n = String(this.sshFingerprints.size + 1).padStart(32, '0');
+        placeholder = `SHA256:fingerprint${n}`;
+        this.sshFingerprints.set(key, placeholder);
+      }
+      this.count('fingerprint');
+      return [fixed(placeholder)];
+    });
+  }
+
+  private cutHexFingerprints(text: string): Piece[] {
+    return cut(text, HEX_FINGERPRINT, (match) => {
+      const key = asciiLower(match[0]);
+      let placeholder = this.hexFingerprints.get(key);
+      if (placeholder === undefined) {
+        const n = (this.hexFingerprints.size + 1) % 65_536;
+        const pair = (byte: number) => byte.toString(16).padStart(2, '0');
+        placeholder = `${'00:'.repeat(14)}${pair(n >> 8)}:${pair(n & 0xff)}`;
+        this.hexFingerprints.set(key, placeholder);
+      }
+      this.count('fingerprint');
+      return [fixed(placeholder)];
+    });
+  }
+
+  private cutSids(text: string): Piece[] {
+    return cut(text, SID, (match) => {
+      const [, a = '', b = '', c = '', rid = ''] = match;
+      const key = `${a}-${b}-${c}`;
+      let placeholder = this.sids.get(key);
+      if (placeholder === undefined) {
+        placeholder = `S-1-5-21-1000000000-1000000000-${1000000001 + this.sids.size}`;
+        this.sids.set(key, placeholder);
+      }
+      this.count('sid');
+      return [fixed(`${placeholder}${rid}`)];
+    });
+  }
+
+  private cutEntraSids(text: string): Piece[] {
+    return cut(text, ENTRA_SID, (match) => {
+      const key = match.slice(1, 5).join('-');
       let placeholder = this.entraSids.get(key);
       if (placeholder === undefined) {
         const n = 1000000001 + this.entraSids.size;
@@ -598,13 +715,13 @@ export class Sanitizer {
         this.entraSids.set(key, placeholder);
       }
       this.count('sid');
-      return placeholder;
+      return [fixed(placeholder)];
     });
   }
 
   /** Scans around each `@`: no pattern can backtrack over a long run of characters. */
-  private replaceEmails(text: string): string {
-    let out = '';
+  private cutEmails(text: string): Piece[] {
+    const pieces: Piece[] = [];
     let from = 0;
     let at = text.indexOf('@');
     while (at !== -1) {
@@ -615,31 +732,35 @@ export class Sanitizer {
       while (end > at + 1 && text[end - 1] === '.') end -= 1;
       const local = text.slice(start, at);
       const domain = text.slice(at + 1, end);
-      if (
-        local.length >= 1 &&
-        local.length <= 64 &&
-        EMAIL_DOMAIN.test(domain) &&
-        !asciiLower(domain).endsWith('example.com')
-      ) {
-        const key = asciiLower(`${local}@${domain}`);
-        let placeholder = this.emails.get(key);
-        if (placeholder === undefined) {
-          placeholder = `person${pad(this.emails.size + 1)}@example.com`;
-          this.emails.set(key, placeholder);
-        }
-        this.count('email');
-        out += text.slice(from, start) + placeholder;
+      if (local.length >= 1 && local.length <= 64 && EMAIL_DOMAIN.test(domain)) {
+        if (start > from) pieces.push(plain(text.slice(from, start)));
+        pieces.push(fixed(this.emailPlaceholder(local, domain)));
         from = end;
       }
       at = text.indexOf('@', Math.max(at + 1, from));
     }
-    return out + text.slice(from);
+    if (from < text.length) pieces.push(plain(text.slice(from)));
+    return pieces;
   }
 
-  private replaceMacs(text: string): string {
-    return text.replace(MAC, (mac: string, separator: string) => {
+  /** An address at `example.com` identifies no one and stays. */
+  private emailPlaceholder(local: string, domain: string): string {
+    if (asciiLower(domain).endsWith('example.com')) return `${local}@${domain}`;
+    const key = asciiLower(`${local}@${domain}`);
+    let placeholder = this.emails.get(key);
+    if (placeholder === undefined) {
+      placeholder = `person${pad(this.emails.size + 1)}@example.com`;
+      this.emails.set(key, placeholder);
+    }
+    this.count('email');
+    return placeholder;
+  }
+
+  private cutMacs(text: string): Piece[] {
+    return cut(text, MAC, (match) => {
+      const [mac, separator = ':'] = match;
       const key = asciiLower(mac.replaceAll(separator, ':'));
-      if (key.startsWith('00:00:5e:00:53:')) return mac;
+      if (key.startsWith('00:00:5e:00:53:')) return [fixed(mac)];
       let placeholder = this.macs.get(key);
       if (placeholder === undefined) {
         const n = (this.macs.size + 1) % 256;
@@ -647,33 +768,37 @@ export class Sanitizer {
         this.macs.set(key, placeholder);
       }
       this.count('mac');
-      return placeholder.replaceAll(':', separator);
+      return [fixed(placeholder.replaceAll(':', separator))];
     });
   }
 
-  private replaceIpv4(text: string): string {
-    return text.replace(IPV4, (ip: string, ...groups: unknown[]) => {
-      const octets = groups.slice(0, 4).map(Number);
-      if (octets.some((octet) => octet > 255)) return ip;
+  private cutIpv4(text: string): Piece[] {
+    return cut(text, IPV4, (match) => {
+      const ip = match[0];
+      const octets = match.slice(1, 5).map(Number);
+      // Not an address: a version number, or a part of one.
+      if (octets.some((octet) => octet > 255)) return undefined;
       const kind = ipv4Kind(octets);
-      if (kind === 'keep' || [...this.ipv4.values()].includes(ip)) return ip;
+      if (kind === 'keep' || [...this.ipv4.values()].includes(ip)) return [fixed(ip)];
       let placeholder = this.ipv4.get(ip);
       if (placeholder === undefined) {
         placeholder = this.nextIpv4(kind);
         this.ipv4.set(ip, placeholder);
       }
       this.count('ipv4');
-      return placeholder;
+      return [fixed(placeholder)];
     });
   }
 
-  private replaceIpv6(text: string): string {
-    return text.replace(HEX_COLON_RUN, (run: string) => {
-      if (!run.includes(':')) return run;
+  private cutIpv6(text: string): Piece[] {
+    return cut(text, HEX_COLON_RUN, (match) => {
+      const run = match[0];
+      if (!run.includes(':')) return undefined;
       // A sentence may end right after the address: `from 2001:db8::7.`
       const candidate = isIPv6(run) ? run : trimEnd(run, '.:');
       const rest = run.slice(candidate.length);
-      if (!isIPv6(candidate)) return run;
+      if (!isIPv6(candidate)) return undefined;
+      const after = rest === '' ? [] : [plain(rest)];
       const lower = asciiLower(candidate);
       if (
         lower === '::' ||
@@ -681,7 +806,9 @@ export class Sanitizer {
         lower.startsWith('::ffff:') ||
         lower.startsWith('2001:db8:')
       ) {
-        return run;
+        // Kept. One that carries an IPv4 address (`::ffff:192.168.1.5`) is left as text,
+        // for that address to be replaced next.
+        return candidate.includes('.') ? undefined : [fixed(candidate), ...after];
       }
       let placeholder = this.ipv6.get(lower);
       if (placeholder === undefined) {
@@ -695,7 +822,7 @@ export class Sanitizer {
         this.ipv6.set(lower, placeholder);
       }
       this.count('ipv6');
-      return placeholder + rest;
+      return [fixed(placeholder), ...after];
     });
   }
 

@@ -1,7 +1,7 @@
 /**
  * The capture sanitizer (S14, PLAN phase 1 rule 5): no raw user name, host name, domain,
- * SID, address or e-mail survives, the same value always gets the same placeholder, and a
- * sanitized record still parses into the same kind of event.
+ * SID, address, e-mail or SSH key fingerprint survives, the same value always gets the
+ * same placeholder, and a sanitized record still parses into the same kind of event.
  */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -263,6 +263,120 @@ describe('capture sanitizer', () => {
     });
   });
 
+  describe('SSH key fingerprints (S14-R11)', () => {
+    const KEY_A = 'nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8';
+    const KEY_B = 'uH4bM1ab+Qz/2pLr9sT0vWxYzA1bC2dE3fG4hI5jK6l';
+    const MD5_A = '16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48';
+    const LINES = [
+      `Nov 30 09:01:12 srv-andes-01 sshd[1300]: Accepted publickey for jperez from 190.237.12.34 port 52014 ssh2: ED25519 SHA256:${KEY_A}`,
+      `Nov 30 09:05:40 srv-andes-01 sshd[1344]: Accepted publickey for mtorres from 190.237.12.35 port 52100 ssh2: RSA SHA256:${KEY_B}`,
+      JSON.stringify({
+        message: `Nov 30 09:07:02 srv-andes-01 sshd[1350]: Accepted publickey for jperez from 190.237.12.34 port 52200 ssh2: ED25519 SHA256:${KEY_A}`,
+      }),
+      // OpenSSH before 6.8, or with FingerprintHash md5: with the prefix and without it.
+      `Nov 30 09:08:00 srv-andes-01 sshd[1360]: Accepted publickey for jperez from 190.237.12.34 port 52300 ssh2: RSA MD5:${MD5_A}`,
+      `Nov 30 09:08:30 srv-andes-01 sshd[1361]: Found matching RSA key: ${MD5_A.toUpperCase()}`,
+      // A certificate: its key ID is a name its owner chose, and the CA's key has one too.
+      `Nov 30 09:09:00 srv-andes-01 sshd[1370]: Accepted publickey for deploy from 190.237.12.36 port 52400 ssh2: ED25519-CERT SHA256:${KEY_B} ID lucia@ventas-pc (serial 7) CA ED25519 SHA256:${KEY_A}`,
+    ];
+    const FIRST = `SHA256:fingerprint${'0'.repeat(31)}1`;
+    const SECOND = `SHA256:fingerprint${'0'.repeat(31)}2`;
+    const HEX = `${'00:'.repeat(14)}00:01`;
+
+    it('replaces them, the same key with the same placeholder in every line and format', () => {
+      const { lines, summary } = sanitizeLines(LINES);
+      const text = lines.join('\n');
+      for (const raw of [KEY_A, KEY_B, MD5_A, MD5_A.toUpperCase()]) expect(text).not.toContain(raw);
+      expect(lines[0]).toBe(
+        `Nov 30 09:01:12 host01 sshd[1300]: Accepted publickey for user01 from 203.0.113.1 port 52014 ssh2: ED25519 ${FIRST}`,
+      );
+      expect(lines[1]?.endsWith(`ssh2: RSA ${SECOND}`)).toBe(true);
+      expect(lines[2]).toContain(`ssh2: ED25519 ${FIRST}`);
+      expect(lines[3]?.endsWith(`ssh2: RSA MD5:${HEX}`)).toBe(true);
+      expect(lines[4]?.endsWith(`Found matching RSA key: ${HEX}`)).toBe(true);
+      expect(FIRST).toHaveLength('SHA256:'.length + 43);
+      expect(HEX).toHaveLength(MD5_A.length);
+      expect(summary.fingerprint).toBe(7);
+    });
+
+    it('replaces the key ID of a certificate, which its owner chose', () => {
+      const { lines } = sanitizeLines(LINES);
+      expect(lines[5]).toBe(
+        `Nov 30 09:09:00 host01 sshd[1370]: Accepted publickey for user03 from 203.0.113.3 port 52400 ssh2: ED25519-CERT ${SECOND} ID user04@DOMAIN01 (serial 7) CA ED25519 ${FIRST}`,
+      );
+      expect(lines.join('\n').toLowerCase()).not.toMatch(/lucia|ventas/);
+    });
+
+    it('leaves what only looks like one: other lengths, other hashes, longer runs', () => {
+      const kept = [
+        'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+        'SHA256=9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08',
+        `SHA256:${KEY_A}extra`,
+        `SHA256:${KEY_A.slice(0, 42)}`,
+        '00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00',
+        '00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee',
+      ];
+      for (const line of kept) expect(sanitizeLines([line]).lines).toEqual([line]);
+    });
+
+    it('still reads as the same login, and a second run changes nothing', () => {
+      const once = sanitizeLines(LINES).lines;
+      expect(sanitizeLines(once).lines).toEqual(once);
+      const event = linuxAuthParser.parse(once[0] ?? '', {
+        source: 'linux_auth',
+        host: 'unused',
+        receivedAt: new Date('2026-11-30T15:00:00Z'),
+        timezone: 'UTC',
+      });
+      expect(event.ok && event.event).toMatchObject({
+        host: 'host01',
+        outcome: 'success',
+        user: 'user01',
+        srcIp: '203.0.113.1',
+      });
+    });
+  });
+
+  describe('a name inside an address or a fingerprint', () => {
+    // `ada`, `be` and `ab` are user names, and also what an address or a key is written with.
+    const LINES = [
+      'Nov 30 09:00:01 web-01 sshd[811]: Accepted password for ada from 2a01:db9:ada::7 port 40001 ssh2',
+      'Nov 30 09:00:02 web-01 sshd[811]: Accepted password for be from 192.168.1.20 port 40002 ssh2',
+      'Nov 30 09:00:03 web-01 dhcpd[9]: DHCPACK on 192.168.1.20 to be:a0:12:34:56:78 (be-laptop) via eth0',
+      'Nov 30 09:00:04 web-01 sshd[811]: Accepted publickey for ab from 192.168.1.21 port 40003 ssh2: RSA SHA256:xx+ab/hbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E',
+    ];
+
+    it('does not split it: the whole address or key becomes one placeholder', () => {
+      const { lines } = sanitizeLines(LINES);
+      expect(lines).toEqual([
+        'Nov 30 09:00:01 host01 sshd[811]: Accepted password for user01 from 2001:db8::1 port 40001 ssh2',
+        'Nov 30 09:00:02 host01 sshd[811]: Accepted password for user02 from 10.10.0.1 port 40002 ssh2',
+        'Nov 30 09:00:03 host01 dhcpd[9]: DHCPACK on 10.10.0.1 to 00:00:5e:00:53:01 (user02-laptop) via eth0',
+        `Nov 30 09:00:04 host01 sshd[811]: Accepted publickey for user03 from 10.10.0.2 port 40003 ssh2: RSA SHA256:fingerprint${'0'.repeat(31)}1`,
+      ]);
+    });
+
+    it('does not change a placeholder either, when a name is written like part of one', () => {
+      // Users called `db8`, `person01` and `example`, next to the placeholders that hold them.
+      const { lines } = sanitizeLines([
+        'Nov 30 09:00:01 web-01 sshd[811]: Accepted password for db8 from 2a01:db9::7 port 40001 ssh2',
+        'Nov 30 09:00:02 web-01 sshd[811]: Accepted password for person01 from 192.168.1.20 port 40002 ssh2',
+        'Nov 30 09:00:03 web-01 sshd[811]: Accepted password for example from 192.168.1.20 port 40003 ssh2',
+        'Nov 30 09:00:04 web-01 postfix[7]: from=<lucia@andes.com.pe> to=<db8@example.com> relay=2a01:db9::7',
+      ]);
+      expect(lines[0]).toContain('for user01 from 2001:db8::1 port');
+      expect(lines[3]).toBe(
+        'Nov 30 09:00:04 host01 postfix[7]: from=<person01@example.com> to=<db8@example.com> relay=2001:db8::1',
+      );
+    });
+
+    it('takes an IPv6 address that ends in dotted numbers as one address', () => {
+      expect(
+        sanitizeLines(['relay 64:ff9b::190.237.12.34 mapped ::ffff:192.168.1.5 local ::1']).lines,
+      ).toEqual(['relay 2001:db8::1 mapped ::ffff:10.10.0.1 local ::1']);
+    });
+  });
+
   it('counts what it replaced, never naming it', () => {
     const { summary } = sanitize(RAW);
     expect(summary.user).toBeGreaterThan(0);
@@ -284,6 +398,13 @@ describe('capture sanitizer', () => {
       `${'.'.repeat(60_000)}:0`,
       `for user ${'"'.repeat(60_000)}x`,
       `for user a${'\\'.repeat(60_000)}b\\x`,
+      // What the fingerprint and certificate patterns start on, over and over.
+      `${'SHA256:'.repeat(8_000)}`,
+      `SHA256:${'A'.repeat(60_000)}`,
+      `${'ab:'.repeat(20_000)}`,
+      `MD5:${'ab:'.repeat(20_000)}zz`,
+      `${'ID '.repeat(20_000)}(serial 1) CA `,
+      `ID ${'x'.repeat(60_000)} (serial 1) CA `,
     ];
     const sanitizer = new Sanitizer();
     const started = performance.now();

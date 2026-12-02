@@ -2,8 +2,8 @@
  * Captures (S14, PLAN phase 1 rule 5): every capture listed in `scripts/captures/
  * captures.json` goes to the ingest endpoint exactly as the configuration of its host says
  * (the URI, the header, gzip NDJSON with `ack=stored`), becomes stored events and raises
- * the alerts it should. Captures are public: every address, SID and e-mail address in them
- * must be a placeholder.
+ * the alerts it should. Captures are public: every address, SID, e-mail address and SSH key
+ * fingerprint in them must be a placeholder.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -148,6 +148,16 @@ describe('captures are sanitized', () => {
     }
     for (const [email] of text.matchAll(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g)) {
       expect(email).toMatch(/@example\.com$/);
+    }
+  });
+
+  it('hold only placeholder SSH key fingerprints', () => {
+    // A fingerprint names a key, and a key published with an account gives the same one.
+    for (const [fingerprint] of text.matchAll(/SHA256:[A-Za-z0-9+/]{20,}/g)) {
+      expect(fingerprint).toMatch(/^SHA256:fingerprint\d{32}$/);
+    }
+    for (const [fingerprint] of text.matchAll(/[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){15,}/g)) {
+      expect(fingerprint).toMatch(/^(?:00:){14}[0-9a-f]{2}:[0-9a-f]{2}$/);
     }
   });
 
