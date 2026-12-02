@@ -28,8 +28,8 @@ Use a test machine, never one with real users' data.
          mkdir: on
    ```
 
-   `format: plain` writes each record as one JSON object per line, the same record the `http` output sends, in a file named after its tag (`centinela.linux_auth`, `centinela.windows_event`). The token in the file is not used: revoke it in **Tokens** when you are done.
-4. Start Fluent Bit with `fluent-bit -c capture.yaml` (as root on Linux, as an administrator on Windows), then make the events you want to capture happen, for example:
+   `format: plain` writes each record as one JSON object per line, the same record the `http` output sends, in a file named after its tag (`centinela.linux_auth`, `centinela.windows_event`). The token in the file is not used: revoke it in **Security** when you are done.
+4. Create the folder where it keeps its place, as the add-host screen says (`sudo mkdir -p /var/lib/fluent-bit/centinela`; on Windows `New-Item -ItemType Directory -Force "C:\ProgramData\fluent-bit\centinela"`), and start Fluent Bit, which its packages do not put on the `PATH`: `sudo /opt/fluent-bit/bin/fluent-bit -c capture.yaml` on Linux, `& "C:\Program Files\fluent-bit\bin\fluent-bit.exe" -c capture.yaml` in PowerShell as an administrator on Windows. Then make the events you want to capture happen, for example:
    - Linux: a few failed SSH logins (`ssh nobody@localhost`), a successful one, `sudo -l` as a user without sudo;
    - Windows: a failed sign-in (`runas /user:nobody cmd`), a test account added to the local Administrators group, `whoami /priv` with Sysmon installed.
 5. Stop Fluent Bit and copy the files from the capture folder.
