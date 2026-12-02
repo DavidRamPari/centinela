@@ -42,6 +42,15 @@ describe('configuration', () => {
     expect(config.senders.map((s) => s.name)).toEqual(['fw-01', 'linux-servers']);
   });
 
+  it('loads the configuration docker compose mounts', () => {
+    const { config } = loadConfig(join(import.meta.dirname, '..', 'collector.compose.yml'), env);
+    expect(config.server).toMatchObject({ url: 'http://server:3000', allow_http: true });
+    expect(config.listeners.map((l) => `${l.protocol}/${l.port}`)).toEqual([
+      'tcp/5514',
+      'udp/5514',
+    ]);
+  });
+
   it('fills the defaults and resolves paths against the file', () => {
     const { config } = validateConfig(base(), env, dir.path);
     expect(config.spool).toEqual({
