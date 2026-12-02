@@ -55,6 +55,11 @@ export const monitorMetaSchema = z.object({
 });
 export type MonitorMeta = z.infer<typeof monitorMetaSchema>;
 
+/** Whether a rule id names one of Centinela's monitors (`centinela-…`) rather than a rule. */
+export function isMonitorId(id: string): boolean {
+  return monitorMetaSchema.shape.id.safeParse(id).success;
+}
+
 export const LICENSES = ['DRL-1.1', 'MIT'] as const;
 export const licenseSchema = z.enum(LICENSES);
 export type License = z.infer<typeof licenseSchema>;
