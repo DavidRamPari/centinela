@@ -22,7 +22,9 @@ ALTER TABLE alerts ADD CONSTRAINT alerts_rule_type_check
 
 -- Down Migration
 
--- System alerts cannot outlive their type: they go first.
+-- System alerts cannot outlive their type: they go first. The host.create and host.update
+-- rows of audit_log stay, since the audit log is never rewritten; a version from before S14
+-- lists them only filtered by action (ARCHITECTURE §8.3).
 DELETE FROM alerts WHERE rule_type = 'system';
 ALTER TABLE alerts DROP CONSTRAINT alerts_rule_type_check;
 ALTER TABLE alerts ADD CONSTRAINT alerts_rule_type_check
