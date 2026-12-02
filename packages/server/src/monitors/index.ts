@@ -4,6 +4,10 @@
  * detection engine: a silence is the absence of events, which event time cannot measure.
  * So they are outside the engine and outside its determinism guarantee, and tests run
  * them with an injected clock.
+ *
+ * A monitor must not take Centinela's own absence for a host's: the runner raises nothing
+ * until its runs have followed each other for `MONITOR_GRACE_MS` since it started, since
+ * a gap between two runs or since a run failed (S14-R09).
  */
 import type { MonitorMeta } from '@centinela/shared';
 import type { Pool } from 'pg';
@@ -24,6 +28,22 @@ export function monitorMeta(id: string): MonitorMeta | undefined {
 /** How often the monitors run. */
 export const MONITOR_INTERVAL_MS = 60_000;
 
+/**
+ * How long the monitors must have run without a break before they raise anything
+ * (S14-R09). While Centinela is stopped, its database is down or its machine is suspended,
+ * hosts cannot deliver: their shippers keep the logs and try again, Fluent Bit after a
+ * wait of up to 2,000 seconds (its `scheduler.cap`). Without this wait the first run
+ * after an outage would call every host silent for Centinela's own silence. 45 minutes
+ * covers that longest wait with room for the delivery itself.
+ */
+export const MONITOR_GRACE_MS = 45 * 60_000;
+
+/**
+ * Two runs further apart than this were not consecutive: the process was suspended with
+ * its machine, or the clock jumped ahead. The wait starts again, as after a restart.
+ */
+export const MONITOR_MAX_GAP_MS = 5 * MONITOR_INTERVAL_MS;
+
 export interface MonitorRunner {
   /** Run every monitor once; returns the alerts created. */
   runOnce(): Promise<number>;
@@ -39,7 +59,13 @@ export interface MonitorRunnerOptions {
   publisher?: AlertPublisher;
   now?: () => Date;
   intervalMs?: number;
+  /** Default `MONITOR_GRACE_MS`; 0 raises from the first run. */
+  graceMs?: number;
+  /** Default `MONITOR_MAX_GAP_MS`. */
+  maxGapMs?: number;
   onError?: (err: unknown) => void;
+  /** Two runs were `gapMs` apart, more than `maxGapMs`: the wait starts again. */
+  onGap?: (gapMs: number) => void;
 }
 
 /**
@@ -57,22 +83,53 @@ export async function lastRaised(pool: Pool, monitorId: string): Promise<Map<str
 
 export function createMonitorRunner(options: MonitorRunnerOptions): MonitorRunner {
   const now = options.now ?? (() => new Date());
+  const graceMs = options.graceMs ?? MONITOR_GRACE_MS;
+  const maxGapMs = options.maxGapMs ?? MONITOR_MAX_GAP_MS;
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<number> | undefined;
+  /** The clock at the last run, or when the runner was made. */
+  let lastRunAt = now().getTime();
+  /** How long the runs have followed each other without a break or a failure. */
+  let watchedMs = 0;
 
-  async function run(): Promise<number> {
-    const at = now();
+  /**
+   * Count the time since the last run as watched, unless the runs were too far apart. A
+   * clock set back adds nothing and takes nothing away.
+   */
+  function watch(at: Date): void {
+    const gapMs = at.getTime() - lastRunAt;
+    lastRunAt = at.getTime();
+    if (gapMs > maxGapMs) {
+      watchedMs = 0;
+      options.onGap?.(gapMs);
+    } else if (gapMs > 0) {
+      watchedMs += gapMs;
+    }
+  }
+
+  async function check(at: Date): Promise<number> {
+    // Read even while waiting: a database that cannot answer starts the wait again.
     const hosts = await hostStates(options.pool, at);
-    const candidates = silentHostCandidates(
-      hosts,
-      await lastRaised(options.pool, HOST_SILENT.id),
-      at,
-    );
+    const raised = await lastRaised(options.pool, HOST_SILENT.id);
+    if (watchedMs < graceMs) return 0;
+    const candidates = silentHostCandidates(hosts, raised, at);
     if (candidates.length === 0) return 0;
     const { created, updated } = await options.sink.upsert(candidates);
     for (const alert of created) options.publisher?.publish({ type: 'alert.created', alert });
     for (const alert of updated) options.publisher?.publish({ type: 'alert.updated', alert });
     return created.length;
+  }
+
+  async function run(): Promise<number> {
+    const at = now();
+    watch(at);
+    try {
+      return await check(at);
+    } catch (err) {
+      // While the database fails, ingest fails with it and hosts cannot deliver either.
+      watchedMs = 0;
+      throw err;
+    }
   }
 
   // One run at a time: a slow database must not stack runs on top of each other.

@@ -1,7 +1,9 @@
 /**
  * `centinela-host-silent` (S14, ARCHITECTURE §7.1) with an injected clock: a host past its
  * limit raises one alert, a host with no limit never does, a host that returns stops being
- * silent and raises again only after a new silence.
+ * silent and raises again only after a new silence. And the runner's wait (S14-R09): it
+ * raises nothing until its runs have followed each other for 45 minutes, so Centinela's
+ * own downtime is not taken for a host's silence.
  */
 import { alertDetailResponseSchema, alertsPageSchema, type Alert } from '@centinela/shared';
 import request from 'supertest';
@@ -14,7 +16,13 @@ import {
   hostSilentDedupKey,
   silentHostCandidates,
 } from '../../src/monitors/host-silent.js';
-import { createMonitorRunner, monitorMeta, MONITORS } from '../../src/monitors/index.js';
+import {
+  MONITOR_GRACE_MS,
+  MONITORS,
+  createMonitorRunner,
+  monitorMeta,
+  type MonitorRunner,
+} from '../../src/monitors/index.js';
 import type { AlertPublisher } from '../../src/pipeline/types.js';
 import { createTestApp } from '../helpers/app.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
@@ -108,13 +116,37 @@ describe('centinela-host-silent: with the database and an injected clock', () =>
     published.length = 0;
   });
 
+  /** A runner that raises from its first run: these tests are about what it raises. */
   function runner() {
     return createMonitorRunner({
       pool: db.pool,
       sink: createPgAlertSink(db.pool, { now: () => clock }),
       publisher,
       now: () => clock,
+      graceMs: 0,
     });
+  }
+
+  /** A runner made at `start` that waits as the server's does. */
+  function waitingRunner(start: number, onGap?: (gapMs: number) => void) {
+    clock = at(start);
+    return createMonitorRunner({
+      pool: db.pool,
+      sink: createPgAlertSink(db.pool, { now: () => clock }),
+      publisher,
+      now: () => clock,
+      ...(onGap ? { onGap } : {}),
+    });
+  }
+
+  /** One run a minute from minute `from` to minute `to` after `start`; the alerts created. */
+  async function runEachMinute(monitor: MonitorRunner, start: number, from: number, to: number) {
+    let created = 0;
+    for (let minute = from; minute <= to; minute += 1) {
+      clock = at(start + minute * MINUTE);
+      created += await monitor.runOnce();
+    }
+    return created;
   }
 
   async function stream(host: string, lastSeen: Date, options: StreamOptions = {}) {
@@ -308,6 +340,7 @@ describe('centinela-host-silent: with the database and an injected clock', () =>
       sink: createPgAlertSink(db.pool, { now: () => clock }),
       now: () => clock,
       intervalMs: 20,
+      graceMs: 0,
       onError: (err) => errors.push(err),
     });
     monitor.start();
@@ -318,6 +351,82 @@ describe('centinela-host-silent: with the database and an injected clock', () =>
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(await alertsOf('web-07')).toEqual([]);
     expect(errors).toEqual([]);
+  });
+
+  describe('the wait before it raises (S14-R09)', () => {
+    it('covers the longest wait between two tries of Fluent Bit, 2,000 seconds', () => {
+      expect(MONITOR_GRACE_MS).toBe(45 * MINUTE);
+      expect(MONITOR_GRACE_MS).toBeGreaterThan(2000 * 1000);
+    });
+
+    it('does not take two days of Centinela being down for the silence of its hosts', async () => {
+      for (const host of ['web-01', 'web-02', 'db-01']) await stream(host, at(0));
+      // Centinela starts again two days later: by the clock alone, every host is silent.
+      const start = 48 * HOUR;
+      const monitor = waitingRunner(start);
+      expect((await hostStates(db.pool, clock)).map((h) => h.status)).toEqual([
+        'silent',
+        'silent',
+        'silent',
+      ]);
+      expect(await runEachMinute(monitor, start, 1, 5)).toBe(0);
+      // Two of them deliver what they kept: one at once, one after Fluent Bit's longest wait.
+      await signal('web-01', at(start + 5 * MINUTE));
+      expect(await runEachMinute(monitor, start, 6, 34)).toBe(0);
+      await signal('web-02', at(start + 34 * MINUTE));
+      expect(await runEachMinute(monitor, start, 35, 44)).toBe(0);
+      expect(published).toEqual([]);
+      // The wait is over: only the host that never came back is silent.
+      expect(await runEachMinute(monitor, start, 45, 50)).toBe(1);
+      expect((await alertsOf('db-01')).map((a) => [a.first_seen, a.last_seen, a.count])).toEqual([
+        [at(0), at(start + 45 * MINUTE), 1],
+      ]);
+      expect(await alertsOf('web-01')).toEqual([]);
+      expect(await alertsOf('web-02')).toEqual([]);
+    });
+
+    it('waits again after a gap between two runs, as a suspended machine leaves', async () => {
+      await stream('web-01', at(0));
+      await stream('web-02', at(0));
+      const gaps: number[] = [];
+      const monitor = waitingRunner(0, (gapMs) => gaps.push(gapMs));
+      expect(await runEachMinute(monitor, 0, 1, 60)).toBe(0);
+      // The machine sleeps for two days; the next run is the first after it wakes up.
+      const awake = 49 * HOUR;
+      expect(await runEachMinute(monitor, awake, 0, 44)).toBe(0);
+      expect(gaps).toEqual([48 * HOUR]);
+      await signal('web-01', at(awake + 44 * MINUTE));
+      expect(await runEachMinute(monitor, awake, 45, 46)).toBe(1);
+      expect((await alertsOf('web-02')).map((a) => a.first_seen)).toEqual([at(0)]);
+      expect(await alertsOf('web-01')).toEqual([]);
+    });
+
+    it('waits again after a run that fails, as when the database is down', async () => {
+      await stream('web-01', at(0));
+      const start = 30 * HOUR;
+      const monitor = waitingRunner(start);
+      expect(await runEachMinute(monitor, start, 1, 44)).toBe(0);
+      // The database refuses the run that would have ended the wait.
+      const query = vi
+        .spyOn(db.pool, 'query')
+        .mockRejectedValueOnce(new Error('the database is down'));
+      clock = at(start + 45 * MINUTE);
+      await expect(monitor.runOnce()).rejects.toThrow('the database is down');
+      query.mockRestore();
+      // Hosts could not deliver while it was down: they get the whole wait again.
+      expect(await runEachMinute(monitor, start, 46, 89)).toBe(0);
+      expect(await runEachMinute(monitor, start, 90, 91)).toBe(1);
+    });
+
+    it('keeps the time it has waited when the clock is set back', async () => {
+      await stream('web-01', at(0));
+      const start = 30 * HOUR;
+      const monitor = waitingRunner(start);
+      expect(await runEachMinute(monitor, start, 1, 30)).toBe(0);
+      // Set back twenty minutes after thirty of waiting: fifteen more are enough.
+      expect(await runEachMinute(monitor, start, 10, 24)).toBe(0);
+      expect(await runEachMinute(monitor, start, 25, 26)).toBe(1);
+    });
   });
 
   it('lists each host with its sources, lag, rejected lines and events of the last day', async () => {

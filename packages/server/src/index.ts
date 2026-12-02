@@ -8,7 +8,7 @@ import { createPool } from './db/pool.js';
 import { createDetector } from './detection/index.js';
 import { loadDotEnv } from './env.js';
 import { createLogger } from './logger.js';
-import { createMonitorRunner } from './monitors/index.js';
+import { MONITOR_GRACE_MS, createMonitorRunner } from './monitors/index.js';
 import { createPipeline } from './pipeline/index.js';
 import { createRuleCatalog } from './pipeline/rule-catalog.js';
 import { createSseHub } from './realtime/hub.js';
@@ -83,14 +83,24 @@ const checkpointTimer = setInterval(() => {
 checkpointTimer.unref();
 
 // Monitors (ARCHITECTURE §7.1): checks on Centinela's own inputs, such as a host that
-// stopped sending, which raise `system` alerts on the wall clock, once a minute.
+// stopped sending, which raise `system` alerts on the wall clock, once a minute. They wait
+// before they raise anything, so hosts can deliver what they kept while Centinela was down.
 const monitors = createMonitorRunner({
   pool,
   sink: createPgAlertSink(pool),
   publisher: hub,
-  onError: (err) => logger.error({ err }, 'monitor run failed'),
+  onError: (err) => logger.error({ err }, 'monitor run failed; monitors wait again'),
+  onGap: (gapMs) =>
+    logger.warn(
+      { gapSeconds: Math.round(gapMs / 1000), waitMinutes: MONITOR_GRACE_MS / 60_000 },
+      'monitors did not run for a while (suspended machine or clock change); they wait again',
+    ),
 });
 monitors.start();
+logger.info(
+  { waitMinutes: MONITOR_GRACE_MS / 60_000 },
+  'monitors started; they raise alerts after the wait',
+);
 
 // Content-pack playbooks (optional): read once now, served from memory.
 const content = loadContentPack(config.contentDir);
