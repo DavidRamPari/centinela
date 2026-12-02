@@ -79,6 +79,18 @@ describe('hosts page', () => {
     const table = await hostsTable();
     await user.click(within(rowOf(table, 'web-01')).getByRole('button', { name: 'Change web-01' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change web-01' });
+    // The drawer shows every value of the row: a narrow table hides some of its columns.
+    for (const [term, value] of [
+      ['Status', 'Sending'],
+      ['Sends', 'Linux auth.log, nginx access log'],
+      ['Lag', '12s'],
+      ['Events, 24 h', '8,450'],
+      ['Refused', '0'],
+    ] as const) {
+      const row = within(dialog).getByText(term, { selector: 'dt' }).parentElement;
+      if (!row) throw new Error(`no ${term} in the drawer`);
+      expect(within(row).getByText(value)).toBeInTheDocument();
+    }
     await user.selectOptions(
       within(dialog).getByLabelText('Alert when it sends nothing for'),
       'Never: it comes and goes',
