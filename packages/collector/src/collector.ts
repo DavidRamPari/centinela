@@ -121,7 +121,16 @@ export function createCollector(loaded: LoadedConfig, options: CollectorOptions 
               log,
               now,
               onMessage: (arrival) => {
-                if (spool.append(arrival.sender.name, envelopeOf(arrival))) counters.spooled += 1;
+                try {
+                  if (spool.append(arrival.sender.name, envelopeOf(arrival))) counters.spooled += 1;
+                } catch (err) {
+                  // The disk failed while older messages were dropped to make room. Thrown
+                  // from a socket's handler, this would end the process (S16-R04).
+                  counters.spoolDropped += 1;
+                  log.error('could not make room in the spool; a message was dropped', {
+                    error: String(err),
+                  });
+                }
               },
             }),
           );

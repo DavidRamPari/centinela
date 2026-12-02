@@ -3,6 +3,8 @@
  * reaches the server and how, TLS with certificates made in the test, senders outside the
  * allowed networks, the limits, and the spool across an outage and a restart.
  */
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCollector, type Collector } from '../src/collector.js';
@@ -430,5 +432,55 @@ describe('spool', () => {
     expect(fake.requests).toHaveLength(1);
     expect(collector.spool.stats().messages).toBe(1);
     socket.destroy();
+  });
+
+  describe('when the disk refuses what the spool records (S16-R04)', () => {
+    /** A directory where the cursor's temporary file goes: every cursor save fails. */
+    const blockCursor = (sender: string) =>
+      mkdirSync(join(spoolDir.path, sender, 'cursor.json.tmp'), { recursive: true });
+    const faults: unknown[] = [];
+    const record = (fault: unknown) => faults.push(fault);
+    beforeEach(() => {
+      faults.length = 0;
+      process.on('unhandledRejection', record);
+      process.on('uncaughtException', record);
+    });
+    afterEach(() => {
+      process.off('unhandledRejection', record);
+      process.off('uncaughtException', record);
+    });
+
+    it('keeps forwarding after a delivery it cannot record, and sends nothing twice', async () => {
+      blockCursor('bastion');
+      const collector = await start(testConfig(spoolDir.path, fake.url));
+      const socket = await tcpClient(portOf(collector, 'tcp'));
+      socket.write('<13>first\n');
+      await until(() => collector.counters.sent === 1, 5000, 'the first delivery');
+      socket.write('<13>second\n');
+      await until(() => collector.counters.sent === 2, 5000, 'the second delivery');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(messages()).toEqual(['<13>first', '<13>second']);
+      expect(faults).toEqual([]);
+      socket.destroy();
+    });
+
+    it('drops and counts, without throwing, when making room fails', async () => {
+      fake.answer = () => ({ status: 403 });
+      blockCursor('bastion');
+      const config = testConfig(spoolDir.path, fake.url);
+      config.config.spool.max_bytes = 1024 * 1024;
+      const collector = await start(config);
+      const socket = await tcpClient(portOf(collector, 'tcp'));
+      const pad = 'x'.repeat(900);
+      // About 2.2 MB into a 1 MiB spool whose cursor cannot be saved after a drop.
+      for (let i = 0; i < 2000; i += 1) socket.write(`<13>${i} ${pad}\n`);
+      await until(() => collector.counters.received === 2000, 10_000, 'all received');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(faults).toEqual([]);
+      expect(collector.counters.spoolDropped).toBeGreaterThan(0);
+      // Every message is waiting or counted as dropped.
+      expect(collector.spool.stats().messages + collector.counters.spoolDropped).toBe(2000);
+      socket.destroy();
+    }, 20_000);
   });
 });

@@ -128,7 +128,16 @@ export class Forwarder {
       }
       const result = await this.post(sender, batch);
       if (result.kind === 'stored') {
-        spool.commit(batch);
+        try {
+          spool.commit(batch);
+        } catch (err) {
+          // The spool is past the batch already; only a restart would send it again. An
+          // error thrown here would end this loop, and the process with it (S16-R04).
+          log.error('could not record a delivered batch in the spool', {
+            sender,
+            error: String(err),
+          });
+        }
         backoff = BACKOFF_START_MS;
         this.options.onSent?.(sender, batch.lines.length, result.rejected);
         if (result.rejected > 0) {

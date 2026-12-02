@@ -198,14 +198,19 @@ export class Spool {
     renameSync(temporary, join(queue.dir, CURSOR));
   }
 
-  /** Drop the head segment of `queue`, already sent or not, and point the cursor past it. */
+  /**
+   * Drop the head segment of `queue`, already sent or not, and point the cursor past it.
+   * The queue changes before the disk does: when deleting the file or saving the cursor
+   * fails, the error is thrown with the queue already past the segment, and only a
+   * restart reads it again (at least once, S16-R04).
+   */
   private removeHead(queue: Queue): void {
     const head = queue.segments.shift();
     if (head === undefined) return;
-    unlinkSync(this.path(queue, head.seq));
     if (queue.segments.length === 0) queue.writable = false;
     queue.offset = 0;
     queue.sent = 0;
+    unlinkSync(this.path(queue, head.seq));
     this.saveCursor(queue);
   }
 
@@ -228,21 +233,24 @@ export class Spool {
     if (segment === undefined) return false;
     const unsentBytes = index === 0 ? segment.size - queue.offset : segment.size;
     const unsentLines = index === 0 ? segment.lines - queue.sent : segment.lines;
+    // Count first, then touch the disk: a disk error must leave neither the bound nor the
+    // count of dropped messages wrong (S16-R04).
+    this.bytes -= unsentBytes;
+    if (unsentLines > 0) this.options.onDrop?.(queue.name, unsentLines);
     if (index === 0) {
       this.removeHead(queue);
     } else {
-      unlinkSync(this.path(queue, segment.seq));
       queue.segments.splice(index, 1);
       if (index === queue.segments.length) queue.writable = false;
+      unlinkSync(this.path(queue, segment.seq));
     }
-    this.bytes -= unsentBytes;
-    if (unsentLines > 0) this.options.onDrop?.(queue.name, unsentLines);
     return true;
   }
 
   /**
    * Queue one record (an envelope, without its LF) for `sender`. Returns false when it was
-   * dropped because the spool is full.
+   * dropped because the spool is full. Throws when the disk fails while older messages
+   * are dropped to make room: they are gone and counted, this record is not queued.
    */
   append(sender: string, record: string): boolean {
     const queue = this.queue(sender);
@@ -382,7 +390,11 @@ export class Spool {
     return { sender, seq: head.seq, start, end, lines };
   }
 
-  /** The server stored `batch`: move the cursor past it. */
+  /**
+   * The server stored `batch`: move the cursor past it. When the disk refuses the new
+   * cursor this throws, with the spool already past the batch: it is not read again in this
+   * run, and a restart sends it again (at least once).
+   */
   commit(batch: Batch): void {
     const queue = this.queue(batch.sender);
     queue.inFlight = undefined;
