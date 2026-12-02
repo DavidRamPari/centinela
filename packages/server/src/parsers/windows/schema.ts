@@ -100,6 +100,8 @@ export type WinlogbeatEvent = z.infer<typeof winlogbeatEventSchema>;
  * their names. `TimeCreated` is local time with its offset, to the second.
  */
 export const fluentBitEventSchema = flatEnvelopeSchema.extend({
+  /** `0x` text, or the integer 0 that `pack.c` writes when the event has no keywords. */
+  Keywords: z.union([z.string(), z.literal(0).transform(() => undefined)]).optional(),
   EventData: dataSchema.nullish(),
   StringInserts: z.array(z.unknown()).nullish(),
 });

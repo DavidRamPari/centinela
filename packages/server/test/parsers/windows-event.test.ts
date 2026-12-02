@@ -362,6 +362,19 @@ describe("windows_event: Fluent Bit's shape", () => {
     expect(event.fields.EventID).toBe(4625);
   });
 
+  it('reads a record whose Keywords Fluent Bit wrote as the number 0 (none in the event)', () => {
+    // pack.c writes a null Keywords variant as the integer 0, not as `0x` text.
+    const record = JSON.parse(fluentBit(4625, FAILED_LOGON_TYPED)) as Record<string, unknown>;
+    const line = JSON.stringify({ ...record, Keywords: 0 });
+    expect(parse(line)).toMatchObject({
+      action: 'windows_logon',
+      outcome: 'failure',
+      user: 'administrador',
+      host: 'ws-0187',
+    });
+    expect(parse(line).fields.EventID).toBe(4625);
+  });
+
   it('rejects a record whose envelope or data is not what Fluent Bit writes', () => {
     const record = JSON.parse(fluentBit(4625, FAILED_LOGON_TYPED)) as Record<string, unknown>;
     expect(rejection(JSON.stringify({ ...record, EventID: 'x' }))).toBe(
