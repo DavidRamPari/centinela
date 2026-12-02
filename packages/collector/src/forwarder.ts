@@ -177,6 +177,7 @@ export class Forwarder {
     const body = gzipSync(`${batch.lines.join('\n')}\n`);
     const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
     return new Promise<PostResult>((resolve) => {
+      let response: IncomingMessage | undefined;
       const req = send(
         url,
         {
@@ -192,14 +193,23 @@ export class Forwarder {
           ...(this.options.ca === undefined ? {} : { ca: this.options.ca }),
         },
         (res) => {
+          response = res;
+          // The status decides, also when the body after it is cut off: a 200 means the
+          // batch is stored, and sending it again would store it twice (S16-R05).
           readBody(res).then(
             (text) => resolve(interpret(res, text)),
-            (err: unknown) => resolve({ kind: 'retry', waitMs: undefined, reason: String(err) }),
+            () => resolve(interpret(res, '')),
           );
         },
       );
       req.on('timeout', () => req.destroy(new Error('request timed out')));
-      req.on('error', (err) => resolve({ kind: 'retry', waitMs: undefined, reason: err.message }));
+      req.on('error', (err) =>
+        resolve(
+          response === undefined
+            ? { kind: 'retry', waitMs: undefined, reason: err.message }
+            : interpret(response, ''),
+        ),
+      );
       req.end(body);
     });
   }

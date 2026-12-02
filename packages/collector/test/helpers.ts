@@ -29,7 +29,13 @@ export interface Received {
   status: number;
 }
 
-export type Answer = { status: number; headers?: Record<string, string>; body?: string };
+/** `cut`: the status line and half the body, then the connection breaks. */
+export type Answer = {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string;
+  cut?: boolean;
+};
 
 /** An HTTP server standing in for Centinela's ingest endpoint. */
 export class FakeIngest {
@@ -73,8 +79,19 @@ export class FakeIngest {
         const answer = this.answer(received);
         received.status = answer.status;
         this.requests.push(received);
+        const body = answer.body ?? '{}';
+        if (answer.cut === true) {
+          res.writeHead(answer.status, {
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(body) + 100),
+            ...answer.headers,
+          });
+          res.write(body.slice(0, Math.ceil(body.length / 2)));
+          setTimeout(() => res.socket?.destroy(), 20);
+          return;
+        }
         res.writeHead(answer.status, { 'content-type': 'application/json', ...answer.headers });
-        res.end(answer.body ?? '{}');
+        res.end(body);
       });
     });
     await new Promise<void>((resolve) => this.server?.listen(port, '127.0.0.1', resolve));

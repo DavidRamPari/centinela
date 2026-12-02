@@ -112,6 +112,24 @@ describe('forwarding', () => {
     socket.destroy();
   });
 
+  it('takes a 200 whose body is cut off as stored, and does not send the batch again', async () => {
+    fake.answer = (request) => ({
+      status: 200,
+      body: JSON.stringify({ accepted: request.envelopes.length, rejected: 0 }),
+      cut: true,
+    });
+    const collector = await start(testConfig(spoolDir.path, fake.url));
+    const socket = await tcpClient(portOf(collector, 'tcp'));
+    socket.write('<13>once\n');
+    await until(() => fake.requests.length === 1);
+    await until(() => collector.spool.stats().messages === 0, 3000, 'the commit');
+    // Before S16-R05 the batch came back after the first second of backoff.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(fake.requests).toHaveLength(1);
+    expect(collector.counters).toMatchObject({ sent: 1, postFailures: 0 });
+    socket.destroy();
+  });
+
   it('closes a connection whose frame length is a protocol error', async () => {
     const collector = await start(testConfig(spoolDir.path, fake.url));
     const socket = await tcpClient(portOf(collector, 'tcp'));
