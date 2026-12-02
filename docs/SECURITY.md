@@ -86,9 +86,22 @@ The Security page creates and revokes bearer tokens for `POST /api/ingest`. A to
 
 A token can be limited to some sources and some hosts when it is created (S11). Hosts are exact names, or the start of a name followed by `*` (`web-*`), compared without regard to case; nothing typed there is ever used as a regular expression. A request for a source or host outside the token's scope is refused with `403` before its body is read, and a line that names its own host (a syslog header, Sysmon's `Computer`) outside the scope is rejected with `host not allowed for this token`. Give each shipper a token scoped to the host it runs on: a stolen token then writes only for that host. Empty lists allow everything, as tokens created before S11 do; `INGEST_TOKEN` is never scoped, so keep it for bootstrap and scripts. Creating a token records its scope in the audit log.
 
+## Hosts and their Fluent Bit configuration
+
+The hosts page (S14) adds a machine with one form: Centinela creates a token scoped to that host's name (and the names under it, `web-01.*`, since Windows writes the full computer name) and to the sources chosen, and gives back a Fluent Bit configuration that holds the token. The configuration is shown once, like a token's secret: download it or copy it then. Revoke the token in the Security page if the file is lost or the host is retired; adding the host again creates a new token.
+
+- The file holds a bearer token: keep it readable only by administrators (the file's comments and the screen give the `chmod` and `icacls` commands) and do not commit it anywhere.
+- The configuration sends over HTTPS with certificate verification on. The server address must be `https`; plain `http` is accepted only to `localhost`, `127.0.0.1` or `[::1]`, for Fluent Bit running on the same machine as Centinela. Put a TLS proxy with a certificate the hosts trust in front of Centinela before you add machines from a network.
+- Host names and the server address are checked against allowlists of characters, and every value is written as a quoted YAML string, so what is typed in the form cannot add keys or inputs to the file.
+- Centinela never downloads, installs or runs Fluent Bit. Install it from its official page, <https://docs.fluentbit.io/manual/installation/getting-started-with-fluent-bit>, and verify the download as that page says: the signing key's fingerprint for the Linux package repositories, the SHA256 of the Windows installer.
+- Fluent Bit drops a chunk the server answers with `400`, `401` or `403` and keeps retrying everything else, with a disk buffer of at most 500 MB per output, so a revoked token stops a host for good and an outage does not fill its disk.
+- A host whose token is used from somewhere else can write only for its own name and sources (S11's scope). A host that stops sending raises the `centinela-host-silent` alert after its limit (a day unless stated), so a stopped or reconfigured shipper does not go unnoticed.
+
+Captures of what shippers send are committed as test samples (`scripts/captures/`) only after `npm run captures:sanitize` and a read: the repository is public.
+
 ## Audit log
 
-The Security page and `GET /api/audit` list, newest first: sign-ins, failed sign-ins (with the attempted user name), lockouts, sign-outs, alert triage (single and bulk), rule enable/disable, token creation and revocation, and dashboard uploads, each with the actor, the target, the client IP and details. Triage and token changes are written in the same transaction as the change, and so are a failed sign-in and the lockout it triggers. Entries are listed in the order they were written (a database sequence), not by timestamp, so rows written in the same millisecond keep their order. The application only inserts audit rows; it cannot protect them from someone with direct write access to the database.
+The Security page and `GET /api/audit` list, newest first: sign-ins, failed sign-ins (with the attempted user name), lockouts, sign-outs, alert triage (single and bulk), rule enable/disable, token creation and revocation, dashboard uploads, and hosts added or changed (S14), each with the actor, the target, the client IP and details. Triage, token and host changes are written in the same transaction as the change, and so are a failed sign-in and the lockout it triggers. Entries are listed in the order they were written (a database sequence), not by timestamp, so rows written in the same millisecond keep their order. The application only inserts audit rows; it cannot protect them from someone with direct write access to the database.
 
 ## Security headers
 

@@ -19,6 +19,10 @@ flowchart LR
     B[nginx / Apache access logs]
     C[Windows event log JSON]
   end
+  A --> FB[Fluent Bit on each host]
+  B --> FB
+  C --> FB
+  FB --> I
   A --> I
   B --> I
   C --> I
@@ -30,6 +34,8 @@ flowchart LR
   D --> K[Correlation engine]
   D --> AS[Alert sink: dedup and suppression]
   K --> AS
+  ST[(hosts and streams)] --> M[Monitors: a host stopped sending]
+  M --> AS
   AS --> AL[(alerts)]
   AS --> RT[SSE /api/stream]
   S --> API[REST API]
@@ -65,11 +71,15 @@ centinela/
         realtime/              SSE hub (S4)
         auth/  security/       (S6)
         content/               playbook loader (S7)
+        shippers/              the Fluent Bit configuration of a host (S14)
+        monitors/              checks on Centinela's own inputs, raising system alerts (S14)
+        captures/              the capture sanitizer, npm run captures:sanitize (S14)
     web/
       src/
         app/  pages/  features/<area>/  components/ui/  api/  i18n/  mocks/
     loggen/                    seeded demo data generator with ground truth (S1, S5)
   scripts/                     cloud-session-start.sh, demo helpers
+    captures/                  sanitized captures of what shippers send, and how to record one (S14)
   tools/content-pack/          Python tool using the Claude Message Batches API
 ```
 
@@ -207,6 +217,18 @@ Wiring: `packages/server/src/pipeline/index.ts` (S0) exports `createPipeline(ove
 
 The ingest router and CLI (S1) and every test call `createPipeline()`, so S1 and S2 only change the files they own; S4 changes the defaults in `pipeline/index.ts`. A session that needs a contract change (a field, a method) makes the smallest change in `pipeline/types.ts` or `packages/shared` and lists it in its summary.
 
+### 2.5 Hosts and their shipper (S14)
+
+A machine sends its logs with Fluent Bit, which Centinela configures but never installs: the analyst adds the host on the hosts page (`POST /api/hosts`, §9), chooses its system and sources, and gets a token scoped to that host and those sources (§8.2) with the configuration that uses it. `packages/server/src/shippers/fluent-bit.ts` makes the configuration with one pure function from checked options (system, sources, Windows channels, host name, server address, token), covered by a snapshot for each combination:
+
+- Linux: one `tail` input per source with the raw line under `message` (the key the NDJSON decoder reads for `line` sources, §9): `/var/log/auth.log` and `/var/log/secure`, `/var/log/nginx/access.log`, `/var/log/apache2/access.log` and `/var/log/httpd/access_log`.
+- Windows: one `winevtlog` input for the Security and Sysmon channels chosen, with `event_data_as_map` on (named event data, §4.4), `string_inserts` off and `read_existing_events` off.
+- One `http` output per source, since a request carries one source: `json_lines` (NDJSON) without a date key, `compress gzip`, `uri /api/ingest?source=…&host=…&ack=stored`, the token in an `Authorization` header, `tls on` with `tls.verify on`, unlimited retries (Fluent Bit retries `429` and `503` and from 5.2 waits for `Retry-After`; other `4xx` answers drop the chunk), and a filesystem buffer under a state folder, capped at 500 MB per output.
+
+The host name must match the ingest endpoint's rule (`^[A-Za-z0-9._-]{1,255}$`). The server address must be `https`, or plain `http` to `localhost`, `127.0.0.1` or `[::1]` (Fluent Bit on the same machine), because the file carries the token; it may not hold a user, password, query, fragment, whitespace, `\` or control characters, and its host and path are checked against allowlists of characters. Every value is then written as a double-quoted YAML scalar, so nothing an analyst types can start a key or a list item. The file's comments and the add-host screen show the same setup steps (`fluentBitCommands` in `packages/shared`): install from Fluent Bit's official page and verify the download as it says, create the state folder, make the file readable by administrators only, check it with `--dry-run`, run it.
+
+What Centinela observes about hosts and how it notices one going quiet are in §8.3 and §7.1. Captures of what Fluent Bit really sends live in `scripts/captures/` (§13).
+
 ## 3. Data model (`packages/shared`)
 
 All types are inferred from zod schemas so the server validates and the web client parses with the same definitions.
@@ -263,7 +285,7 @@ export interface Alert {
   id: string;                     // UUIDv7
   ruleId: string;
   ruleTitle: string;
-  ruleType: 'sigma' | 'correlation';
+  ruleType: 'sigma' | 'correlation' | 'system';   // system: raised by a monitor (§7.1), not a rule
   level: Level;
   status: AlertStatus;
   resolution: Resolution | null;
@@ -435,11 +457,12 @@ Background traffic must not trigger `high`/`critical` alerts: admins logging in 
 
 ### 4.4 Windows event log (S5, S13)
 
-`packages/server/src/parsers/windows/`: one JSON event per line, in any of three shapes (`schema.ts`):
+`packages/server/src/parsers/windows/`: one JSON event per line, in any of four shapes (`schema.ts`):
 
 - nested, as Windows exports and `rules/sigma/regression/**/*.json` write it: `{"Event": {"System": {"Provider": {"#attributes": {"Name": "..."}}, "EventID": 4625, "Channel": "Security", "Computer": "ws-0187", "Keywords": "0x8010000000000000", "TimeCreated": {"#attributes": {"SystemTime": "..."}}}, "EventData": {...}}}`, with `UserData` instead of `EventData` for some events (1102, 104);
 - flat: `{"EventID": 1, "Computer": "WS-0142", "Channel": "...", "ProviderName": "...", "UtcTime": "...", "Image": "...", ...}`, every key also event data;
-- Winlogbeat's: `{"@timestamp": "...", "winlog": {"event_id": "4625", "channel": "Security", "provider_name": "...", "computer_name": "...", "keywords": ["Audit Failure"], "event_data": {...}}}` (`event_id` a number in Winlogbeat 7, `user_data` instead of `event_data` for some events). The same event in nested and Winlogbeat form gives the same `NormalizedEvent`, apart from `message`.
+- Winlogbeat's: `{"@timestamp": "...", "winlog": {"event_id": "4625", "channel": "Security", "provider_name": "...", "computer_name": "...", "keywords": ["Audit Failure"], "event_data": {...}}}` (`event_id` a number in Winlogbeat 7, `user_data` instead of `event_data` for some events). The same event in nested and Winlogbeat form gives the same `NormalizedEvent`, apart from `message`;
+- Fluent Bit's (its `winevtlog` input, S14): flat, with the keys its `pack.c` writes (`ProviderName`, `ProviderGuid`, `Qualifiers`, `EventID`, `Version`, `Level`, `Task`, `Opcode`, `Keywords` as `0x` and lower-case hexadecimal, `TimeCreated` as local time with its offset to the second, `2026-10-21 09:03:12 -0500`, `EventRecordID`, `ActivityID`, `RelatedActivityID`, `ProcessID`, `ThreadID`, `Channel`, `Computer`, `UserID`, `Message`), then the event data under `EventData` (with `event_data_as_map`, values typed as Windows types them: `UInt32` a number, `HexInt64` `0x` text, SIDs text) or, without names, under `StringInserts`. A flat record is Fluent Bit's when it has `EventData` or `StringInserts`, or both `ProviderGuid` and `EventRecordID`. Only `EventData` becomes fields: the envelope's other keys describe the record, not the event, and stay in the raw line, and `StringInserts` carry no names, so no rule can match them (the configuration Centinela makes asks for `EventData`). The same event in nested and Fluent Bit form gives the same `NormalizedEvent`, apart from `message` and a `ts` cut to the second for events without `UtcTime`.
 
 What an event is comes from its provider, then its channel (`classify.ts`): the provider `Microsoft-Windows-Sysmon` is Sysmon whatever the channel says; otherwise the channel's Sigma service (`channels.ts`, the taxonomy appendix of the Sigma specification) decides, with `Security` and the two PowerShell operational channels read further. Without a channel, the Security auditing and PowerShell providers imply theirs. `windows_event` cannot tell what an event that names neither is: it becomes `other` with `{product: windows}`. `sysmon` is the same parser restricted to Sysmon: it takes an event that names neither for Sysmon, as S5 did, and an event from another provider becomes `other` with `{product: windows}`, so another provider's event 1 is never read as a process start.
 
@@ -710,6 +733,16 @@ Correlation windows and the reorder buffer live in memory (D-003). The server sa
 - Lifecycle: `new` → `acknowledged` → `closed`. Closing requires `resolution`. `closed` → `new` (reopen) is allowed. Every change updates `updatedAt` (and, after S6, writes the audit log).
 - Sorting weight: informational 1, low 2, medium 3, high 4, critical 5.
 
+### 7.1 Monitors (S14)
+
+A monitor watches Centinela's own inputs instead of events and raises `system` alerts (`ruleType: 'system'`) through the same alert sink as rules, so they fold, dedup, triage and stream like any alert. Monitors live in `packages/server/src/monitors/`, each with fixed metadata (`MonitorMeta` in `packages/shared`: id `centinela-<name>`, level, title and description in English and Spanish, techniques, and tactics derived from them through the ATT&CK data as for rules). An alert's `ruleId` is the monitor's id, its author `Centinela`, its license MIT and its rule link null; `GET /api/alerts/:id` answers with `monitor` instead of `rule`.
+
+A silence cannot be measured in event time, so monitors run on the wall clock: the server runs them every minute, one run at a time, and stops them before it closes. They are outside the detection engine and outside its determinism guarantee (§6), and tests run them with an injected clock.
+
+`centinela-host-silent` (medium, T1685 Disable or Modify Tools, tactic `defense-impairment`): a host whose last signal (§8.3) is older than its limit is silent, and gets one alert with dedup key `centinela-host-silent|<host>`, first sighting the last signal and last sighting the run that raised it. While the host stays silent no other alert is raised: a run skips a host whose newest alert's last sighting is at or after the host's last signal. Once the host is back and goes quiet again, the new silence starts after that and raises again: a new alert, or one more count on the open one when the host was back for less than the suppression window (§7). A host with no limit is never silent, and one added but never heard from is waiting, not silent.
+
+T1562 (Impair Defenses), which a silent log shipper is usually filed under, is not in the ATT&CK data the repository ships (Enterprise, 2026-07-31); T1685 is its technique there for stopping or reconfiguring a security tool.
+
 ## 8. Storage (PostgreSQL 16)
 
 Migration `001` (S0, `packages/server/migrations/001_initial-schema.sql`):
@@ -837,6 +870,26 @@ ALTER TABLE ingest_tokens
 
 Tokens created before the migration have empty lists and keep working. `INGEST_TOKEN` is never scoped. How the scope is checked is in §9.
 
+### 8.3 Hosts (S14, migration 006)
+
+```sql
+CREATE TABLE hosts (
+  tenant_id             uuid NOT NULL DEFAULT '00000000-0000-7000-8000-000000000001' REFERENCES tenants (id),
+  name                  text NOT NULL,
+  silent_after_seconds  integer DEFAULT 86400     -- null: the host comes and goes and is never silent
+                        CHECK (silent_after_seconds IS NULL OR silent_after_seconds BETWEEN 60 AND 31536000),
+  note                  text CHECK (note IS NULL OR length(note) <= 1000),
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  updated_at            timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, name)
+);
+-- and alerts.rule_type also accepts 'system' (§7.1)
+```
+
+`hosts` holds what an analyst states about a machine. What Centinela observes comes from `ingest_streams` grouped by host, leaving out the `upload` and `cli` streams (an old file uploaded today is not the machine sending): the source types, the first and last signal, the newest event time, the lines refused, and the events of the last 24 hours, counted by arrival through the event id (ids are UUIDv7 from the server's clock, so the primary key finds them). A host is listed when it is declared, seen, or both (`declared`); a host only seen has the default limit of a day. `lagSeconds` is the last signal minus the newest event time. `linesRejected` counts the stream's `rejected` lines, which includes events naming another host than the token allows: a name typed differently from the one in the machine's logs shows up there.
+
+Status (`HostStatus`): `waiting` before the first signal, `silent` when the last signal is older than `silent_after_seconds`, `ok` otherwise or with no limit. The list returns at most 1,000 hosts by name; the monitor reads every host without the counts of the last 24 hours.
+
 ## 9. HTTP API
 
 JSON over HTTP, all under `/api`. Request and response schemas live in `packages/shared/src/api.ts`. Errors use `application/problem+json`: `{ "type", "title", "status", "detail", "errors"? }`. List endpoints use keyset pagination: `limit` (default 50, max 200) and an opaque `cursor` (base64url of `ts|id`); responses are `{ "items": [...], "nextCursor": string | null }`. Times are ISO 8601; `from`/`to` default to the last 24 hours. The `status` and `level` filters accept comma-separated lists (`level=high,critical`); boolean filters are `true`/`false`.
@@ -849,7 +902,7 @@ JSON over HTTP, all under `/api`. Request and response schemas live in `packages
 | `GET /api/events` | search events | `from`, `to`, `source`, `host`, `user`, `ip`, `action`, `outcome`, `q` (full text), `cursor`, `limit` | page of `NormalizedEvent` |
 | `GET /api/events/:id` | one event | — | `NormalizedEvent` |
 | `GET /api/alerts` | list alerts | `status`, `level`, `ruleId`, `technique`, `host`, `ip`, `user`, `from`, `to`, `cursor`, `limit` | page of `Alert` |
-| `GET /api/alerts/:id` | alert detail | — | `{ alert, rule: RuleMeta, events: NormalizedEvent[] }` (first 100 events) |
+| `GET /api/alerts/:id` | alert detail | — | `{ alert, rule: RuleMeta, monitor: MonitorMeta, events: NormalizedEvent[] }` (first 100 events; `rule` or `monitor` null, §7.1) |
 | `PATCH /api/alerts/:id` | triage | body `{ status, resolution?, note? }` | `Alert` |
 | `POST /api/alerts/bulk` | bulk triage | body `{ ids: string[], status, resolution? }` | `{ updated: number }` |
 | `GET /api/rules` | list rules | `q`, `level`, `technique`, `origin`, `supported`, `enabled`, `cursor`, `limit` | page of `RuleMeta & { matches: number }` |
@@ -864,6 +917,11 @@ JSON over HTTP, all under `/api`. Request and response schemas live in `packages
 | `POST /api/tokens` | create an ingest token (S6) | body `{ label, sources?, hosts? }` (scope, S11) | `201 { token: IngestToken, secret }` (secret shown once) |
 | `POST /api/tokens/:id/revoke` | revoke an ingest token (S6) | — | `IngestToken` |
 | `GET /api/audit` | audit log (S6) | `action`, `cursor`, `limit` | page of `AuditEntry` |
+| `GET /api/hosts` | hosts (S14, §8.3) | — | `{ items: HostSummary[] }` (at most 1,000, by name) |
+| `PATCH /api/hosts/:name` | state a host's limit or note (S14) | body `{ silentAfterSeconds?: 60 to 31,536,000 or null, note?: ≤ 1,000 characters or null }`; `404` for a host Centinela does not know | `HostSummary` |
+| `POST /api/hosts` | add a host with Fluent Bit (S14, §2.5) | body `{ name, system: 'linux' or 'windows', sources (those of the system), channels? (Windows: `security`, `sysmon`), serverUrl }` | `201 { host: HostSummary, token: IngestToken, secret, config: { filename, text } }` (secret shown once, inside the configuration too) |
+
+`POST /api/hosts` checks the server address before it stores anything (`400` with the error on `serverUrl`), then in one transaction declares the host, creates a token labelled `host <name>` scoped to the sources chosen and to the host's name and the names under it (`web-01`, `web-01.*`: Windows writes the full computer name, `pc-07.corp.example`, in every event), and records `host.create` and `token.create` in the audit log. Adding a host that exists gives it another token; the old one stays until it is revoked. `PATCH` records `host.update`; the alert detail answers `{ alert, rule, monitor, events }`, with `monitor` (`MonitorMeta`, §7.1) for a `system` alert and `rule` null.
 
 Since S6 every endpoint except `GET /api/health`, `POST /api/ingest` (bearer token) and `POST /api/auth/login` requires the dashboard session (`401` without it); state-changing requests also need the `X-CSRF-Token` header (`403` without it). See `docs/SECURITY.md`.
 
@@ -968,7 +1026,7 @@ Tests never call external networks. Database tests use a throwaway schema.
 
 **Status: planned.** This section is the contract for the sessions of phase 1 that are not built yet ([PLAN.md](PLAN.md), [ROADMAP.md](ROADMAP.md)). The session that builds a part moves it into the sections above (§2.3, §3, §4, §6, §8, §9, §12, §15) and removes it from here, so this section empties as phase 1 closes; the numbers of removed parts are not reused. A session may change a detail when building shows it is wrong: it records the change in its decision file and updates this section in the same pull request.
 
-Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1.
+Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S14 (hosts and system alerts, which was §16.7) is now §2.5, §3.2, §4.4, §7.1, §8.3 and §9.
 
 ### 16.6 Sources of phase 1 (S15, S16, S17)
 
@@ -981,15 +1039,6 @@ Built so far: S12 (organizations, streams, the ordering of live events and the d
 | `m365_audit` | S17 | object | The logsources SigmaHQ's cloud rules use for each record type; S17 records the table |
 
 Rules for every new parser: the event's own time and host when it carries them, the `IngestContext` otherwise; keys that are not valid field names are left out of `fields`; XML is read by a small parser for the one schema it expects, with no entities and no DOCTYPE; no library that evaluates what it reads.
-
-### 16.7 Hosts and system alerts (S14)
-
-- `hosts (tenant_id, name, silent_after_seconds integer, note text, created_at, updated_at)` with primary key `(tenant_id, name)`: what an analyst states about a host. What Centinela observes comes from `ingest_streams` grouped by host: sources, first and last signal, events in the last 24 hours, and lag (`last_seen_at − last_event_ts`).
-- Status: `ok`, `silent` when `now − last_seen_at` exceeds `silent_after_seconds` (default 24 hours; null means the host comes and goes, like a laptop, and is never silent).
-- `Alert.ruleType` and `alerts.rule_type` gain `'system'`: an alert raised by one of Centinela's monitors instead of a rule. Monitors live in `packages/server/src/monitors/`, each with fixed metadata (id, title, level, description in English and Spanish). The first is `centinela-host-silent`, one alert per host, with dedup key `centinela-host-silent|<host>`.
-- A monitor watches Centinela's own inputs, not events, so it runs on the wall clock. It is outside the detection engine and outside the determinism guarantee, and is tested with an injected clock.
-- Fluent Bit's shape of Windows events (its `winevtlog` input), from real captures, is added to the `windows_event` parser (§4.4); S13 reads the nested, flat and Winlogbeat shapes.
-- The Fluent Bit configuration is produced by one pure function from validated options (operating system, sources, host name, server URL, token) and covered by snapshot tests. Host names and URLs are checked against an allowlist of characters before they reach the file.
 
 ### 16.8 Configuration added in phase 1
 
