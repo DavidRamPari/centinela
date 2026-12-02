@@ -103,7 +103,6 @@ export function createHostsRouter({ pool }: AppDeps): Router {
     const ip = clientIp(req);
     const now = new Date();
     const result = await withTransaction(pool, async (client) => {
-      await declareHost(client, body.name);
       const label = hostTokenLabel(body.name);
       const hosts = hostTokenScope(body.name);
       const created = await createToken(client, {
@@ -112,7 +111,9 @@ export function createHostsRouter({ pool }: AppDeps): Router {
         sources: body.sources,
         hosts,
       });
+      // A refused token commits nothing: the host is declared only with its token.
       if (!created.ok) return created;
+      await declareHost(client, body.name);
       await recordAudit(client, {
         actor,
         action: 'host.create',

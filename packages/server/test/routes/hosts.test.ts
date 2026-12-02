@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { createTestApp } from '../helpers/app.js';
 import { TEST_USERNAME } from '../helpers/auth.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
+import { MAX_ACTIVE_TOKENS, createToken } from '../../src/auth/ingest-tokens.js';
 import { hostTokenLabel, hostTokenScope } from '../../src/routes/hosts.js';
 
 const outputSchema = z.object({ uri: z.string(), header: z.string(), match: z.string() });
@@ -279,6 +280,28 @@ describe('hosts API', () => {
       expect(await tokenCount()).toBe(before);
       expect(hostListSchema.parse((await request(app).get('/api/hosts')).body).items).toEqual([]);
       expect(await auditRows('host.create')).toEqual([]);
+    });
+
+    it('refuses a host when the active tokens are used up, and declares and audits nothing', async () => {
+      const { rows } = await db.pool.query<{ count: string }>(
+        'SELECT count(*) AS count FROM ingest_tokens WHERE revoked_at IS NULL',
+      );
+      for (let active = Number(rows[0]?.count ?? 0); active < MAX_ACTIVE_TOKENS; active += 1) {
+        const filler = await createToken(db.pool, { label: 'filler', createdBy: TEST_USERNAME });
+        expect(filler.ok).toBe(true);
+      }
+      try {
+        const res = await request(app)
+          .post('/api/hosts')
+          .send({ ...LINUX_BODY, name: 'web-09' })
+          .expect(409);
+        expect(problemSchema.parse(res.body).detail).toMatch(/active tokens/);
+        expect(hostListSchema.parse((await request(app).get('/api/hosts')).body).items).toEqual([]);
+        expect(await auditRows('host.create')).toEqual([]);
+        expect(await auditRows('token.create')).toEqual([]);
+      } finally {
+        await db.pool.query(`UPDATE ingest_tokens SET revoked_at = now() WHERE label = 'filler'`);
+      }
     });
 
     it.each([
