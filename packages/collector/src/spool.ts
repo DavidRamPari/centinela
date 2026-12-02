@@ -26,6 +26,7 @@ import {
   readSync,
   readdirSync,
   renameSync,
+  rmSync,
   truncateSync,
   unlinkSync,
   writeFileSync,
@@ -268,7 +269,8 @@ export class Spool {
   /**
    * Write every queued record to segments of at most `segmentBytes` (a larger record gets
    * one of its own). A failed write (a full disk) throws and keeps the records that were
-   * not written queued, still counted against `maxBytes`, for the next flush.
+   * not written queued, still counted against `maxBytes`, for the next flush; what it
+   * wrote of them is undone first (`undoAppend`).
    */
   flush(): void {
     for (const queue of this.queues.values()) {
@@ -290,11 +292,16 @@ export class Spool {
           count += 1;
         }
         const chunk = queue.pending.slice(0, count);
-        appendFileSync(
-          this.path(queue, target.seq),
-          `${chunk.map(({ record }) => record).join('\n')}\n`,
-          { mode: 0o600 },
-        );
+        try {
+          appendFileSync(
+            this.path(queue, target.seq),
+            `${chunk.map(({ record }) => record).join('\n')}\n`,
+            { mode: 0o600 },
+          );
+        } catch (err) {
+          this.undoAppend(queue, target, reuse);
+          throw err;
+        }
         if (!reuse) {
           this.nextSeq += 1;
           if (queue.segments.length === 0) {
@@ -308,6 +315,24 @@ export class Spool {
         target.lines += count;
         queue.pending.splice(0, count);
       }
+    }
+  }
+
+  /**
+   * A write that failed (a full disk) may have written part of its chunk. Offsets are
+   * counted from the sizes the spool records, so the file is cut back to that size, or a
+   * new segment removed, and the next flush writes the chunk whole (S16-R03). If even that
+   * fails, nothing more goes to that file in this run: reads stop at the recorded size,
+   * and a restart keeps its whole records, which may then be sent twice (at least once).
+   */
+  private undoAppend(queue: Queue, target: Segment, reused: boolean): void {
+    const path = this.path(queue, target.seq);
+    try {
+      if (reused) truncateSync(path, target.size);
+      else rmSync(path, { force: true });
+    } catch {
+      if (reused) queue.writable = false;
+      else this.nextSeq += 1;
     }
   }
 
