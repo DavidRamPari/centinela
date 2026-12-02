@@ -228,7 +228,12 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
 
 const SID = /\bS-1-5-21-(\d{1,10})-(\d{1,10})-(\d{1,10})((?:-\d{1,10})?)\b/g;
-const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g;
+/**
+ * Four numbers, not inside a longer dotted number (a version such as `5.1.2.3.4`). A dot
+ * may follow when no digit does: the end of a sentence, or a reverse lookup name
+ * (`34.12.237.190.in-addr.arpa`).
+ */
+const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\.?\d)/g;
 const MAC =
   /(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Fa-f:-])/g;
 /** Runs of the characters an IPv6 address is written with; each run is checked by `isIPv6`. */

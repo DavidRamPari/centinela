@@ -132,7 +132,8 @@ describe('captures are sanitized', () => {
   const text = files.map((file) => linesOf(file).join('\n')).join('\n');
 
   it('hold only documentation, private or loopback IPv4 addresses', () => {
-    for (const [ip] of text.matchAll(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g)) {
+    // As the sanitizer reads them: also before a dot that ends a sentence or a name.
+    for (const [ip] of text.matchAll(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/g)) {
       expect(ip).toMatch(/^(?:203\.0\.113|198\.51\.100|192\.0\.2|10\.10|198\.1[89]|127|0\.0\.0)\./);
     }
   });

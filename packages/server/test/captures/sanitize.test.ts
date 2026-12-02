@@ -169,6 +169,24 @@ describe('capture sanitizer', () => {
     expect(lines[2]).toContain('from 2001:db8::1 port 51000');
   });
 
+  it('replaces an address that ends a sentence or starts a reverse lookup name', () => {
+    const { lines } = sanitizeLines([
+      'Nov 30 09:00:01 host01 sshd[1]: Connection reset by 190.237.12.34.',
+      JSON.stringify({
+        EventID: 22,
+        QueryName: '34.12.237.190.in-addr.arpa',
+        QueryResults: 'type:  12 host01;',
+      }),
+      'agent 5.1.2.3.4 and 10.0.22621.1 are versions, not addresses',
+    ]);
+    const text = lines.join('\n');
+    expect(text).not.toContain('190.237.12.34');
+    expect(text).not.toContain('34.12.237.190');
+    expect(lines[0]).toBe('Nov 30 09:00:01 host01 sshd[1]: Connection reset by 203.0.113.1.');
+    expect(lines[1]).toContain('"QueryName":"203.0.113.2.in-addr.arpa"');
+    expect(lines[2]).toBe('agent 5.1.2.3.4 and 10.0.22621.1 are versions, not addresses');
+  });
+
   it('replaces e-mail addresses, UNC hosts, profile names and the extra words', () => {
     const { lines } = sanitize(RAW);
     const added = JSON.parse(lines[8] ?? '') as { Message: string };
