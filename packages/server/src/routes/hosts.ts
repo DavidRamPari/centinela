@@ -6,8 +6,8 @@
  * - `PATCH /api/hosts/:name` `{ silentAfterSeconds?, note? }`: state how long the host may
  *   stay quiet (null: it comes and goes and is never silent) or a note.
  * - `POST /api/hosts` `{ name, system, sources, channels?, serverUrl }`: add a host. It
- *   is declared, gets an ingest token scoped to it and to those sources, and the answer
- *   carries the Fluent Bit configuration with the token's secret, shown once.
+ *   is declared, gets an ingest token scoped to that exact name and to those sources, and
+ *   the answer carries the Fluent Bit configuration with the token's secret, shown once.
  *
  * Hosts are wall-clock state (when a machine last sent), so these routes read the clock;
  * detection never does.
@@ -42,13 +42,15 @@ export function hostTokenLabel(name: string): string {
 }
 
 /**
- * The hosts a host's token may send for: its name and the names under it, lower-cased as
- * token scopes are. Windows writes the full computer name (`pc-07.corp.example`) in
- * every event, while the name an analyst types is usually the short one (`pc-07`).
+ * The hosts a host's token may send for: its own name and no other, lower-cased as token
+ * scopes are (S14-R08). The scope applies to the host each event names, so the name an
+ * analyst adds must be the one the machine writes: a Windows computer in a domain writes
+ * its full name (`pc-07.corp.example`) in every event, and a token for `pc-07` refuses
+ * them. A wider scope (`pc-07.*`) let one host's token write for another host whose name
+ * extends it (`web` for `web.dmz`).
  */
 export function hostTokenScope(name: string): string[] {
-  const lower = name.replace(/[A-Z]+/g, (run) => run.toLowerCase());
-  return [lower, `${lower}.*`];
+  return [name.replace(/[A-Z]+/g, (run) => run.toLowerCase())];
 }
 
 function invalidBody(path: string, message: string): HttpError {

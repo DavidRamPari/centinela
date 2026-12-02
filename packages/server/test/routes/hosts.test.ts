@@ -38,6 +38,21 @@ const AUTH_LINES = [
   '2026-11-30T09:00:03.000000-05:00 db-01 sshd[811]: Failed password for root from 203.0.113.45 port 40003 ssh2',
 ];
 
+/** A failed sign-in (4625) as Fluent Bit's winevtlog input writes it, on `computer`. */
+function failedLogon(computer: string, second: number): string {
+  return JSON.stringify({
+    ProviderName: 'Microsoft-Windows-Security-Auditing',
+    ProviderGuid: '{54849625-5478-4994-A5BA-3E3B0328C30D}',
+    EventID: 4625,
+    Keywords: '0x8010000000000000',
+    TimeCreated: `2026-11-30 10:15:${String(second).padStart(2, '0')} -0500`,
+    EventRecordID: 18_230 + second,
+    Channel: 'Security',
+    Computer: computer,
+    EventData: { TargetUserName: 'user01', LogonType: 3, IpAddress: '198.51.100.77' },
+  });
+}
+
 describe('hosts API', () => {
   let db: TestDatabase;
   let app: ReturnType<typeof createTestApp>['app'];
@@ -74,6 +89,37 @@ describe('hosts API', () => {
        VALUES (gen_random_uuid(), $1, 'linux_auth', $2, $3, $3)`,
       [kind, host, lastSeen],
     );
+  }
+
+  /** Add a host, and send records the way its configuration's output for `source` says. */
+  async function addHost(body: Record<string, unknown>, source: string) {
+    const created = hostCreatedSchema.parse(
+      (await request(app).post('/api/hosts').send(body).expect(201)).body,
+    );
+    const output = configSchema
+      .parse(parse(created.config.text))
+      .pipeline.outputs.find((o) => o.match === `centinela.${source}`);
+    if (!output) throw new Error(`no ${source} output`);
+    const header = [output.header.slice(0, 13), output.header.slice(14)] as const;
+    return {
+      created,
+      header,
+      send: async (records: readonly string[]) => {
+        const res = await request(app)
+          .post(output.uri)
+          .set(...header)
+          .set('Content-Type', 'application/x-ndjson')
+          .set('Content-Encoding', 'gzip')
+          .send(gzipSync(records.map((record) => `${record}\n`).join('')))
+          .expect(200);
+        return ingestSummarySchema.parse(res.body);
+      },
+    };
+  }
+
+  async function hostNamed(name: string) {
+    const { items } = hostListSchema.parse((await request(app).get('/api/hosts')).body);
+    return items.find((h) => h.name === name);
   }
 
   it('lists hosts seen sending and hosts added, by name', async () => {
@@ -164,7 +210,7 @@ describe('hosts API', () => {
       expect(created.token).toMatchObject({
         label: 'host Web-01',
         sources: ['linux_auth', 'nginx_access'],
-        hosts: ['web-01', 'web-01.*'],
+        hosts: ['web-01'],
         revokedAt: null,
       });
       expect(created.secret).toMatch(/^cnt_[A-Za-z0-9_-]{43}$/);
@@ -193,7 +239,7 @@ describe('hosts API', () => {
             label: 'host Web-01',
             prefix: created.token.prefix,
             sources: ['linux_auth', 'nginx_access'],
-            hosts: ['web-01', 'web-01.*'],
+            hosts: ['web-01'],
           },
         },
       ]);
@@ -245,6 +291,68 @@ describe('hosts API', () => {
         .type('text/plain')
         .send('x')
         .expect(403);
+    });
+
+    it('gives a token that writes for its own host, not for one whose name extends it (S14-R08)', async () => {
+      const web = await addHost(
+        { ...LINUX_BODY, name: 'web', sources: ['linux_auth'] },
+        'linux_auth',
+      );
+      await addHost({ ...LINUX_BODY, name: 'web.dmz', sources: ['linux_auth'] }, 'linux_auth');
+      expect(web.created.token.hosts).toEqual(['web']);
+
+      // A request in the other host's name is refused before its body is read.
+      await request(app)
+        .post('/api/ingest?source=linux_auth&host=web.dmz&ack=stored')
+        .set(...web.header)
+        .type('text/plain')
+        .send('x')
+        .expect(403);
+      // So is a line that names it inside one of its own requests.
+      const line = (host: string, second: number) =>
+        JSON.stringify({
+          message: `2026-11-30T09:00:0${second}.000000-05:00 ${host} sshd[811]: Failed password for root from 203.0.113.45 port 4000${second} ssh2`,
+        });
+      expect(await web.send([line('web', 1), line('web.dmz', 2), line('WEB', 3)])).toMatchObject({
+        accepted: 2,
+        rejected: 1,
+        rejections: [{ line: 2, reason: 'host not allowed for this token' }],
+      });
+      expect(await hostNamed('web')).toMatchObject({ status: 'ok', eventsLast24h: 2 });
+      // Nothing was heard from the other host: it still waits for its first event.
+      expect(await hostNamed('web.dmz')).toMatchObject({
+        status: 'waiting',
+        lastSeenAt: null,
+        eventsLast24h: 0,
+        linesRejected: 0,
+      });
+    });
+
+    it('takes a Windows computer by the full name in its events, in any letter case (S14-R08)', async () => {
+      const windows = {
+        system: 'windows',
+        sources: ['windows_event'],
+        channels: ['security'],
+        serverUrl: 'https://siem.example.org',
+      };
+      // Added by its short name, the events of a computer in a domain are refused.
+      const short = await addHost({ ...windows, name: 'pc-07' }, 'windows_event');
+      expect(
+        await short.send([failedLogon('PC-07.corp.example', 1), failedLogon('pc-07', 2)]),
+      ).toMatchObject({
+        accepted: 1,
+        rejected: 1,
+        rejections: [{ line: 1, reason: 'host not allowed for this token' }],
+      });
+      // Added by the name its events carry, they are stored.
+      const full = await addHost({ ...windows, name: 'PC-07.corp.example' }, 'windows_event');
+      expect(full.created.token.hosts).toEqual(['pc-07.corp.example']);
+      expect(
+        await full.send([
+          failedLogon('PC-07.corp.example', 3),
+          failedLogon('pc-07.CORP.example', 4),
+        ]),
+      ).toMatchObject({ accepted: 2, rejected: 0 });
     });
 
     it('adds a Windows host reading the channels chosen', async () => {
@@ -329,6 +437,8 @@ describe('hosts API', () => {
     const long = hostTokenLabel('x'.repeat(255));
     expect(long).toHaveLength(100);
     expect(long.endsWith('…')).toBe(true);
-    expect(hostTokenScope('PC-07')).toEqual(['pc-07', 'pc-07.*']);
+    // Its own name and no other: no `pc-07.*` (S14-R08).
+    expect(hostTokenScope('PC-07')).toEqual(['pc-07']);
+    expect(hostTokenScope('PC-07.Corp.Example')).toEqual(['pc-07.corp.example']);
   });
 });
