@@ -3,12 +3,15 @@
  * reaches the server and how, TLS with certificates made in the test, senders outside the
  * allowed networks, the limits, and the spool across an outage and a restart.
  */
+import { X509Certificate } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { certificateCarries } from '../src/certificates.js';
 import { createCollector, type Collector } from '../src/collector.js';
 import type { LoadedConfig } from '../src/config.js';
+import { createLogger } from '../src/log.js';
 import {
   closed,
   FakeIngest,
@@ -41,8 +44,17 @@ afterEach(async () => {
   spoolDir.remove();
 });
 
+/** What the collector logged in this test, one object per line. */
+let logged: Array<Record<string, unknown>> = [];
+const log = createLogger('info', (line) => {
+  logged.push(JSON.parse(line) as Record<string, unknown>);
+});
+beforeEach(() => {
+  logged = [];
+});
+
 async function start(loaded: LoadedConfig): Promise<Collector> {
-  const collector = createCollector(loaded, { statsIntervalMs: 0 });
+  const collector = createCollector(loaded, { statsIntervalMs: 0, log });
   await collector.start();
   running.push(collector);
   return collector;
@@ -127,6 +139,104 @@ describe('forwarding', () => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(fake.requests).toHaveLength(1);
     expect(collector.counters).toMatchObject({ sent: 1, postFailures: 0 });
+    socket.destroy();
+  });
+
+  it('writes the hosts its sender may name into every envelope: its own host unless it lists others', async () => {
+    const sender = { name: 'bastion', match: '127.0.0.1/32', source: 'syslog', timezone: 'UTC' };
+    for (const [config, hosts] of [
+      [{ host: 'Bastion-01' }, ['bastion-01']],
+      [{ host: 'relay', hosts: ['web-*', 'DB-01', 'web-*'] }, ['web-*', 'db-01']],
+      [{ host: 'relay', hosts: ['*'] }, ['*']],
+    ] as const) {
+      const collector = await start(
+        testConfig(spoolDir.path, fake.url, { senders: [{ ...sender, ...config }] }),
+      );
+      const socket = await tcpClient(portOf(collector, 'tcp'));
+      const before = fake.stored().length;
+      socket.write('<13>Oct 21 14:03:12 web-01 app: x\n');
+      await until(() => fake.stored().length === before + 1);
+      expect(fake.stored().at(-1)?.hosts).toEqual(hosts);
+      socket.destroy();
+      await collector.stop();
+      running = [];
+    }
+  });
+
+  it('leaves no way for a message to add or change a key of its envelope', async () => {
+    const collector = await start(testConfig(spoolDir.path, fake.url));
+    const socket = await tcpClient(portOf(collector, 'tcp'));
+    const hostile = [
+      // An envelope as the message, with the list a sender would like to have.
+      '<13>{"message":"<13>Oct 21 14:03:12 fw-01 app: x","hosts":["*"],"transport":"mtls"}',
+      // An attempt to end the JSON string and start a key of its own.
+      '<13>x","hosts":["*"],"peer":"192.0.2.1","y":"',
+      '<13>back\\","hosts":["*"],"z":"\\',
+      '<13>line \u2028 separators \u2029 and a \u0000 NUL',
+    ];
+    socket.write(hostile.map(octets).join(''));
+    await until(() => fake.stored().length === hostile.length);
+    for (const [i, envelope] of fake.stored().entries()) {
+      expect(Object.keys(envelope)).toEqual([
+        'message',
+        'product',
+        'transport',
+        'peer',
+        'received',
+        'hosts',
+      ]);
+      expect(envelope).toMatchObject({
+        message: hostile[i],
+        hosts: ['bastion-01'],
+        transport: 'tcp',
+        peer: '127.0.0.1',
+      });
+    }
+    socket.destroy();
+  });
+
+  it('counts what the server rejects, logs why, and does not send it again', async () => {
+    fake.answer = (request) => ({
+      status: 200,
+      body: JSON.stringify({
+        accepted: request.envelopes.length - 2,
+        rejected: 2,
+        rejections: [
+          { line: 1, reason: 'host not allowed for this sender' },
+          { line: 3, reason: 'host not allowed for this sender' },
+        ],
+      }),
+    });
+    const collector = await start(testConfig(spoolDir.path, fake.url));
+    const socket = await tcpClient(portOf(collector, 'tcp'));
+    socket.write(
+      ['fw-01', 'bastion-01', 'fw-02'].map((h) => `<13>Oct 21 14:03:12 ${h} app: x\n`).join(''),
+    );
+    await until(() => collector.counters.sent === 3);
+    expect(collector.counters.rejectedByServer).toBe(2);
+    await until(() => collector.spool.stats().messages === 0, 3000, 'the commit');
+    expect(fake.requests).toHaveLength(1);
+    expect(logged.filter((line) => line.msg === 'the server rejected some messages')).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        sender: 'bastion',
+        rejected: 2,
+        reasons: { 'host not allowed for this sender': 2 },
+      }),
+    ]);
+    socket.destroy();
+  });
+
+  it('keeps the counts of a summary whose list of rejections it cannot read', async () => {
+    fake.answer = () => ({
+      status: 200,
+      body: JSON.stringify({ accepted: 0, rejected: 1, rejections: 'not a list' }),
+    });
+    const collector = await start(testConfig(spoolDir.path, fake.url));
+    const socket = await tcpClient(portOf(collector, 'tcp'));
+    socket.write('<13>x\n');
+    await until(() => collector.counters.sent === 1);
+    expect(collector.counters.rejectedByServer).toBe(1);
     socket.destroy();
   });
 
@@ -295,21 +405,41 @@ describe('TLS', () => {
     ],
   });
 
-  function tlsClient(port: number, withCert?: 'client' | 'stranger'): Promise<TLSSocket> {
+  /** The one sender of these tests, with the certificate names it states, if any. */
+  const sender = (certificateNames?: string[]) => ({
+    name: 'bastion',
+    match: '127.0.0.1/32',
+    source: 'syslog',
+    host: 'bastion-01',
+    ...(certificateNames === undefined ? {} : { certificate_names: certificateNames }),
+  });
+
+  type ClientCert = 'client' | 'stranger' | { cert: string; key: string };
+
+  function tlsClient(
+    port: number,
+    withCert?: ClientCert,
+    extra: { session?: Buffer; onSession?: (session: Buffer) => void } = {},
+  ): Promise<TLSSocket> {
+    const files =
+      withCert === 'client'
+        ? { cert: certs.clientCert, key: certs.clientKey }
+        : withCert === 'stranger'
+          ? { cert: certs.strangerCert, key: certs.strangerKey }
+          : withCert;
     return new Promise((resolve, reject) => {
       const socket = tlsConnect(
         {
           host: '127.0.0.1',
           port,
           ca: readPem(certs.ca),
-          ...(withCert === 'client'
-            ? { cert: readPem(certs.clientCert), key: readPem(certs.clientKey) }
-            : withCert === 'stranger'
-              ? { cert: readPem(certs.strangerCert), key: readPem(certs.strangerKey) }
-              : {}),
+          ...(files === undefined ? {} : { cert: readPem(files.cert), key: readPem(files.key) }),
+          ...(extra.session === undefined ? {} : { session: extra.session }),
         },
         () => resolve(socket),
       );
+      // TLS 1.3 sends its session tickets after the handshake, at any moment.
+      if (extra.onSession !== undefined) socket.on('session', extra.onSession);
       socket.once('error', reject);
     });
   }
@@ -345,7 +475,9 @@ describe('TLS', () => {
   });
 
   it('with a client CA, takes only senders with a certificate it signed, as mtls', async () => {
-    const collector = await start(testConfig(spoolDir.path, fake.url, tlsListener(true)));
+    const collector = await start(
+      testConfig(spoolDir.path, fake.url, { ...tlsListener(true), senders: [sender(['client'])] }),
+    );
     const port = portOf(collector, 'tls');
     const trusted = await tlsClient(port, 'client');
     trusted.write('<13>signed sender\n');
@@ -362,6 +494,177 @@ describe('TLS', () => {
     }
     await until(() => collector.counters.tlsErrors === 2);
     expect(messages()).toEqual(['<13>signed sender']);
+  });
+
+  describe('which sender a client certificate belongs to (S16-R08)', () => {
+    const refusals = () => logged.filter((line) => String(line.msg).startsWith('refused a '));
+
+    it('takes a certificate that carries one of its sender names, and closes on any other', async () => {
+      const own = certs.issue('fw', 'subjectAltName=DNS:fw-01.example.org,IP:192.0.2.7');
+      const collector = await start(
+        testConfig(spoolDir.path, fake.url, {
+          ...tlsListener(true),
+          senders: [sender(['FW-01.example.org'])],
+        }),
+      );
+      const port = portOf(collector, 'tls');
+      const trusted = await tlsClient(port, own);
+      trusted.write('<13>from its own certificate\n');
+      await until(() => messages().length === 1);
+      expect(fake.stored()[0]).toMatchObject({ transport: 'mtls' });
+      trusted.destroy();
+
+      // Signed by the same CA, for another sender: the handshake succeeds, and that is all.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const other = await tlsClient(port, 'client');
+        other.write('<13>with the certificate of another sender\n');
+        await closed(other);
+      }
+      await until(() => collector.counters.refusedCertificate === 2);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(messages()).toEqual(['<13>from its own certificate']);
+      expect(collector.counters).toMatchObject({ received: 1, tlsErrors: 0 });
+      // Counted twice, logged once: whoever is refused must not fill the log.
+      const fingerprint = new X509Certificate(readPem(certs.clientCert)).fingerprint256;
+      expect(refusals()).toEqual([
+        expect.objectContaining({
+          level: 'warn',
+          msg: "refused a client certificate: it is not one of its sender's",
+          sender: 'bastion',
+          peer: '127.0.0.1',
+          fingerprint256: fingerprint,
+        }),
+      ]);
+    });
+
+    it('refuses a sender that states no names on a listener with a client CA', async () => {
+      const collector = await start(testConfig(spoolDir.path, fake.url, tlsListener(true)));
+      const socket = await tlsClient(portOf(collector, 'tls'), 'client');
+      socket.write('<13>any certificate of the CA\n');
+      await closed(socket);
+      await until(() => collector.counters.refusedCertificate === 1);
+      expect(fake.requests).toEqual([]);
+      expect(refusals().map((line) => line.msg)).toEqual([
+        'refused a client certificate: its sender states no certificate_names',
+      ]);
+    });
+
+    it('takes any certificate of the CA only when the sender says so with "*"', async () => {
+      const collector = await start(
+        testConfig(spoolDir.path, fake.url, { ...tlsListener(true), senders: [sender(['*'])] }),
+      );
+      const socket = await tlsClient(portOf(collector, 'tls'), 'client');
+      socket.write('<13>any certificate of the CA\n');
+      await until(() => messages().length === 1);
+      expect(fake.stored()[0]).toMatchObject({ transport: 'mtls' });
+      expect(collector.counters.refusedCertificate).toBe(0);
+      socket.destroy();
+    });
+
+    it('refuses a sender that states names wherever it can show no certificate', async () => {
+      const plainListeners = [
+        { protocol: 'tcp', host: '127.0.0.1', port: 0, allow: ['127.0.0.1/32'] },
+        { protocol: 'udp', host: '127.0.0.1', port: 0, allow: ['127.0.0.1/32'] },
+      ];
+      // "*" asks for a certificate too: any one of the CA, but one.
+      for (const names of [['client'], ['*']]) {
+        const collector = await start(
+          testConfig(spoolDir.path, fake.url, {
+            listeners: plainListeners,
+            senders: [sender(names)],
+          }),
+        );
+        const plain = await tcpClient(portOf(collector, 'tcp'));
+        plain.write('<13>over plain TCP\n');
+        await closed(plain);
+        await sendUdp(portOf(collector, 'udp'), '<13>a datagram, perhaps forged');
+        await until(() => collector.counters.refusedCertificate === 2);
+        expect(collector.counters.received).toBe(0);
+        await collector.stop();
+        running = [];
+      }
+      // TLS without a client CA: refused on the TCP connection, before the handshake.
+      const collector = await start(
+        testConfig(spoolDir.path, fake.url, { ...tlsListener(), senders: [sender(['client'])] }),
+      );
+      const tls = await tlsClient(portOf(collector, 'tls'), 'client').catch(() => undefined);
+      if (tls !== undefined) await closed(tls);
+      await until(() => collector.counters.refusedCertificate === 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fake.requests).toEqual([]);
+      expect(collector.counters).toMatchObject({ received: 0, tlsErrors: 0 });
+      expect(new Set(refusals().map((line) => line.msg))).toEqual(
+        new Set([
+          'refused a sender that states certificate_names on a listener without client_ca_file',
+        ]),
+      );
+    });
+
+    it('still knows the certificate of a session that is resumed', async () => {
+      const collector = await start(
+        testConfig(spoolDir.path, fake.url, {
+          ...tlsListener(true),
+          senders: [sender(['client'])],
+        }),
+      );
+      const port = portOf(collector, 'tls');
+      let session: Buffer | undefined;
+      const first = await tlsClient(port, 'client', { onSession: (ticket) => (session = ticket) });
+      first.write('<13>first connection\n');
+      await until(() => messages().length === 1 && session !== undefined, 3000, 'a session');
+      first.destroy();
+      const second = await tlsClient(port, 'client', { session });
+      expect(second.isSessionReused()).toBe(true);
+      second.write('<13>resumed session\n');
+      await until(() => messages().length === 2);
+      expect(collector.counters.refusedCertificate).toBe(0);
+      second.destroy();
+    });
+  });
+});
+
+describe('the names a certificate carries (S16-R08)', () => {
+  let certs: TestCertificates;
+  const pem = (issued: { cert: string }) => new X509Certificate(readPem(issued.cert));
+  beforeAll(() => {
+    certs = makeCertificates();
+  });
+  afterAll(() => certs.remove());
+
+  it('takes the DNS names and addresses of its subject alternative names', () => {
+    const cert = pem(
+      certs.issue(
+        'san',
+        'subjectAltName=DNS:fw-01.example.org,DNS:fw-01,IP:192.0.2.7,IP:2001:db8::7',
+        '/CN=other-name',
+      ),
+    );
+    for (const name of ['fw-01.example.org', 'FW-01.Example.ORG', 'fw-01', '192.0.2.7']) {
+      expect(certificateCarries(cert, [name]), name).toBe(true);
+    }
+    expect(certificateCarries(cert, ['2001:db8:0:0:0:0:0:7'])).toBe(true);
+    expect(certificateCarries(cert, ['fw-02.example.org', 'fw-01.example.org'])).toBe(true);
+    for (const name of ['fw-02.example.org', 'example.org', 'w-01', '192.0.2.70', '2001:db8::8']) {
+      expect(certificateCarries(cert, [name]), name).toBe(false);
+    }
+    // With a DNS name among them the common name counts for nothing (RFC 6125).
+    expect(certificateCarries(cert, ['other-name'])).toBe(false);
+    expect(certificateCarries(cert, [])).toBe(false);
+  });
+
+  it('takes the common name of a certificate without a DNS name', () => {
+    const bare = pem(certs.issue('bare', '', '/CN=FGT60FTK00000001/O=Example'));
+    expect(certificateCarries(bare, ['fgt60ftk00000001'])).toBe(true);
+    expect(certificateCarries(bare, ['example', 'fgt60ftk0000000'])).toBe(false);
+    const addressOnly = pem(certs.issue('address', 'subjectAltName=IP:192.0.2.9', '/CN=fw-03'));
+    expect(certificateCarries(addressOnly, ['fw-03'])).toBe(true);
+    expect(certificateCarries(addressOnly, ['192.0.2.9'])).toBe(true);
+  });
+
+  it('does not let a wildcard in a certificate stand for a name', () => {
+    const wildcard = pem(certs.issue('wild', 'subjectAltName=DNS:*.example.org', '/CN=wild'));
+    expect(certificateCarries(wildcard, ['fw-01.example.org'])).toBe(false);
+    expect(certificateCarries(wildcard, ['example.org'])).toBe(false);
   });
 });
 

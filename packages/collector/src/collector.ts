@@ -40,7 +40,10 @@ export interface Collector {
 
 /**
  * The envelope the server's `syslog` and `fortigate` parsers read (ARCHITECTURE §4.5):
- * the message as received, and what only the collector knows about it.
+ * the message as received, and what only the collector knows about it. `hosts` is the
+ * sender's list from the configuration: the server rejects a message that names a host
+ * outside it (S16-R08). The message is one JSON string among the keys, so nothing a
+ * sender writes in it can add a key or change one.
  */
 export function envelopeOf(arrival: Arrival): string {
   return JSON.stringify({
@@ -49,6 +52,7 @@ export function envelopeOf(arrival: Arrival): string {
     transport: arrival.transport,
     peer: arrival.peer,
     received: arrival.received.toISOString(),
+    hosts: arrival.sender.hosts,
   });
 }
 

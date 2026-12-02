@@ -197,6 +197,11 @@ export interface TestCertificates {
   /** A client certificate from a CA the collector does not trust. */
   strangerCert: string;
   strangerKey: string;
+  /**
+   * Another client certificate signed by the trusted CA, with the subject and the
+   * extensions given (`subjectAltName=DNS:fw-01.example.org`): the paths of its files.
+   */
+  issue: (name: string, extensions: string, subject?: string) => { cert: string; key: string };
   remove: () => void;
 }
 
@@ -224,7 +229,7 @@ export function makeCertificates(): TestCertificates {
       `/CN=${name}`,
     );
   };
-  const leaf = (name: string, issuer: string, extensions: string) => {
+  const leaf = (name: string, issuer: string, extensions: string, subject = `/CN=${name}`) => {
     openssl(
       'req',
       '-newkey',
@@ -237,7 +242,7 @@ export function makeCertificates(): TestCertificates {
       '-out',
       file(`${name}.csr`),
       '-subj',
-      `/CN=${name}`,
+      subject,
     );
     writeFileSync(file(`${name}.ext`), extensions);
     openssl(
@@ -276,6 +281,10 @@ export function makeCertificates(): TestCertificates {
     clientKey: file('client-key.pem'),
     strangerCert: file('stranger.pem'),
     strangerKey: file('stranger-key.pem'),
+    issue: (name, extensions, subject) => {
+      leaf(name, 'test-ca', `${extensions}\nextendedKeyUsage=clientAuth\n`, subject);
+      return { cert: file(`${name}.pem`), key: file(`${name}-key.pem`) };
+    },
     remove,
   };
 }

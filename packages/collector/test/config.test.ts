@@ -40,6 +40,11 @@ describe('configuration', () => {
     expect(token).toBe(TOKEN);
     expect(config.listeners.map((l) => l.protocol)).toEqual(['tls']);
     expect(config.senders.map((s) => s.name)).toEqual(['fw-01', 'linux-servers']);
+    // The firewall may only name itself; the servers, the names listed for them.
+    expect(config.senders.map((s) => s.hosts)).toEqual([
+      ['fw-01'],
+      ['web-*', 'db-*', 'bastion-01'],
+    ]);
   });
 
   it('loads the configuration docker compose mounts', () => {
@@ -49,6 +54,8 @@ describe('configuration', () => {
       'tcp/5514',
       'udp/5514',
     ]);
+    // For trying it on one machine: any host name, said in so many words.
+    expect(config.senders.map((s) => s.hosts)).toEqual([['*']]);
   });
 
   it('fills the defaults and resolves paths against the file', () => {
@@ -59,6 +66,69 @@ describe('configuration', () => {
     });
     expect(config.limits.messages_per_second).toBe(1000);
     expect(config.senders[0]?.timezone).toBe('UTC');
+  });
+
+  const withSender = (extra: Record<string, unknown>) => ({
+    ...base(),
+    senders: [{ name: 'a', match: '10.20.0.1', source: 'syslog', host: 'Web-01', ...extra }],
+  });
+
+  it('lets a sender name only its own host unless it lists others (S16-R08)', () => {
+    const hostsOf = (extra: Record<string, unknown>) =>
+      validateConfig(withSender(extra), env, dir.path).config.senders[0]?.hosts;
+    expect(hostsOf({})).toEqual(['web-01']);
+    // Lower-cased as the server compares them, repeats dropped, the default replaced.
+    expect(hostsOf({ hosts: ['DB-*', 'db-*', 'fw-01.example.org', '2001:db8::7'] })).toEqual([
+      'db-*',
+      'fw-01.example.org',
+      '2001:db8::7',
+    ]);
+    // Any name has to be written.
+    expect(hostsOf({ hosts: ['*'] })).toEqual(['*']);
+  });
+
+  it('reads the certificate names of a sender (S16-R08)', () => {
+    const namesOf = (extra: Record<string, unknown>) =>
+      validateConfig(withSender(extra), env, dir.path).config.senders[0]?.certificate_names;
+    expect(namesOf({})).toBeUndefined();
+    expect(
+      namesOf({
+        certificate_names: ['FW-01.Example.org', 'FGT60FTK00000001', '192.0.2.7', '2001:DB8::7'],
+      }),
+    ).toEqual(['fw-01.example.org', 'fgt60ftk00000001', '192.0.2.7', '2001:db8::7']);
+    expect(namesOf({ certificate_names: ['*'] })).toEqual(['*']);
+  });
+
+  it.each([
+    ['a regex', { hosts: ['web-(01|02)'] }, /senders\.0\.hosts\.0/],
+    ['a star in the middle', { hosts: ['web-*-01'] }, /senders\.0\.hosts\.0/],
+    ['a space', { hosts: ['web 01'] }, /senders\.0\.hosts\.0/],
+    ['an empty pattern', { hosts: [''] }, /senders\.0\.hosts\.0/],
+    ['an empty list', { hosts: [] }, /senders\.0\.hosts/],
+    ['a pattern that is too long', { hosts: ['a'.repeat(257)] }, /senders\.0\.hosts\.0/],
+    [
+      'more patterns than an envelope takes',
+      { hosts: Array.from({ length: 33 }, (_, i) => `h${i}`) },
+      /senders\.0\.hosts/,
+    ],
+  ])('refuses hosts with %s', (_name, extra, reason) => {
+    expect(problem(withSender(extra))).toMatch(reason);
+  });
+
+  it.each([
+    ['a name that starts with a dot', ['.example.org']],
+    ['a wildcard name', ['*.example.org']],
+    ['"*" next to a name', ['*', 'fw-01']],
+    ['a name with a space', ['fw 01']],
+    ['a regex', ['fw-(01|02)']],
+    ['an empty name', ['']],
+    ['an empty list', []],
+    ['a name that is too long', ['a'.repeat(254)]],
+    ['too many names', Array.from({ length: 17 }, (_, i) => `fw-${i}`)],
+  ])('refuses certificate names with %s', (_name, names) => {
+    expect(problem(withSender({ certificate_names: names }))).toMatch(
+      /senders\.0\.certificate_names/,
+    );
   });
 
   it('reads the token from a file when the environment has none', () => {

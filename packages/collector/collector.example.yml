@@ -5,10 +5,11 @@
 #
 # Create the token in Centinela (Security > Ingest tokens), limited to the sources
 # `syslog` and `fortigate` and to the host names of the senders: the `host` of each sender
-# below and every name they write in their messages (a FortiGate's devname, each server's
-# own name; `web-*` covers a group). The server checks the host each message names and
-# rejects one the token does not allow, and the collector does not send it again. A stolen
-# collector token then writes only for these hosts.
+# below and every name in their `hosts` (the token takes the same patterns, `web-*`). The
+# server checks the host each message names twice, against its sender's `hosts` and
+# against the token, and rejects a message that fails either; the collector counts it
+# (`rejectedByServer`), logs the reason and does not send it again. A stolen collector
+# token then writes only for these hosts.
 
 server:
   # Centinela's address; the collector posts to <url>/api/ingest.
@@ -29,14 +30,17 @@ listeners:
     allow: [10.20.0.0/16]
     cert_file: /etc/centinela-collector/collector.pem
     key_file: /etc/centinela-collector/collector-key.pem
-    # With a client CA, senders must present a certificate signed by it: their messages
-    # are marked `mtls`, the only transport that authenticates the sender.
+    # With a client CA, a sender must present a certificate signed by it, and one that
+    # is its own: each sender below says which (`certificate_names`), and a sender that
+    # says nothing is refused here. Their messages are marked `mtls`, the only transport
+    # that authenticates the sender.
     # client_ca_file: /etc/centinela-collector/senders-ca.pem
 
   # Plain TCP and UDP are off unless listed. Anyone on the path can read and change plain
   # TCP, and anyone can forge the source address of a UDP datagram: list only the
   # networks of the devices that cannot speak TLS. Messages keep how they arrived
-  # (`syslog.transport`), so an analyst can tell.
+  # (`syslog.transport`), so an analyst can tell. A forged datagram passes for its sender:
+  # it can name the hosts that sender may name, and no others.
   # - protocol: udp
   #   host: 0.0.0.0
   #   port: 514
@@ -47,8 +51,19 @@ senders:
   - name: fw-01
     match: 10.20.0.1/32
     source: fortigate
-    # The host recorded for messages that do not name one (FortiGate names itself).
+    # The host recorded for messages that do not name one. Without `hosts` it is also the
+    # only host this sender's messages may name, in their header or, for a FortiGate, in
+    # devname: the server rejects a message that names another, and never rewrites it.
     host: fw-01
+    # With client_ca_file above: the names this sender's certificate may carry. A name is
+    # one of its subject alternative names, a DNS name or an address, or its common name
+    # when it has no DNS name there; compared whole, without regard to case, and a
+    # wildcard in a certificate stands for nothing. To read them:
+    #   openssl x509 -noout -subject -ext subjectAltName -in sender.pem
+    # A sender that states names is accepted only with such a certificate, so never over
+    # plain TCP, UDP or TLS without a client CA. `['*']` takes any certificate the client
+    # CA signed, and so lets every holder of one pass for this sender.
+    # certificate_names: [fw-01.example.internal]
     # For timestamps without an offset.
     timezone: America/Lima
   - name: linux-servers
@@ -57,6 +72,11 @@ senders:
     # The Sigma product of these senders: linux opens SigmaHQ's Linux rules.
     product: linux
     host: linux-servers
+    # The hosts these servers name in their messages: exact names, or the start of a name
+    # followed by `*`, without regard to case; at most 32. `['*']` allows any name and
+    # gives up what the list is for: every server of this network could then write events
+    # as fw-01, or as any other host the token allows.
+    hosts: [web-*, db-*, bastion-01]
     timezone: UTC
 
 spool:

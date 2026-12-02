@@ -5,17 +5,21 @@
  * Every connection or datagram passes, in order:
  * 1. Its address must be in the listener's `allow` networks and match a sender; for TLS
  *    this is checked on the TCP connection, before the handshake.
- * 2. Connections: at most `max_connections` per listener and `max_connections_per_address`
+ * 2. The sender's `certificate_names` (`certificates.ts`): a sender that states them is
+ *    accepted only on a listener with a client CA, and only with a certificate that
+ *    carries one of them; a sender that states none is refused there.
+ * 3. Connections: at most `max_connections` per listener and `max_connections_per_address`
  *    per address. A TLS handshake must finish within `frame_timeout_seconds`.
- * 3. Each frame must arrive whole within `frame_timeout_seconds` of its first byte, and a
+ * 4. Each frame must arrive whole within `frame_timeout_seconds` of its first byte, and a
  *    connection silent for `idle_timeout_seconds` is closed.
- * 4. Each message must be syslog (`message.ts`) and fit the address's rate.
+ * 5. Each message must be syslog (`message.ts`) and fit the address's rate.
  * Whatever fails is dropped and counted, never forwarded.
  */
 import { createSocket, type Socket as UdpSocket } from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import { createServer as createTcpServer, isIPv6, type Server, type Socket } from 'node:net';
 import { createServer as createTlsServer, type TLSSocket } from 'node:tls';
+import { certificateCarries, certificateRuleOf } from './certificates.js';
 import type { CollectorConfig, ListenerConfig, SenderConfig } from './config.js';
 import { SyslogFramer } from './framing.js';
 import type { Logger } from './log.js';
@@ -39,7 +43,11 @@ export interface Counters {
   received: number;
   spooled: number;
   sent: number;
-  /** Messages the server answered as rejected (it could not parse them). */
+  /**
+   * Messages the server answered as rejected and that are not sent again: it could not
+   * read them, they name a host outside their sender's `hosts` or the token's, or the
+   * database refuses them. The log line of each delivery gives the reasons.
+   */
   rejectedByServer: number;
   /** Not syslog: no priority, binary noise. */
   invalid: number;
@@ -52,6 +60,12 @@ export interface Counters {
   refusedAddress: number;
   /** Allowed addresses that match no sender. */
   unknownSender: number;
+  /**
+   * Connections and datagrams refused for their sender's `certificate_names`: no client
+   * certificate where the sender needs one, a certificate without any of the names, or a
+   * sender without names on a listener with a client CA.
+   */
+  refusedCertificate: number;
   /** Connections refused for the connection limits. */
   refusedConnections: number;
   framingErrors: number;
@@ -73,6 +87,7 @@ export function newCounters(): Counters {
     spoolDropped: 0,
     refusedAddress: 0,
     unknownSender: 0,
+    refusedCertificate: 0,
     refusedConnections: 0,
     framingErrors: 0,
     frameTimeouts: 0,
@@ -152,6 +167,39 @@ function admit(listener: ListenerConfig, deps: ListenerDeps, address: string | u
   return { peer, sender };
 }
 
+/** How often one sender's refused certificates are logged; the counter has every one. */
+const REFUSAL_LOG_INTERVAL_MS = 60_000;
+
+/**
+ * Counts a connection or datagram refused for its sender's `certificate_names` and logs
+ * it, at most once a minute per sender and reason: whoever is refused can come back as
+ * fast as it likes, and must not fill the log by doing so.
+ */
+function certificateRefusals(listener: ListenerConfig, deps: ListenerDeps) {
+  const lastLogged = new Map<string, number>();
+  return (sender: SenderConfig, peer: string, reason: string, fingerprint?: string): void => {
+    deps.counters.refusedCertificate += 1;
+    const key = `${sender.name}|${reason}`;
+    const at = (deps.now ?? (() => new Date()))().getTime();
+    const last = lastLogged.get(key);
+    if (last !== undefined && at - last < REFUSAL_LOG_INTERVAL_MS) return;
+    lastLogged.set(key, at);
+    deps.log.warn(reason, {
+      sender: sender.name,
+      peer,
+      protocol: listener.protocol,
+      port: listener.port,
+      // The fingerprint names the certificate; its subject is text someone else chose.
+      ...(fingerprint === undefined ? {} : { fingerprint256: fingerprint }),
+    });
+  };
+}
+
+const NEEDS_CERTIFICATE =
+  'refused a sender that states certificate_names on a listener without client_ca_file';
+const NO_CERTIFICATE_NAMES = 'refused a client certificate: its sender states no certificate_names';
+const WRONG_CERTIFICATE = "refused a client certificate: it is not one of its sender's";
+
 function readStream(
   socket: Socket | TLSSocket,
   deps: ListenerDeps,
@@ -219,6 +267,7 @@ async function startStream(listener: ListenerConfig, deps: ListenerDeps): Promis
   const { limits, counters } = deps;
   const tls = listener.protocol === 'tls';
   const clientCa = listener.client_ca_file;
+  const refuseCertificate = certificateRefusals(listener, deps);
   const server: Server = tls
     ? createTlsServer({
         cert: readFileSync(listener.cert_file ?? ''),
@@ -244,6 +293,12 @@ async function startStream(listener: ListenerConfig, deps: ListenerDeps): Promis
   server.on('connection', (socket: Socket) => {
     const who = admit(listener, deps, socket.remoteAddress);
     if (who === undefined) {
+      socket.destroy();
+      return;
+    }
+    // A sender tied to its certificate has no way to show one here (S16-R08).
+    if (clientCa === undefined && certificateRuleOf(who.sender).kind !== 'none') {
+      refuseCertificate(who.sender, who.peer, NEEDS_CERTIFICATE);
       socket.destroy();
       return;
     }
@@ -274,8 +329,27 @@ async function startStream(listener: ListenerConfig, deps: ListenerDeps): Promis
         return;
       }
       secured.add(keyOf(socket));
-      const transport: Transport = clientCa !== undefined && socket.authorized ? 'mtls' : 'tls';
-      readStream(socket, deps, who.peer, who.sender, transport);
+      if (clientCa === undefined) {
+        readStream(socket, deps, who.peer, who.sender, 'tls');
+        return;
+      }
+      // The client CA signed the certificate; that says the sender is one of the CA's, not
+      // which one. Its sender's names say whether the certificate is its own (S16-R08).
+      const rule = certificateRuleOf(who.sender);
+      const certificate = socket.authorized ? socket.getPeerX509Certificate() : undefined;
+      const refusal =
+        rule.kind === 'none'
+          ? NO_CERTIFICATE_NAMES
+          : certificate === undefined ||
+              (rule.kind === 'names' && !certificateCarries(certificate, rule.names))
+            ? WRONG_CERTIFICATE
+            : undefined;
+      if (refusal !== undefined) {
+        refuseCertificate(who.sender, who.peer, refusal, certificate?.fingerprint256);
+        socket.destroy();
+        return;
+      }
+      readStream(socket, deps, who.peer, who.sender, 'mtls');
     });
     // Counted when the connection closes, with the other failed handshakes.
     server.on('tlsClientError', (_err: Error, socket: TLSSocket) => socket.destroy());
@@ -296,9 +370,15 @@ async function startStream(listener: ListenerConfig, deps: ListenerDeps): Promis
 async function startUdp(listener: ListenerConfig, deps: ListenerDeps): Promise<RunningListener> {
   const max = deps.limits.max_message_bytes;
   const socket: UdpSocket = createSocket({ type: isIPv6(listener.host) ? 'udp6' : 'udp4' });
+  const refuseCertificate = certificateRefusals(listener, deps);
   socket.on('message', (msg: Buffer, rinfo) => {
     const who = admit(listener, deps, rinfo.address);
     if (who === undefined) return;
+    // A datagram shows no certificate, and anyone can forge its source address.
+    if (certificateRuleOf(who.sender).kind !== 'none') {
+      refuseCertificate(who.sender, who.peer, NEEDS_CERTIFICATE);
+      return;
+    }
     const truncated = msg.length > max;
     deliver(deps, truncated ? msg.subarray(0, max) : msg, truncated, who.peer, who.sender, 'udp');
   });

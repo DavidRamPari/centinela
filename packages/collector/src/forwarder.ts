@@ -47,11 +47,37 @@ export interface ForwarderOptions {
 }
 
 export type PostResult =
-  | { kind: 'stored'; accepted: number; rejected: number }
+  | { kind: 'stored'; accepted: number; rejected: number; reasons: Record<string, number> }
   | { kind: 'retry'; waitMs: number | undefined; reason: string }
   | { kind: 'refused'; status: number; reason: string };
 
-const summarySchema = z.object({ accepted: z.number(), rejected: z.number() }).loose();
+/**
+ * The server's summary. It lists its first 20 rejected lines, each with one of its own
+ * fixed reasons; they are only for the log, so a list this collector cannot read must not
+ * cost it the counts.
+ */
+const summarySchema = z
+  .object({
+    accepted: z.number(),
+    rejected: z.number(),
+    rejections: z
+      .array(z.object({ reason: z.string() }).loose())
+      .optional()
+      .catch(undefined),
+  })
+  .loose();
+const MAX_LOGGED_REJECTIONS = 20;
+const MAX_REASON_LENGTH = 120;
+
+/** How many of the listed rejections gave each reason, for the log. */
+function countReasons(rejections: ReadonlyArray<{ reason: string }> = []): Record<string, number> {
+  const counts = new Map<string, number>();
+  for (const { reason } of rejections.slice(0, MAX_LOGGED_REJECTIONS)) {
+    const key = reason.slice(0, MAX_REASON_LENGTH);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return Object.fromEntries(counts);
+}
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 30_000;
@@ -141,7 +167,13 @@ export class Forwarder {
         backoff = BACKOFF_START_MS;
         this.options.onSent?.(sender, batch.lines.length, result.rejected);
         if (result.rejected > 0) {
-          log.warn('the server rejected some messages', { sender, rejected: result.rejected });
+          // Not sent again: the server would reject them again. The reasons say why, for
+          // the first of them: a host outside the sender's `hosts`, a line it cannot read.
+          log.warn('the server rejected some messages', {
+            sender,
+            rejected: result.rejected,
+            reasons: result.reasons,
+          });
         }
         continue;
       }
@@ -234,9 +266,14 @@ function interpret(res: IncomingMessage, text: string): PostResult {
     // Stored either way: sending it again would store it twice.
     try {
       const summary = summarySchema.parse(JSON.parse(text));
-      return { kind: 'stored', accepted: summary.accepted, rejected: summary.rejected };
+      return {
+        kind: 'stored',
+        accepted: summary.accepted,
+        rejected: summary.rejected,
+        reasons: countReasons(summary.rejections),
+      };
     } catch {
-      return { kind: 'stored', accepted: 0, rejected: 0 };
+      return { kind: 'stored', accepted: 0, rejected: 0, reasons: {} };
     }
   }
   if (REFUSED.has(status)) return { kind: 'refused', status, reason: `HTTP ${status}` };

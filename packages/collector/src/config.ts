@@ -5,6 +5,7 @@
  * itself, so the configuration can be shared without the secret.
  */
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
@@ -25,6 +26,29 @@ const PRODUCT = /^[a-z][a-z0-9_-]{0,31}$/;
 const SENDER_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** What an `Authorization: Bearer` value may hold. */
 const TOKEN = /^[\x21-\x7e]{8,512}$/;
+/**
+ * A host a sender's messages may name: a host name as a syslog header writes it, or the
+ * start of one followed by `*`. The same patterns as an ingest token's hosts (ARCHITECTURE
+ * §9), plus `:` for a device that names itself by its IPv6 address.
+ */
+const HOST_PATTERN = /^[A-Za-z0-9._:-]*\*?$/;
+/** Most host patterns one sender may list: every envelope carries them. */
+export const MAX_SENDER_HOSTS = 32;
+/** `*` alone: any host name, or any certificate the client CA signed. */
+export const ANY = '*';
+/**
+ * A name a client certificate carries: a DNS name or a device's own name, such as a serial
+ * number. It starts with a letter or a digit: OpenSSL takes a name that starts with a dot
+ * for every name below that domain.
+ */
+const CERTIFICATE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
+/** Most certificate names one sender may list. */
+export const MAX_CERTIFICATE_NAMES = 16;
+
+/** A to Z lower-cased and nothing else, as the server compares host names. */
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+}
 
 function isIanaTimeZone(zone: string): boolean {
   try {
@@ -82,6 +106,45 @@ const senderSchema = z
     product: z.string().regex(PRODUCT).optional(),
     /** The host the server records for this sender's messages when they name none. */
     host: z.string().regex(HOST_NAME),
+    /**
+     * The hosts this sender's messages may name, in their header or `devname`: exact names
+     * or prefixes ending in `*`, compared without regard to ASCII case and never as a
+     * regex. Without it, only `host`. `['*']` allows any name: the sender can then write
+     * events for every host the collector's token allows, another sender's included.
+     */
+    hosts: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(256)
+          .regex(HOST_PATTERN, 'a host name, or the start of one followed by "*"')
+          .transform(asciiLower),
+      )
+      .min(1)
+      .max(MAX_SENDER_HOSTS)
+      .optional(),
+    /**
+     * The names this sender's client certificate may carry: a DNS name or an address in
+     * its subject alternative names, or its common name when it has no DNS name there.
+     * With it, the sender is accepted only on a listener with `client_ca_file`, with a
+     * certificate that carries one of them. `['*']` takes any certificate that CA signed.
+     */
+    certificate_names: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(253)
+          .refine(
+            (name) => name === ANY || isIP(name) !== 0 || CERTIFICATE_NAME.test(name),
+            'a DNS name, a common name of letters, digits, ".", "_" and "-", an address, or "*"',
+          )
+          .transform(asciiLower),
+      )
+      .min(1)
+      .max(MAX_CERTIFICATE_NAMES)
+      .optional(),
     timezone: z.string().max(64).refine(isIanaTimeZone, 'unknown IANA time zone').default('UTC'),
     /** Overrides `limits.messages_per_second` for each address of this sender. */
     messages_per_second: z.number().int().min(1).max(100_000).optional(),
@@ -91,7 +154,20 @@ const senderSchema = z
     if (sender.source === 'fortigate' && sender.product !== undefined) {
       ctx.addIssue({ code: 'custom', message: 'a fortigate sender takes no product' });
     }
-  });
+    const names = sender.certificate_names;
+    if (names !== undefined && names.length > 1 && names.includes(ANY)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['certificate_names'],
+        message: '"*" takes any certificate, so it stands alone',
+      });
+    }
+  })
+  // Secure by default: a sender that lists no hosts may only name its own.
+  .transform((sender) => ({
+    ...sender,
+    hosts: [...new Set(sender.hosts ?? [asciiLower(sender.host)])],
+  }));
 
 const configSchema = z
   .object({
