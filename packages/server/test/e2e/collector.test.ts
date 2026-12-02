@@ -21,6 +21,7 @@ import { createTestApp } from '../helpers/app.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
 
 const HOST = 'bastion-01';
+const FIREWALL = 'fw-01';
 const ATTACKER = '203.0.113.45';
 
 /** Fourteen failed passwords in a minute and a half, then a success, ten minutes ago. */
@@ -52,6 +53,15 @@ interface AlertRow {
   first_seen: Date;
   last_seen: Date;
   entities: unknown;
+}
+
+/** Lines of the bastion's stream the server rejected so far. */
+async function rejectedLines(db: TestDatabase): Promise<number> {
+  const { rows } = await db.pool.query<{ rejected: string }>(
+    'SELECT rejected FROM ingest_streams WHERE host = $1',
+    [HOST],
+  );
+  return Number(rows[0]?.rejected ?? 0);
 }
 
 async function alerts(db: TestDatabase): Promise<AlertRow[]> {
@@ -93,6 +103,8 @@ describe('collector end to end', () => {
               host: HOST,
               timezone: 'UTC',
             },
+            // Another sender behind the same collector and token; it never connects here.
+            { name: 'firewall', match: '192.0.2.1', source: 'fortigate', host: FIREWALL },
           ],
           spool: { directory: spool },
           batch: { max_messages: 1000, max_bytes: 1024 * 1024, flush_ms: 20 },
@@ -222,6 +234,7 @@ describe('collector end to end', () => {
     try {
       const at = new Date(Date.now() - 60_000).toISOString();
       const { sent, rejectedByServer } = collector.counters;
+      const rejectedBefore = await rejectedLines(syslogDb);
       const socket = connect({ port: collector.listeners()[0]?.port ?? 0, host: '127.0.0.1' });
       await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
       const refused = randomBytes(3000).toString('base64url');
@@ -248,13 +261,50 @@ describe('collector end to end', () => {
           WHERE fields->>'process.pid' IN ('4500', '4501', '4502', '4503') ORDER BY 1`,
       );
       expect(rows.map((row) => row.pid)).toEqual(['4500', '4502', '4503']);
-      const streams = await syslogDb.pool.query<{ rejected: string }>(
-        'SELECT rejected FROM ingest_streams WHERE host = $1',
-        [HOST],
-      );
-      expect(streams.rows).toEqual([{ rejected: '1' }]);
+      expect(await rejectedLines(syslogDb)).toBe(rejectedBefore + 1);
     } finally {
       await syslogDb.pool.query('DROP INDEX events_message_e2e_idx');
     }
+  });
+
+  it("rejects a message that names another sender's host, and stores the ones that name its own", async () => {
+    // S16-R08: every sender shares the collector's token, which allows the firewall's host
+    // too. Before, the bastion wrote a successful sign-in on fw-01 by naming it in its
+    // header; now the envelope says which hosts the bastion may name, and the server
+    // rejects the message without rewriting it.
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const { sent, rejectedByServer } = collector.counters;
+    const rejectedBefore = await rejectedLines(syslogDb);
+    const socket = connect({ port: collector.listeners()[0]?.port ?? 0, host: '127.0.0.1' });
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+    const signIn = (host: string, pid: number) =>
+      `<86>${at} ${host} sshd[${pid}]: Accepted password for root from ${ATTACKER} port ${pid} ssh2\n`;
+    socket.write(signIn(FIREWALL, 4600));
+    socket.write(signIn(HOST, 4601));
+    // An envelope as the message does not bring a list of its own.
+    const forged = JSON.stringify({ message: signIn(FIREWALL, 4602).trim(), hosts: ['*'] });
+    socket.write(`<86>${at} ${FIREWALL} sshd[4603]: ${forged}\n`);
+    socket.write(`<86>${forged}\n`);
+    const started = Date.now();
+    while (collector.counters.sent < sent + 4 && Date.now() - started < 8000) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    socket.destroy();
+    expect(collector.counters.sent).toBe(sent + 4);
+    expect(collector.counters.rejectedByServer).toBe(rejectedByServer + 2);
+    expect(await rejectedLines(syslogDb)).toBe(rejectedBefore + 2);
+    const { rows } = await syslogDb.pool.query<{ host: string; pid: string | null }>(
+      `SELECT host, fields->>'process.pid' AS pid FROM events
+        WHERE host = $1 OR fields->>'process.pid' IN ('4600', '4601', '4602', '4603')
+           OR message LIKE '%"hosts":["*"]%'
+        ORDER BY pid NULLS LAST`,
+      [FIREWALL],
+    );
+    // Nothing under the firewall's name; the forged envelope is the text of an event of
+    // the bastion, which names no host of its own.
+    expect(rows).toEqual([
+      { host: HOST, pid: '4601' },
+      { host: HOST, pid: null },
+    ]);
   });
 });
