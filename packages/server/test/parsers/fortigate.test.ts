@@ -152,6 +152,15 @@ describe('fortigate parser', () => {
     });
   });
 
+  it('cuts the user name an attacker typed to what its index can hold (S16-R01)', () => {
+    const typed = 'x'.repeat(4000);
+    const event = parse(vpnLoginFail(typed));
+    expect(event.user).toBe(typed.slice(0, 512));
+    expect(event.fields['user.name']).toBe(event.user);
+    // The pair itself keeps the usual 8,192 characters, for rules that read it.
+    expect(event.fields.user).toBe(typed);
+  });
+
   it('reads VPN tunnels coming up and going down', () => {
     const tunnel = (action: string) =>
       `<189>${HEAD} type="event" subtype="vpn" action="${action}" tunneltype="ssl-tunnel" remip=203.0.113.80 user="ana"`;

@@ -7,6 +7,7 @@
  * to a collector that forwards them to a second server over HTTP with `ack=stored`. Each
  * path has its own database; their alerts must be the same rows.
  */
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { connect } from 'node:net';
@@ -156,5 +157,32 @@ describe('collector end to end', () => {
       `SELECT source, fields->>'syslog.transport' AS transport FROM events LIMIT 1`,
     );
     expect(rows[0]).toEqual({ source: 'syslog', transport: 'tcp' });
+  });
+
+  it('stores a message whose user name its index could not hold, and the messages after it', async () => {
+    // Random bytes in base64 do not compress, so PostgreSQL cannot fit 4,000 of them in the
+    // btree index on events.user_name (2,704 bytes). Before S16-R01 the whole request
+    // failed with 500 and the collector sent it again forever, holding back every later
+    // message of the sender: one line anyone can make a server log blinded it.
+    const long = randomBytes(3000).toString('base64url');
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const sent = collector.counters.sent;
+    const socket = connect({ port: collector.listeners()[0]?.port ?? 0, host: '127.0.0.1' });
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+    socket.write(
+      `<86>${at} ${HOST} sshd[4300]: Invalid user ${long} from ${ATTACKER} port 50200\n`,
+    );
+    socket.write(`<86>${at} ${HOST} sshd[4301]: Invalid user after from ${ATTACKER} port 50201\n`);
+    const started = Date.now();
+    while (collector.counters.sent < sent + 2 && Date.now() - started < 8000) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    socket.destroy();
+    expect(collector.counters.sent).toBe(sent + 2);
+    const { rows } = await syslogDb.pool.query<{ user_name: string }>(
+      `SELECT user_name FROM events WHERE fields->>'process.pid' IN ('4300', '4301')
+        ORDER BY fields->>'process.pid'`,
+    );
+    expect(rows.map((row) => row.user_name)).toEqual([long.slice(0, 512), 'after']);
   });
 });

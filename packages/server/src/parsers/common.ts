@@ -23,6 +23,15 @@ export const MAX_LINE_LENGTH = 65_536;
 export const MAX_FIELD_LENGTH = MAX_MESSAGE_LENGTH;
 
 /**
+ * Longest `user` (and `user.name`) an event keeps. `events.user_name` has a btree index,
+ * and PostgreSQL refuses an index entry over 2,704 bytes: a longer name that does not
+ * compress failed the insert of its whole batch, and a shipper that sends the batch again
+ * failed again, forever (S16-R01). 512 UTF-16 code units are at most 1,536 bytes of UTF-8;
+ * real account names are far shorter.
+ */
+export const MAX_USER_LENGTH = 512;
+
+/**
  * Make an attacker-controlled line safe to store: cap its length, replace NUL characters
  * (PostgreSQL `text` and `jsonb` reject them) and lone surrogates with U+FFFD.
  */
@@ -98,7 +107,10 @@ export interface EventDraft {
  */
 export function buildEvent(draft: EventDraft): ParseResult {
   const host = truncate(draft.host, 255);
-  const user = draft.user === undefined || draft.user === '' ? undefined : truncate(draft.user);
+  const user =
+    draft.user === undefined || draft.user === ''
+      ? undefined
+      : truncate(draft.user, MAX_USER_LENGTH);
   const fields: Record<string, FieldValue> = {
     'event.action': draft.action,
     'event.outcome': draft.outcome,
