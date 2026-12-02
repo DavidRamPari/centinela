@@ -659,6 +659,10 @@ describe('the names a certificate carries (S16-R08)', () => {
     const addressOnly = pem(certs.issue('address', 'subjectAltName=IP:192.0.2.9', '/CN=fw-03'));
     expect(certificateCarries(addressOnly, ['fw-03'])).toBe(true);
     expect(certificateCarries(addressOnly, ['192.0.2.9'])).toBe(true);
+    // A device that wrote its address as its common name.
+    const addressAsName = pem(certs.issue('cn-address', '', '/CN=192.0.2.11'));
+    expect(certificateCarries(addressAsName, ['192.0.2.11'])).toBe(true);
+    expect(certificateCarries(addressAsName, ['192.0.2.1', '192.0.2.111'])).toBe(false);
   });
 
   it('does not let a wildcard in a certificate stand for a name', () => {

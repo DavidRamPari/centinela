@@ -8,9 +8,11 @@
  * `checkIP`): the name equals one of its subject alternative names of type DNS, without
  * regard to ASCII case, or, when it has none of that type, its subject's common name
  * (RFC 6125); or the name is an address and equals one of its subject alternative names
- * of type IP. A wildcard in a certificate stands for nothing here: `*.example.org` is not
- * the certificate of `fw-01.example.org`. The certificate's text is never parsed or
- * compiled by the collector, only compared by OpenSSL with names from the configuration.
+ * of type IP. Devices also write their address as the common name, so an address is
+ * looked for there too. A wildcard in a certificate stands for nothing here:
+ * `*.example.org` is not the certificate of `fw-01.example.org`. The certificate's text is
+ * never parsed or compiled by the collector, only compared by OpenSSL with names from the
+ * configuration.
  */
 import type { X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
@@ -38,9 +40,9 @@ export function certificateCarries(
   certificate: X509Certificate,
   names: readonly string[],
 ): boolean {
-  return names.some((name) =>
-    isIP(name) === 0
-      ? certificate.checkHost(name, { subject: 'default', wildcards: false }) !== undefined
-      : certificate.checkIP(name) !== undefined,
+  return names.some(
+    (name) =>
+      (isIP(name) !== 0 && certificate.checkIP(name) !== undefined) ||
+      certificate.checkHost(name, { subject: 'default', wildcards: false }) !== undefined,
   );
 }
