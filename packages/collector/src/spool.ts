@@ -150,6 +150,10 @@ export class Spool {
       inFlight: undefined,
     };
     const cursor = readCursor(join(dir, CURSOR));
+    // A queue that a drop emptied points its cursor at the next number of the run that
+    // dropped it, which no segment may have now. New segments are numbered from there on:
+    // below it, the next start would take them for sent and delete them (S16-R06).
+    if (cursor !== undefined) this.nextSeq = Math.max(this.nextSeq, cursor.seq);
     for (const segment of segments) {
       const path = join(dir, segmentName(segment.seq));
       this.nextSeq = Math.max(this.nextSeq, segment.seq + 1);

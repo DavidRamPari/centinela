@@ -154,6 +154,34 @@ describe('spool', () => {
     expect(spool.append('a', record(4, 80))).toBe(true);
   });
 
+  it('numbers new segments after every cursor, so a restart never takes them for sent', () => {
+    const size = Buffer.byteLength(record(0, 80)) + 1;
+    const dir = tempDir('spool-');
+    dirs.push(dir);
+    const run = (senders: string[]) => {
+      const spool = new Spool({ directory: dir.path, maxBytes: size * 20, segmentBytes: size * 4 });
+      spool.open(senders);
+      return spool;
+    };
+    const first = run(['a', 'b']);
+    first.append('a', record(0, 80));
+    first.flush();
+    // b fills the spool: a's only segment is the oldest and goes, and a's cursor now names
+    // the next segment number of this run.
+    for (let n = 1; n <= 40; n += 1) {
+      first.append('b', record(n, 80));
+      first.flush();
+    }
+    expect(first.waiting('a')).toBe(0);
+    // b leaves the configuration, so its segments no longer number the next run (S16-R06).
+    const second = run(['a']);
+    for (let n = 100; n < 103; n += 1) second.append('a', record(n, 80));
+    second.flush();
+    // Another restart before anything was delivered: nothing may be taken for sent.
+    const third = run(['a']);
+    expect(drain(third, 'a')).toEqual([100, 101, 102].map((n) => record(n, 80)));
+  });
+
   it('counts the unsent part of a segment that was partly sent before it was dropped', () => {
     const size = Buffer.byteLength(record(0, 80)) + 1;
     const { make, dropped } = spoolIn(size * 6, size * 4);
