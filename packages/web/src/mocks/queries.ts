@@ -7,6 +7,7 @@ import {
   ALERT_STATUSES,
   LEVELS,
   type Alert,
+  type AlertDetailResponse,
   type AlertsQuery,
   type AttackQuery,
   type AttackResponse,
@@ -116,7 +117,8 @@ export function alertDetail(db: MockDb, id: string) {
     .filter((event): event is NormalizedEvent => event !== undefined)
     .slice(0, 100);
   const rule = db.rules.find((r) => r.id === alert.ruleId) ?? null;
-  return { alert, rule, events };
+  const detail: AlertDetailResponse = { alert, rule, monitor: null, events };
+  return detail;
 }
 
 export function listRules(db: MockDb, query: RulesQuery): Page<RuleListItem> {

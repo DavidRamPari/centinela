@@ -63,7 +63,12 @@ describe('optimistic status changes', () => {
     const listKey = ['alerts', 'list', { status: ['new'] }];
     const detailKey = ['alerts', 'detail', a.id];
     const otherDetail = ['alerts', 'detail', b.id];
-    const detail = (alert: Alert): AlertDetailResponse => ({ alert, rule: null, events: [] });
+    const detail = (alert: Alert): AlertDetailResponse => ({
+      alert,
+      rule: null,
+      monitor: null,
+      events: [],
+    });
     client.setQueryData(listKey, { items: [a, b], nextCursor: null });
     client.setQueryData(detailKey, detail(a));
     client.setQueryData(otherDetail, detail(b));
