@@ -54,7 +54,7 @@ grep -i -E 'yourname|yourcompany|yourdomain' scripts/captures/fluent-bit/*.ndjso
 
 ## Add it
 
-Add an entry to `captures.json` with `"recorded": true`, the `system` and `source`, the `host` placeholder the sanitizer gave the machine (`host01`), and the expectations. Run the test once to see what the capture raises, check that each alert makes sense, write the titles in `expect.alerts`, and run it again:
+Add an entry to `captures.json` with `"recorded": true`, the `system` and `source`, the `host` exactly as the sanitized records name the machine (`host01`, or `host01.corp01.example` for a Windows computer in a domain, whose events carry its full name), and the expectations. The test adds the host under that name, and a host's token sends for that exact name only, so records that name the machine differently are counted as rejected. Run the test once to see what the capture raises, check that each alert makes sense, write the titles in `expect.alerts`, and run it again:
 
 ```bash
 npx vitest run packages/server/test/captures
