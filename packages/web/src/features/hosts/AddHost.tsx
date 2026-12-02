@@ -194,14 +194,17 @@ function AddHostForm({
   );
 }
 
-/** Offer the configuration as a file: a link to an object URL, released right after. */
+/**
+ * Offer the configuration as a file: a link to an object URL, released once the browser
+ * has started the download (released at once, some browsers cancel it).
+ */
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/yaml' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function HostReady({
