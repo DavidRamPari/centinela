@@ -257,6 +257,32 @@ describe('fortigate parser', () => {
       expect(event.fields['syslog.product']).toBeUndefined();
     });
 
+    it("rejects a device name or a header host outside its sender's hosts (S16-R08)", () => {
+      const envelope = (message: string, hosts: string[]) =>
+        JSON.stringify({ message, transport: 'udp', peer: '10.20.0.1', hosts });
+      const NOT_ALLOWED = 'host not allowed for this sender';
+      // HEAD names fw-01 in devname.
+      expect(parse(envelope(traffic('accept'), ['fw-01'])).host).toBe('fw-01');
+      expect(parse(envelope(traffic('accept'), ['FW-*'])).host).toBe('fw-01');
+      expect(rejection(envelope(traffic('accept'), ['fw-02']))).toBe(NOT_ALLOWED);
+      // Without a device name the header's host is the event's, and it is checked.
+      const relayed = (host: string) =>
+        `<189>Oct 21 14:03:12 ${host} date=2026-10-21 time=14:03:12 logid="0000000013" type="traffic"`;
+      expect(parse(envelope(relayed('fw-01'), ['fw-01'])).host).toBe('fw-01');
+      expect(rejection(envelope(relayed('bastion-01'), ['fw-01']))).toBe(NOT_ALLOWED);
+      // The device name decides when both are there: a relay's own name is only a field.
+      const both = `<189>Oct 21 14:03:12 relay-01 ${HEAD} logid="0000000013" type="traffic"`;
+      const event = parse(envelope(both, ['fw-01']));
+      expect(event.host).toBe('fw-01');
+      expect(event.fields['log.syslog.hostname']).toBe('relay-01');
+      // A message that names no host takes the request's.
+      const bare = '<189>date=2026-10-21 time=14:03:12 logid="0000000013" type="traffic"';
+      expect(parse(envelope(bare, ['fw-01'])).host).toBe('fallback-host');
+      // A device name that is not a host name is not the event's host.
+      const odd = '<189>devname="fw 01 <b>" logid="0000000013" type="traffic"';
+      expect(parse(envelope(odd, ['fw-01'])).host).toBe('fallback-host');
+    });
+
     it('refuses CEF and CSV with the reason, and lines that are not FortiGate logs', () => {
       expect(
         rejection('<189>CEF:0|Fortinet|Fortigate|v7.4.1|00013|traffic:forward close|3|'),

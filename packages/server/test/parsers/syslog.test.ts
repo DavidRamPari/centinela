@@ -223,6 +223,104 @@ describe('syslog parser', () => {
     });
   });
 
+  describe("the hosts a sender's messages may name (S16-R08)", () => {
+    const NOT_ALLOWED = 'host not allowed for this sender';
+    const from = (host: string) =>
+      `<38>Oct 21 14:03:12 ${host} sshd[1]: Accepted password for root`;
+
+    it('rejects a message that names a host outside the list, and never rewrites it', () => {
+      // The observation of the review: a Linux sender naming the firewall of another.
+      expect(rejection(envelope(from('fw-01'), { hosts: ['bastion-01'], transport: 'mtls' }))).toBe(
+        NOT_ALLOWED,
+      );
+      expect(parse(envelope(from('bastion-01'), { hosts: ['bastion-01'] })).host).toBe(
+        'bastion-01',
+      );
+      // RFC 5424 names its host in another place.
+      const rfc5424 = (host: string) =>
+        envelope(`<86>1 2026-10-21T14:03:12Z ${host} sshd 1 - - x`, { hosts: ['bastion-01'] });
+      expect(rejection(rfc5424('fw-01'))).toBe(NOT_ALLOWED);
+      expect(parse(rfc5424('bastion-01')).host).toBe('bastion-01');
+    });
+
+    it('takes exact names and prefixes ending in *, without regard to ASCII case', () => {
+      const hosts = ['web-*', 'bastion-01', '2001:db8::7'];
+      for (const host of ['web-01', 'WEB-02', 'web-', 'Bastion-01', '2001:DB8::7']) {
+        expect(parse(envelope(from(host), { hosts })).host, host).toBe(host);
+      }
+      for (const host of ['db-01', 'bastion-011', 'bastion-0', 'xweb-01', '2001:db8::70']) {
+        expect(rejection(envelope(from(host), { hosts })), host).toBe(NOT_ALLOWED);
+      }
+      expect(parse(envelope(from('anything.example.org'), { hosts: ['*'] })).host).toBe(
+        'anything.example.org',
+      );
+      // Upper case in a pattern compares like lower case: hosts are lower-cased first.
+      expect(parse(envelope(from('web-01'), { hosts: ['WEB-*'] })).host).toBe('web-01');
+    });
+
+    it('gives a message that names no host the host of its request, whatever the list says', () => {
+      const event = parse(envelope('<38>no header here', { hosts: ['web-*'] }));
+      expect(event.host).toBe('fallback-host');
+      // A host that is not a host name is not taken from the header either.
+      expect(parse(envelope('<14>Oct 21 14:03:12 <b> app: x', { hosts: ['web-*'] })).host).toBe(
+        'fallback-host',
+      );
+    });
+
+    it('applies no list to a line that is not an envelope, nor to an envelope without one', () => {
+      expect(parse(from('fw-01')).host).toBe('fw-01');
+      expect(parse(envelope(from('fw-01'))).host).toBe('fw-01');
+    });
+
+    it('reads the list of the envelope only: a message cannot bring its own', () => {
+      // What a sender can do: write an envelope as its message. The collector sends that
+      // text as the JSON string `message`, and it stays text.
+      const inner = JSON.stringify({ message: from('fw-01'), hosts: ['*'], transport: 'mtls' });
+      const event = parse(envelope(`<13>${inner}`, { hosts: ['bastion-01'] }));
+      expect(event.host).toBe('fallback-host');
+      expect(event.message).toBe(`<13>${inner}`);
+      expect(event.fields['syslog.transport']).toBe('tcp');
+      // The same message behind a header that names another sender's host is rejected.
+      expect(
+        rejection(envelope(`<13>Oct 21 14:03:12 fw-01 app: ${inner}`, { hosts: ['bastion-01'] })),
+      ).toBe(NOT_ALLOWED);
+    });
+
+    it('treats a pattern as text, never as a regex', () => {
+      const hosts = ['a.b*'];
+      expect(rejection(envelope(from('aXb-01'), { hosts }))).toBe(NOT_ALLOWED);
+      expect(parse(envelope(from('a.b-01'), { hosts })).host).toBe('a.b-01');
+      const started = performance.now();
+      const hostile = `a.b${'a'.repeat(250)}`;
+      for (let i = 0; i < 2000; i += 1) parseSyslog(envelope(from(hostile), { hosts }), ctx);
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    it.each([
+      ['a regex', ['web-(01|02)']],
+      ['a star in the middle', ['web-*-01']],
+      ['a space', ['web 01']],
+      ['an empty pattern', ['']],
+      ['an empty list', []],
+      ['a pattern that is too long', [`${'a'.repeat(256)}*`]],
+      ['too many patterns', Array.from({ length: 33 }, (_, i) => `h${i}`)],
+      ['a pattern that is not text', [42]],
+      ['a list that is not a list', 'web-*'],
+    ])('rejects an envelope whose hosts hold %s', (_name, hosts) => {
+      expect(rejection(envelope(from('web-01'), { hosts }))).toBe('invalid syslog envelope');
+    });
+
+    it('takes as many patterns, as long, as the collector may send', () => {
+      const hosts = Array.from(
+        { length: 32 },
+        (_, i) => `${String(i).padStart(2, '0')}${'a'.repeat(253)}*`,
+      );
+      expect(parse(envelope(from('web-01'), { hosts: [...hosts.slice(1), 'web-01'] })).host).toBe(
+        'web-01',
+      );
+    });
+  });
+
   describe('logsources', () => {
     it('gives a Linux message its program and auth or syslog by facility', () => {
       expect(parse(envelope('<38>Oct 21 14:03:12 h sshd[1]: x')).logsources).toEqual([
