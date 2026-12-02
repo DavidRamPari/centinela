@@ -126,6 +126,8 @@ export const AUDIT_ACTIONS = [
   'token.create',
   'token.revoke',
   'ingest.upload',
+  'host.create',
+  'host.update',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;
