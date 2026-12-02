@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español**
 
-Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web y eventos de Sysmon de Windows, detecta ataques con 2,429 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
+Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web y el registro de eventos de Windows (Seguridad, Sysmon y PowerShell), detecta ataques con 2,429 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
 
 ![El Resumen: alertas nuevas por severidad y las primeras que conviene revisar](docs/screenshots/overview.png)
 

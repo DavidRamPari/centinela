@@ -18,9 +18,9 @@ Each session below is one Claude Code cloud session that ends with a pushed bran
 | S8 | Documentation and local quick start | S5, S6, S7, S7b | done (PR #13) |
 | S9 | Rule lint: `npm run rules:lint` | S8 | done (PR #16) |
 | S10 | Roadmap and phase 1 contracts | S9 | done (PR #17) |
-| S11 | Ingest v2 | S10, S12 | todo |
+| S11 | Ingest v2 | S10, S12 | done (PRs #20 and #21) |
 | S12 | Live detection | S10 | done (PR #18) |
-| S13 | Windows event log | S10 | todo |
+| S13 | Windows event log | S10 | done (PR #22) |
 | S14 | Add a host with Fluent Bit | S11, S12, S13 | todo |
 | S15 | Sysmon for Linux and journald | S10 | todo |
 | S16 | Syslog receiver | S11, S12 | todo |

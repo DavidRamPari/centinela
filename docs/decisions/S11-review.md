@@ -36,6 +36,8 @@ Decided by the S11 session after this review: each token gets a share of the pla
 
 Severity: low. Requests without a valid token are counted per client address. An IPv6 client usually holds a /64 or more, so it can send each guess from a new address. Before S11 the ingest route used `express-rate-limit`, which groups IPv6 addresses by /56 by default and still does for `/api/auth/*` and uploads. Counting IPv6 clients by prefix would restore that. Which prefix is a decision, and the sign-in lockout (S6) counts whole addresses too, so it is left open.
 
+Taken by S41, the hardening session of phase 5 (`docs/ROADMAP.md`), with the sign-in lockout.
+
 ## S11-R07 — Checked and left as it is (2026-11-20, S11 review)
 
 - **The order of the checks.** A request without a valid token, a token past its budget, a bad query, an unsupported content type or encoding, a scope refusal and a busy server are all answered before the body is read, on a listening server. A request answered `503` still uses one of its token's budget; that is the order ARCHITECTURE §9 states.
