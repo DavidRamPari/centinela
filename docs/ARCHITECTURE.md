@@ -954,7 +954,7 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at mos
 
 ## 11. Frontend (`packages/web`)
 
-- Structure: `src/app` (router, providers, layout), `src/pages`, `src/features/<area>` (alerts, events, attack, rules, ingest, overview), `src/components/ui`, `src/api` (typed client and TanStack Query hooks), `src/i18n` (`en.json`, `es.json`), `src/mocks` (MSW handlers and fixtures).
+- Structure: `src/app` (router, providers, layout), `src/pages`, `src/features/<area>` (alerts, events, attack, rules, ingest, hosts, overview), `src/components/ui`, `src/api` (typed client and TanStack Query hooks), `src/i18n` (`en.json`, `es.json`), `src/mocks` (MSW handlers and fixtures).
 - URL search params are the source of truth for filters, so every view is shareable.
 - Visual direction (S7b, `docs/decisions/S7b.md`): a true black base (dark theme by default, light alternative) with neutral greys for structure and off-white text; colour only in small areas that carry meaning: yellow for primary actions, selection and focus, red for danger only, a calm blue for links and information; severities run red, orange, amber, muted blue and grey, and charts and heat maps use one calm sequential scale. Base text 14 px with tabular numbers in Atkinson Hyperlegible Next; Atkinson Hyperlegible Mono only for raw logs, ids and code. Both fonts are self-hosted, so the dashboard makes no request to another origin.
 - Severity must be readable without color: badges carry the text label and a five-pip level meter.
@@ -980,7 +980,8 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at mos
 | Unit | Vitest | parser cases, modifiers, condition grammar, correlation windows, alert dedup |
 | Golden | Vitest | SigmaHQ regression samples must match their rules; content-pack fixtures (S7) |
 | API | Vitest + Supertest + real PostgreSQL | each endpoint, validation errors, pagination |
-| End to end | Vitest | loggen `--small` → pipeline → alerts compared with `ground-truth.json` |
+| End to end | Vitest | loggen `--small` → pipeline → alerts compared with `ground-truth.json`; Fluent Bit's records sent as a host's generated configuration says raise the same alerts as the same events in other shapes (S14) |
+| Captures | Vitest + real PostgreSQL | each sanitized capture in `scripts/captures/captures.json` through the ingest endpoint, with the accepted lines and alerts it must give; no address, SID or e-mail address outside the placeholder ranges (S14) |
 | UI | Vitest + React Testing Library + MSW | filters, triage actions, i18n parity, hostile strings |
 
 Tests never call external networks. Database tests use a throwaway schema.
