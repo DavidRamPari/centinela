@@ -73,7 +73,7 @@ flowchart LR
 | TB3 | Server → PostgreSQL | Parameterized queries only; values as parameters or arrays (`unnest`, `jsonb_to_recordset`), never concatenated |
 | TB4 | Repository → server | Rules load only from `rules/` (no symbolic links, files ≤ 1 MB); no API writes rule files |
 | TB5 | Proxy → server | `TRUST_PROXY` decides whether `X-Forwarded-For` is believed |
-| TB7 | Server → host (S14) | The Fluent Bit configuration leaves Centinela once, in the answer that adds a host, carrying that host's scoped token; it sends over HTTPS with certificate verification, and the host name and server address in it are checked against allowlists and written as quoted YAML strings |
+| TB7 | Server → host (S14) | The Fluent Bit configuration leaves Centinela once, in the answer that adds a host, carrying that host's scoped token; it sends over HTTPS, verifying the server's certificate and that it was issued for the server's name, and the host name and server address in it are checked against allowlists and written as quoted YAML strings |
 
 ## STRIDE
 

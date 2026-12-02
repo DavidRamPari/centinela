@@ -8,8 +8,9 @@
  * - Windows: `winevtlog` of the Security and Sysmon channels, with the event data as a map
  *   of named fields (`event_data_as_map`), which the `windows_event` parser reads (§4.4).
  * - One `http` output per source, since a request carries one source: NDJSON with gzip,
- *   `ack=stored`, the host's token, TLS with certificate verification, unlimited retries
- *   (Fluent Bit waits out `429` and `503`), and a filesystem buffer that survives restarts.
+ *   `ack=stored`, the host's token, TLS checking the certificate and the name it was
+ *   issued for, unlimited retries (Fluent Bit waits out `429` and `503`), and a
+ *   filesystem buffer that survives restarts.
  *
  * Nothing a user typed reaches the file unchecked: the host name and the server address
  * are checked against allowlists of characters first, and every value is written as a
@@ -195,7 +196,9 @@ function output(target: ServerTarget, options: FluentBitOptions, source: SourceT
     `      compress: gzip`,
     `      header: ${q(`Authorization Bearer ${options.token}`)}`,
     `      tls: ${target.tls ? 'on' : 'off'}`,
-    ...(target.tls ? [`      tls.verify: on`] : []),
+    // `tls.verify` checks the certificate's chain only; Fluent Bit checks that it was issued
+    // for `host` only with `tls.verify_hostname`, off by default.
+    ...(target.tls ? [`      tls.verify: on`, `      tls.verify_hostname: on`] : []),
     `      retry_limit: no_limits`,
     `      storage.total_limit_size: ${q(BUFFER_LIMIT)}`,
   ];

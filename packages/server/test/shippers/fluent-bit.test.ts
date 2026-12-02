@@ -137,7 +137,7 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
     ]);
   });
 
-  it('sends NDJSON with gzip, the token, TLS with verification and unlimited retries', () => {
+  it('sends NDJSON with gzip, the token, TLS verifying the certificate and its name, and unlimited retries', () => {
     const file = read(fluentBitConfig(linux(['linux_auth'])).text);
     expect(file.pipeline.outputs).toEqual([
       {
@@ -152,6 +152,8 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
         header: `Authorization Bearer ${TOKEN}`,
         tls: 'on',
         'tls.verify': 'on',
+        // Off by default in Fluent Bit: without it any trusted certificate passes.
+        'tls.verify_hostname': 'on',
         retry_limit: 'no_limits',
         'storage.total_limit_size': '500M',
       },
@@ -203,6 +205,7 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
         .outputs[0];
       expect(output).toMatchObject({ host, tls: 'off' });
       expect(output).not.toHaveProperty('tls.verify');
+      expect(output).not.toHaveProperty('tls.verify_hostname');
     }
   });
 });
