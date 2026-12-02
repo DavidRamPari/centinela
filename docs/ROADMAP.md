@@ -127,7 +127,7 @@ Centinela does not ship its own agent. An agent is a privileged program on every
 | S38 | Isolated organizations: every query filters by organization and PostgreSQL enforces it again with row-level security; tokens, rules, exceptions, retention and notifications per organization | A table of tests: no endpoint returns or changes another organization's data, even with guessed identifiers |
 | S39 | The provider's console: one account sees several organizations and a single queue with their alerts | The provider role sees only the organizations assigned to it |
 | S40 | Sign-in with Google and Microsoft, passkeys, recovery codes, session control | Tests of every flow, including attempts to skip the second factor |
-| S41 | Hardening: the audit log written in the same transaction and chained so tampering shows, connector credentials encrypted, quotas per organization, API keys | Each residual risk of today's threat model is closed or explained |
+| S41 | Hardening: the audit log written in the same transaction and chained so tampering shows, connector credentials encrypted, quotas per organization, API keys, and attempt limits that count an IPv6 client by its prefix (S11-R06) | Each residual risk of today's threat model is closed or explained |
 | S42 | A full security review: a new threat model and a session that only attacks authentication, isolation and ingestion | A list of findings, each with its fix and regression test |
 
 **Closes when** two test organizations share an installation, the review of S42 leaves no high finding open, and an outside person has run a penetration test before the first paying customer of a hosted version.
