@@ -346,6 +346,8 @@ describe('spool', () => {
     down = false;
     await until(() => messages().length === 300, 10_000, 'delivery');
     expect(messages()).toEqual(sent);
+    // The fake records a batch before the collector reads its answer and commits it.
+    await until(() => collector.spool.stats().messages === 0, 5000, 'the commit');
     expect(collector.spool.stats()).toEqual({ bytes: 0, messages: 0 });
     socket.destroy();
   });
@@ -363,7 +365,7 @@ describe('spool', () => {
 
     await fake.start(fake.port);
     const second = await start(testConfig(spoolDir.path, fake.url));
-    await until(() => messages().length === 50, 10_000, 'delivery after restart');
+    await until(() => second.counters.sent === 50, 10_000, 'delivery after restart');
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(messages()).toEqual(Array.from({ length: 50 }, (_, i) => `<13>before restart ${i}`));
     expect(second.counters.sent).toBe(50);
