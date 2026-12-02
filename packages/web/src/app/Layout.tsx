@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Menu,
   ScrollText,
+  Server,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -24,7 +25,8 @@ import { SessionMenu } from '../features/auth/SessionMenu';
 import { LiveIndicator } from '../features/live/LiveIndicator';
 import { LiveUpdates } from '../features/live/LiveUpdates';
 
-type NavKey = 'overview' | 'alerts' | 'events' | 'attack' | 'rules' | 'ingest' | 'security';
+type NavKey =
+  'overview' | 'alerts' | 'events' | 'attack' | 'rules' | 'ingest' | 'hosts' | 'security';
 
 const NAV_ITEMS: ReadonlyArray<{ to: string; key: NavKey; icon: LucideIcon }> = [
   { to: '/', key: 'overview', icon: LayoutDashboard },
@@ -33,6 +35,7 @@ const NAV_ITEMS: ReadonlyArray<{ to: string; key: NavKey; icon: LucideIcon }> = 
   { to: '/attack', key: 'attack', icon: Grid3x3 },
   { to: '/rules', key: 'rules', icon: ScrollText },
   { to: '/ingest', key: 'ingest', icon: FileUp },
+  { to: '/hosts', key: 'hosts', icon: Server },
   { to: '/security', key: 'security', icon: KeyRound },
 ];
 

@@ -23,6 +23,7 @@ import {
 import { http, HttpResponse } from 'msw';
 import type { z } from 'zod';
 import { createAuthHandlers, resetAuthMock } from '../features/auth/mocks';
+import { createHostsHandlers, resetHostsMock } from '../features/hosts/mocks';
 import { mockPlaybook } from '../features/alerts/playbook/mock';
 import { createMockDb, type MockDb } from './fixtures/build';
 import {
@@ -121,6 +122,7 @@ export function mockIngest(source: string, text: string): IngestSummary {
 export function createHandlers(getDb: () => MockDb) {
   return [
     ...createAuthHandlers(),
+    ...createHostsHandlers(),
 
     http.get('/api/health', () =>
       HttpResponse.json<HealthResponse>({ status: 'ok', db: 'ok', version: '0.1.0-mock' }),
@@ -258,6 +260,7 @@ export function mockDb(): MockDb {
 export function resetMockDb(): void {
   current = undefined;
   resetAuthMock();
+  resetHostsMock();
 }
 
 export const handlers = createHandlers(mockDb);

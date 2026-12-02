@@ -66,6 +66,12 @@ const cases: Array<{ name: string; path: () => string; en: () => string; es: () 
     es: () => 'Ingesta · Centinela',
   },
   {
+    name: 'hosts',
+    path: () => '/hosts',
+    en: () => 'Hosts · Centinela',
+    es: () => 'Hosts · Centinela',
+  },
+  {
     name: 'security',
     path: () => '/security',
     en: () => 'Security · Centinela',
