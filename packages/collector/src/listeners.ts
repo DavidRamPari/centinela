@@ -171,7 +171,8 @@ function readStream(
     socket.destroy();
   });
   socket.on('data', (data: Buffer) => {
-    for (const result of framer.push(data)) {
+    const results = framer.push(data);
+    for (const result of results) {
       if (result.kind === 'error') {
         counters.framingErrors += 1;
         clearFrameTimer();
@@ -180,10 +181,12 @@ function readStream(
       }
       deliver(deps, result.bytes, result.truncated, peer, sender, transport);
     }
-    // A frame that started must end in time, however slowly its bytes trickle in.
-    if (!framer.pending) {
-      clearFrameTimer();
-    } else if (frameTimer === undefined) {
+    // A frame that started must end in time, however slowly its bytes trickle in. A frame
+    // that ended in this chunk takes its deadline with it: the one still open started in
+    // this chunk, so its deadline starts now. Reads of a busy stream rarely end where a
+    // frame does, and the deadline of the first open frame must not outlive it (S16-R02).
+    if (results.length > 0 || !framer.pending) clearFrameTimer();
+    if (framer.pending && frameTimer === undefined) {
       frameTimer = setTimeout(() => {
         counters.frameTimeouts += 1;
         socket.destroy();

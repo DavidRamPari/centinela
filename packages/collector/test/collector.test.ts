@@ -232,6 +232,26 @@ describe('limits', () => {
     expect(collector.counters.idleClosed).toBe(1);
     expect(collector.counters.frameTimeouts).toBe(1);
   });
+
+  it('keeps a busy connection whose every frame ends in time, though one is always open', async () => {
+    const config = testConfig(spoolDir.path, fake.url);
+    config.config.limits.frame_timeout_seconds = 1;
+    const collector = await start(config);
+    const socket = await tcpClient(portOf(collector, 'tcp'));
+    // Each write ends one frame and starts the next, as the reads of a busy stream do: a
+    // frame is open between writes for 1.5 s in all, but each one ends 250 ms after its
+    // first byte (S16-R02).
+    socket.write('<13>m0 start');
+    for (let i = 1; i <= 6; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      socket.write(` end\n<13>m${i} start`);
+    }
+    socket.write(' end\n');
+    await until(() => messages().length === 7, 3000, 'seven messages');
+    expect(messages()).toEqual(Array.from({ length: 7 }, (_, i) => `<13>m${i} start end`));
+    expect(collector.counters.frameTimeouts).toBe(0);
+    socket.destroy();
+  });
 });
 
 describe('TLS', () => {
