@@ -185,4 +185,27 @@ describe('collector end to end', () => {
     );
     expect(rows.map((row) => row.user_name)).toEqual([long.slice(0, 512), 'after']);
   });
+
+  it('stores a message whose MSGID runs past its limit inside a character, and the one after it', async () => {
+    // An RFC 5424 MSGID holds 32 characters. Counted in UTF-16 units, the cut fell inside
+    // an emoji and left half of it in `log.syslog.msgid`, which PostgreSQL's jsonb refuses:
+    // the request failed with 500 and the collector sent it again forever (S16-R11).
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const sent = collector.counters.sent;
+    const socket = connect({ port: collector.listeners()[0]?.port ?? 0, host: '127.0.0.1' });
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+    socket.write(`<86>1 ${at} ${HOST} app 4400 x${'😀'.repeat(40)} - cut inside a character\n`);
+    socket.write(`<86>1 ${at} ${HOST} app 4401 after - the message after it\n`);
+    const started = Date.now();
+    while (collector.counters.sent < sent + 2 && Date.now() - started < 8000) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    socket.destroy();
+    expect(collector.counters.sent).toBe(sent + 2);
+    const { rows } = await syslogDb.pool.query<{ msgid: string }>(
+      `SELECT fields->>'log.syslog.msgid' AS msgid FROM events
+        WHERE fields->>'process.pid' IN ('4400', '4401') ORDER BY fields->>'process.pid'`,
+    );
+    expect(rows.map((row) => row.msgid)).toEqual([`x${'😀'.repeat(31)}`, 'after']);
+  });
 });

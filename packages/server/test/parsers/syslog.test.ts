@@ -354,6 +354,17 @@ describe('syslog parser', () => {
       expect(performance.now() - started).toBeLessThan(1000);
     });
 
+    it('never cuts a MSGID in the middle of a character (S16-R11)', () => {
+      // 1 + 2 × 40 UTF-16 units: the 32nd is the first half of an emoji.
+      const event = parse(`<86>1 2026-10-21T14:03:12Z web-01 app 7 x${'😀'.repeat(40)} - text`);
+      expect(event.fields['log.syslog.msgid']).toBe(`x${'😀'.repeat(31)}`);
+      // PostgreSQL's jsonb refuses half a surrogate pair.
+      const halves = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+      for (const value of [event.message, ...Object.values(event.fields)]) {
+        if (typeof value === 'string') expect(value).not.toMatch(halves);
+      }
+    });
+
     it('never takes a header host with characters outside a host name', () => {
       const header = readSyslogHeader('<14>Oct 21 14:03:12 <script> app: x', {
         zone: 'UTC',

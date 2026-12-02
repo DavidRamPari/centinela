@@ -52,7 +52,13 @@ export interface HeaderContext {
 export const MAX_PRIORITY = 191;
 
 const PRIORITY = /^<(\d{1,3})>/;
-const RFC5424_START = /^([1-9]\d{0,2}) (\S{1,64}) (\S{1,255}) (\S{1,48}) (\S{1,128}) (\S{1,32}) ?/;
+/**
+ * The `u` flag makes `\S` a character, not half of one. MSGID is the one part that may end
+ * without a space, so a longer one is cut at its limit: counted in UTF-16 units, the cut
+ * fell inside a surrogate pair, the field kept half a character, and PostgreSQL's jsonb
+ * refuses that (S16-R11).
+ */
+const RFC5424_START = /^([1-9]\d{0,2}) (\S{1,64}) (\S{1,255}) (\S{1,48}) (\S{1,128}) (\S{1,32}) ?/u;
 const RFC3164_TIME = /^([A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}) /;
 const RFC3339_TIME =
   /^(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})?) /;
