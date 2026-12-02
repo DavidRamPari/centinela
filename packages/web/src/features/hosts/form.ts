@@ -1,4 +1,16 @@
 /** Helpers of the hosts page's forms, apart from the components (S14). */
+import type { ShipperSystem } from '@centinela/shared';
+
+/**
+ * What prints a machine's name as its logs carry it. A host's token sends for that exact
+ * name only (S14-R08), so the form shows how to read it. On Windows it comes from an
+ * event, since a computer in a domain writes its full name there; on Linux syslog writes
+ * the short name unless it was set to keep full ones.
+ */
+export const HOST_NAME_COMMANDS: Readonly<Record<ShipperSystem, string>> = {
+  linux: 'hostname -s',
+  windows: '(Get-WinEvent -LogName System -MaxEvents 1).MachineName',
+};
 
 /** Limits offered in the drawer, in seconds; `none` is a host that comes and goes. */
 export const LIMIT_OPTIONS = [

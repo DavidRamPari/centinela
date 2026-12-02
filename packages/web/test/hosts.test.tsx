@@ -67,6 +67,9 @@ describe('hosts page', () => {
     expect(within(rowOf(table, 'db-01')).getByText('Sin señal')).toBeInTheDocument();
     expect(within(rowOf(table, 'laptop-07')).getByText('Sin límite')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Agregar un host' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Exactamente como la máquina se nombra en sus logs/),
+    ).toBeInTheDocument();
   });
 
   it('changes a limit and a note from the drawer', async () => {
@@ -98,6 +101,11 @@ describe('hosts page', () => {
     const bodies = captureBodies('POST', '/api/hosts');
     renderApp({ path: '/hosts', language: 'en' });
     await user.type(await screen.findByLabelText('Host name'), 'web-03');
+    // The token sends for this exact name, so the form says how to read it (S14-R08).
+    expect(screen.getByLabelText('Host name')).toHaveAccessibleDescription(
+      /Exactly as the machine names itself in its logs/,
+    );
+    expect(screen.getByText('hostname -s')).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: 'nginx access log' }));
     await user.click(
       screen.getByRole('button', { name: 'Create the token and the configuration' }),
@@ -121,6 +129,7 @@ describe('hosts page', () => {
     expect(screen.getByText('sudo mkdir -p /var/lib/fluent-bit/centinela')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download fluent-bit.yaml' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy the configuration' })).toBeInTheDocument();
+    expect(screen.getByText(/the machine uses another name in its logs/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText('web-03 is ready to send')).not.toBeInTheDocument();
@@ -132,15 +141,25 @@ describe('hosts page', () => {
     const user = userEvent.setup();
     const bodies = captureBodies('POST', '/api/hosts');
     renderApp({ path: '/hosts', language: 'en' });
-    const name = await screen.findByLabelText('Host name');
-    name.focus();
-    await user.keyboard('ws-0190');
-    // Tab to the system, choose Windows, then untick Sysmon.
-    await user.tab();
+    await screen.findByLabelText('Host name');
+    // Choose Windows first: how a machine names itself depends on its system.
+    screen.getByRole('button', { name: 'Linux' }).focus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Windows' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Windows' })).toHaveAttribute('aria-pressed', 'true');
+    // The name is the full one its events carry, and the form shows how to read it.
+    await user.tab();
+    const name = screen.getByLabelText('Host name');
+    expect(name).toHaveFocus();
+    expect(name).toHaveAccessibleDescription(/in a domain, the full name, such as pc-07/);
+    expect(
+      screen.getByText('(Get-WinEvent -LogName System -MaxEvents 1).MachineName'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('hostname -s')).not.toBeInTheDocument();
+    await user.keyboard('ws-0190.corp.example');
+    // Past the command and the Security log, then untick Sysmon.
+    await user.tab();
     await user.tab();
     await user.tab();
     expect(screen.getByRole('checkbox', { name: 'Sysmon (installed separately)' })).toHaveFocus();
@@ -148,10 +167,10 @@ describe('hosts page', () => {
     screen.getByLabelText(/Centinela's address/).focus();
     await user.keyboard('{Enter}');
 
-    expect(await screen.findByText('ws-0190 is ready to send')).toBeInTheDocument();
+    expect(await screen.findByText('ws-0190.corp.example is ready to send')).toBeInTheDocument();
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({
-      name: 'ws-0190',
+      name: 'ws-0190.corp.example',
       system: 'windows',
       sources: ['windows_event'],
       channels: ['security'],

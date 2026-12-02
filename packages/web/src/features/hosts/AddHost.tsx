@@ -1,8 +1,9 @@
 /**
- * Add a host (S14): its name, system and what to collect, and Centinela's address as the
- * host reaches it. The answer is a token scoped to that host and those sources and the
- * Fluent Bit configuration that uses it, shown once, with the steps to install Fluent Bit
- * from its official page and verify it. Centinela never downloads or runs an installer.
+ * Add a host (S14): its system, its name as its logs carry it, what to collect, and
+ * Centinela's address as the host reaches it. The answer is a token scoped to that exact
+ * name and those sources and the Fluent Bit configuration that uses it, shown once, with
+ * the steps to install Fluent Bit from its official page and verify it. Centinela never
+ * downloads or runs an installer.
  */
 import {
   FLUENT_BIT_INSTALL_URL,
@@ -26,7 +27,7 @@ import { Checkbox, Segmented, TextField } from '../../components/ui/Fields';
 import { Section } from '../../components/ui/Section';
 import { ErrorState } from '../../components/ui/States';
 import { useSingleFlight } from '../../lib/single-flight';
-import { acceptableServerUrl } from './form';
+import { HOST_NAME_COMMANDS, acceptableServerUrl } from './form';
 import { useCreateHost } from './hooks';
 
 type Invalid = 'name' | 'sources' | 'serverUrl';
@@ -113,18 +114,6 @@ function AddHostForm({
   const serverError = create.error;
   return (
     <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
-      <TextField
-        label={t('hosts.add.name')}
-        hint={t('hosts.add.nameHint')}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        maxLength={255}
-        spellCheck={false}
-        autoCapitalize="none"
-        autoComplete="off"
-        className="max-w-xl"
-        aria-invalid={invalid === 'name' || undefined}
-      />
       <Segmented
         label={t('hosts.add.system')}
         options={(['linux', 'windows'] as const).map((value) => ({
@@ -134,6 +123,22 @@ function AddHostForm({
         value={system}
         onChange={chooseSystem}
       />
+      {/* The system comes first: how a machine names itself depends on it. */}
+      <div className="flex max-w-xl flex-col gap-1.5">
+        <TextField
+          label={t('hosts.add.name')}
+          hint={t(`hosts.add.nameHints.${system}`)}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={255}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          aria-invalid={invalid === 'name' || undefined}
+        />
+        <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
+        <CodeBlock text={HOST_NAME_COMMANDS[system]} />
+      </div>
       {system === 'linux' ? (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 font-semibold text-fg">{t('hosts.add.sources')}</legend>
@@ -275,7 +280,10 @@ function HostReady({
               {system === 'windows' ? t('hosts.ready.runWindows') : t('hosts.ready.runLinux')}
             </span>
           </li>
-          <li>{t('hosts.ready.arrive')}</li>
+          <li className="flex flex-col gap-1.5">
+            <span>{t('hosts.ready.arrive')}</span>
+            <span className="text-muted">{t('hosts.ready.arriveRefused')}</span>
+          </li>
         </ol>
       </section>
     </div>

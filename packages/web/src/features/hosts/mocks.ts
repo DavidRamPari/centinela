@@ -179,11 +179,11 @@ export function createHostsHandlers() {
         added = host({ name, declared: true, status: 'waiting' });
         hosts.push(added);
       }
-      const lower = name.replace(/[A-Z]+/g, (run) => run.toLowerCase());
       const { token, secret } = addMockToken({
         label: `host ${name}`.slice(0, 100),
         sources,
-        hosts: [lower, `${lower}.*`],
+        // Its exact name, lower-cased, and no other (S14-R08).
+        hosts: [name.replace(/[A-Z]+/g, (run) => run.toLowerCase())],
       });
       audit({
         actor: MOCK_USERNAME,
