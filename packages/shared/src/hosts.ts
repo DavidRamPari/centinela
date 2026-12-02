@@ -127,6 +127,51 @@ export const hostCreateBodySchema = z
   });
 export type HostCreateBody = z.infer<typeof hostCreateBodySchema>;
 
+/** Fluent Bit's official installation page, which says how to verify each download. */
+export const FLUENT_BIT_INSTALL_URL =
+  'https://docs.fluentbit.io/manual/installation/getting-started-with-fluent-bit';
+
+/** Where Fluent Bit keeps its place in each log and its buffer, per system. */
+export const FLUENT_BIT_STATE_DIR: Readonly<Record<ShipperSystem, string>> = {
+  linux: '/var/lib/fluent-bit/centinela',
+  windows: 'C:\\ProgramData\\fluent-bit\\centinela',
+};
+
+/** Where the official packages install Fluent Bit (it is not on the PATH). */
+const FLUENT_BIT_BINARY: Readonly<Record<ShipperSystem, string>> = {
+  linux: '/opt/fluent-bit/bin/fluent-bit',
+  windows: '& "C:\\Program Files\\fluent-bit\\bin\\fluent-bit.exe"',
+};
+
+/**
+ * The commands that set a configuration up on a host, shown in the file's own comments
+ * and on the add-host screen, so both say the same thing. Windows commands are for
+ * PowerShell run as an administrator.
+ */
+export function fluentBitCommands(system: ShipperSystem): {
+  folder: string;
+  protect: string;
+  check: string;
+  run: string;
+} {
+  const dir = FLUENT_BIT_STATE_DIR[system];
+  const binary = FLUENT_BIT_BINARY[system];
+  return system === 'windows'
+    ? {
+        folder: `New-Item -ItemType Directory -Force "${dir}"`,
+        // Well-known SIDs (Administrators, SYSTEM): group names change with the language.
+        protect: 'icacls fluent-bit.yaml /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F',
+        check: `${binary} --dry-run -c fluent-bit.yaml`,
+        run: `${binary} -c fluent-bit.yaml`,
+      }
+    : {
+        folder: `sudo mkdir -p ${dir}`,
+        protect: 'sudo chown root:root fluent-bit.yaml && sudo chmod 600 fluent-bit.yaml',
+        check: `sudo ${binary} --dry-run -c fluent-bit.yaml`,
+        run: `sudo ${binary} -c fluent-bit.yaml`,
+      };
+}
+
 export const shipperConfigSchema = z.object({
   filename: z.string().min(1),
   text: z.string().min(1),

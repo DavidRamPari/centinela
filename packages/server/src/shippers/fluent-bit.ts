@@ -16,7 +16,10 @@
  * double-quoted YAML scalar, so no value can start a new key or a new list item.
  */
 import {
+  FLUENT_BIT_INSTALL_URL,
+  FLUENT_BIT_STATE_DIR,
   SHIPPER_SOURCES,
+  fluentBitCommands,
   type ShipperConfig,
   type ShipperSystem,
   type SourceType,
@@ -143,28 +146,19 @@ const WINDOWS_CHANNEL_NAMES: Readonly<Record<WindowsChannel, string>> = {
  */
 const BUFFER_LIMIT = '500M';
 
-const LINUX_STATE = '/var/lib/fluent-bit/centinela';
-const WINDOWS_STATE = 'C:\\ProgramData\\fluent-bit\\centinela';
-
-/** Fluent Bit's official installation page, which says how to verify each download. */
-export const FLUENT_BIT_INSTALL_URL =
-  'https://docs.fluentbit.io/manual/installation/getting-started-with-fluent-bit';
-
 /** The steps at the top of the file. Every value in them is fixed or already checked. */
-function header(system: ShipperSystem, host: string, state: string): string[] {
-  const windows = system === 'windows';
+function header(system: ShipperSystem, host: string): string[] {
+  const commands = fluentBitCommands(system);
   return [
     `# Fluent Bit configuration for ${host}, made by Centinela.`,
     `# It holds the host's ingest token: keep it readable only by administrators:`,
-    windows
-      ? `#   icacls fluent-bit.yaml /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F`
-      : `#   sudo chown root:root fluent-bit.yaml && sudo chmod 600 fluent-bit.yaml`,
+    `#    ${commands.protect}`,
     `# 1. Install Fluent Bit from its official page and verify the download as it says:`,
     `#    ${FLUENT_BIT_INSTALL_URL}`,
     `# 2. Create the folder where it keeps its place and its buffer:`,
-    windows ? `#    New-Item -ItemType Directory -Force "${state}"` : `#    sudo mkdir -p ${state}`,
-    `# 3. Check this file: fluent-bit --dry-run -c fluent-bit.yaml`,
-    windows
+    `#    ${commands.folder}`,
+    `# 3. Check this file: ${commands.check}`,
+    system === 'windows'
       ? `# 4. Run it with -c fluent-bit.yaml as an administrator or as a service: the Security log needs it.`
       : `# 4. Run it with -c fluent-bit.yaml as root, or point its service to this file.`,
   ];
@@ -211,10 +205,10 @@ function output(target: ServerTarget, options: FluentBitOptions, source: SourceT
 export function fluentBitConfig(options: FluentBitOptions): ShipperConfig {
   const target = checkOptions(options);
   const windows = options.system === 'windows';
-  const state = windows ? WINDOWS_STATE : LINUX_STATE;
+  const state = FLUENT_BIT_STATE_DIR[options.system];
   const sources = [...new Set(options.sources)].sort();
   const lines: string[] = [
-    ...header(options.system, options.host, state),
+    ...header(options.system, options.host),
     `service:`,
     `  flush: 5`,
     `  log_level: info`,
