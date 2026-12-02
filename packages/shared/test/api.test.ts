@@ -80,7 +80,7 @@ const cases: SchemaCase[] = [
     schema: ingestQuerySchema,
     valid: { source: 'nginx_access', host: 'web-01', tz: 'America/Lima' },
     invalid: [
-      { source: 'syslog' },
+      { source: 'evtx' },
       { source: 'linux_auth', tz: 'Mars/Olympus_Mons' },
       { source: 'linux_auth', host: 'web 01; rm -rf /' },
     ],
