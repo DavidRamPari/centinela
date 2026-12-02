@@ -85,7 +85,7 @@ export function mockIngest(source: string, text: string): IngestSummary {
   const looksValid =
     source === 'linux_auth'
       ? (line: string) => /^\S+\s+\S+\s+\S+[^:]*:/.test(line)
-      : source === 'sysmon'
+      : source === 'sysmon' || source === 'windows_event'
         ? (line: string) => line.trimStart().startsWith('{')
         : (line: string) => /^\S+ \S+ \S+ \[[^\]]+\] "/.test(line);
   let accepted = 0;

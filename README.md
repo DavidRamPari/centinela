@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and Windows Sysmon events, detects attacks with 1,245 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
+Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and Windows Sysmon events, detects attacks with 2,429 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
 
 ![The Overview: new alerts by severity and the ones to start with](docs/screenshots/overview.png)
 
@@ -16,9 +16,9 @@ Centinela is a learning project that implements the core of a SIEM end to end: i
 
 ## Highlights
 
-**A Sigma engine written from scratch.** It compiles all 1,231 vendored SigmaHQ rules and Centinela's 14 own rules ([rules report](docs/rules-report.md)): value modifiers from `contains` to `windash`, `base64offset`, `re`, `cidr`, `fieldref` and numeric comparisons, the full condition grammar, logsource routing, and Sigma correlations (`event_count`, `value_count`, `temporal`, `temporal_ordered`, chaining). It lacks the `expand` modifier, aggregation conditions, `near` and range or absence conditions in correlations, and reports any rule that uses them as unsupported. Rule regexes run on RE2, in linear time. With a literal index and a prefilter it evaluates **85,255 events/s** on a Linux/web mix and **5,956 events/s** on Windows process creation, where each event meets 1,193 rules (one thread, 4-vCPU Intel Xeon @ 2.10 GHz cloud VM, Node.js 22.22.0). Design, semantics and benchmark: [docs/DETECTION.md](docs/DETECTION.md).
+**A Sigma engine written from scratch.** It compiles all 2,409 vendored SigmaHQ rules and Centinela's 20 own rules ([rules report](docs/rules-report.md)): value modifiers from `contains` to `windash`, `base64offset`, `re`, `cidr`, `fieldref` and numeric comparisons, the full condition grammar, logsource routing, and Sigma correlations (`event_count`, `value_count`, `temporal`, `temporal_ordered`, chaining). It lacks the `expand` modifier, aggregation conditions, `near` and range or absence conditions in correlations, and reports any rule that uses them as unsupported. Rule regexes run on RE2, in linear time. With a literal index and a prefilter it evaluates **85,255 events/s** on a Linux/web mix and **5,956 events/s** on Windows process creation, where each event meets 1,193 rules (one thread, 4-vCPU Intel Xeon @ 2.10 GHz cloud VM, Node.js 22.22.0). Design, semantics and benchmark: [docs/DETECTION.md](docs/DETECTION.md).
 
-**Detection quality measured against ground truth.** A seeded generator writes three days of logs for a fictional company with 19 labeled attack scenarios (brute force, password spraying, SQL injection, Log4Shell probes, a webshell, encoded PowerShell, LOLBins, credential dumping and more). The end-to-end test and `npm run demo` detect **19/19 scenarios**, and background traffic raises **no high or critical alert**. SigmaHQ's own regression samples: **272 of 276 events match, 267 of 267 files pass**, also through the full pipeline. How it is measured: [docs/DETECTION.md](docs/DETECTION.md#how-detection-quality-is-measured).
+**Detection quality measured against ground truth.** A seeded generator writes three days of logs for a fictional company with 23 labeled attack scenarios (brute force, password spraying, SQL injection, Log4Shell probes, a webshell, encoded PowerShell, LOLBins, credential dumping and more). The end-to-end test and `npm run demo` detect **23/23 scenarios**, and background traffic raises **no high or critical alert**. SigmaHQ's own regression samples: **459 of 471 events match, 438 of 441 files pass**, also through the full pipeline. How it is measured: [docs/DETECTION.md](docs/DETECTION.md#how-detection-quality-is-measured).
 
 **A bilingual content pack.** Every vendored SigmaHQ rule except ten, and every Centinela rule, has an investigation playbook in English and Spanish (what it detects, why it matters, triage steps, false positives, response steps), shown next to the alert with an "AI-generated — review before use" label. The playbooks come with test events that the engine validates: **4,850 of 4,851 fixtures pass (99.9%)** for 1,221 SigmaHQ rules ([report](docs/content-pack-report.md)) and **36 of 36** for Centinela's rules ([report](content/centinela-report.md)); `npm test` keeps them as a regression suite.
 
@@ -36,7 +36,7 @@ The operator's guide is [docs/SECURITY.md](docs/SECURITY.md).
 
 **A public dataset.** The same generator covered every rule folder of SigmaHQ (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance` and `rules-placeholder`): [DavidRamPari/sigma-playbooks](https://github.com/DavidRamPari/sigma-playbooks) holds bilingual playbooks for **3,784 of 3,804 rules**; Centinela's engine checked their test events wherever it supports the rule, and **14,660 of 14,661 fixtures pass (99.9%)**. The one that fails exposed a SigmaHQ rule that no event can match; SigmaHQ merged the fix ([SigmaHQ/sigma#6546](https://github.com/SigmaHQ/sigma/pull/6546)).
 
-**Never-matching rules, found and fixed upstream.** That failing fixture led to `npm run rules:lint`, a static check for Sigma conditions that can never match: an exact `Image` that is not a full path, a `startswith` that no path can begin with, a path with the other operating system's separator, an `OriginalFileName` with a folder in it, and more ([how it works](docs/DETECTION.md#rule-lint)). SigmaHQ merged this project's fixes for six rules ([#6546](https://github.com/SigmaHQ/sigma/pull/6546), [#6567](https://github.com/SigmaHQ/sigma/pull/6567)), fixes for three more are under review ([#6577](https://github.com/SigmaHQ/sigma/pull/6577)), and the checks are proposed as a validator for SigmaHQ's CI ([pySigma-validators-sigmaHQ#86](https://github.com/SigmaHQ/pySigma-validators-sigmaHQ/issues/86)). On SigmaHQ's master branch, every finding is a condition that cannot match. In Centinela's vendored rules the lint finds 14 such rules: 13 are already fixed upstream and the fix for the last one is under review; a [baseline](rules/lint-baseline.json) records them, and `npm test` fails on any new finding.
+**Never-matching rules, found and fixed upstream.** That failing fixture led to `npm run rules:lint`, a static check for Sigma conditions that can never match: an exact `Image` that is not a full path, a `startswith` that no path can begin with, a path with the other operating system's separator, an `OriginalFileName` with a folder in it, and more ([how it works](docs/DETECTION.md#rule-lint)). SigmaHQ merged this project's fixes for six rules ([#6546](https://github.com/SigmaHQ/sigma/pull/6546), [#6567](https://github.com/SigmaHQ/sigma/pull/6567)), fixes for three more are under review ([#6577](https://github.com/SigmaHQ/sigma/pull/6577)), and the checks are proposed as a validator for SigmaHQ's CI ([pySigma-validators-sigmaHQ#86](https://github.com/SigmaHQ/pySigma-validators-sigmaHQ/issues/86)). On SigmaHQ's master branch, every finding is a condition that cannot match. In Centinela's vendored rules the lint finds 22 such rules: 19 are already fixed upstream, the fixes for two more are under review and the last one is a filter SigmaHQ added on purpose; a [baseline](rules/lint-baseline.json) records them, and `npm test` fails on any new finding.
 
 ## From a log line to an alert on screen
 
@@ -75,7 +75,7 @@ npm run demo                           # three days of demo logs through the det
   total: 200280 events, 0 rejected, 37 alerts created, 2 updated in 34.3 s (5847 events/s)
   alerts by level: critical 1, high 17, medium 16, low 3, informational 0
 ...
-detected 19/19 scenarios
+detected 23/23 scenarios
 
 Open the dashboard: http://localhost:8080 (docker compose) or http://localhost:5173 (npm run dev).
 The default view shows the last 24 hours; pick "Last 7 days" to see every scenario.
@@ -120,7 +120,7 @@ npm run dev                            # API on :3000 (watch mode), dashboard on
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint and Prettier check · `tsc` for every package · Prettier write |
 | `npm run db:migrate` | apply pending migrations to `DATABASE_URL` |
 | `npm run demo [-- --reset]` | generate, ingest and detect the demo data set, then check it against the ground truth |
-| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`) |
+| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | write the demo logs and `ground-truth.json` (default `samples/`) |
 | `npm run rules:report` · `npm run bench` | rule loading report ([docs/rules-report.md](docs/rules-report.md)) · engine benchmark |
 | `npm run content:validate` | run every content-pack fixture through the engine and write the report |
@@ -168,7 +168,7 @@ docker compose up -d --wait postgres
 npm run lint && npm run typecheck && npm run db:migrate && npm test && npm run build
 ```
 
-`npm test` runs 1,374 tests in 97 files across the four packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 19 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
+`npm test` runs 1,374 tests in 97 files across the four packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 23 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Roadmap and known gaps
 

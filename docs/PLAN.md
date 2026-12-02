@@ -400,7 +400,7 @@ Fix what you find on the same branch, each fix with its regression test, record 
 
 **Goal.** The Windows Security log and the rest of Sysmon's events reach the engine with the field names Sigma rules expect, so a much larger part of SigmaHQ applies.
 
-**Build.** ARCHITECTURE §16.6:
+**Build.** ARCHITECTURE §4.4 (was §16.6):
 
 1. `windows_event`: one parser that reads the provider and the event id and accepts the nested and flat shapes of §4.4 and Winlogbeat's. `sysmon` stays as a source type with today's behaviour.
 2. Sysmon: every event id that has a category in the Sigma taxonomy, with its logsources. Check the table against the taxonomy in the Sigma specification and record any difference.

@@ -3,20 +3,21 @@ import type { SourceType } from '@centinela/shared';
 
 export const LINUX_HOSTS = ['bastion-01', 'web-01', 'web-02', 'db-01'] as const;
 export type LinuxHost = (typeof LINUX_HOSTS)[number];
-/** Windows workstations with Sysmon (S5). */
+/** Windows workstations with Sysmon (S5) and their Security log (S13). */
 export const WINDOWS_HOSTS = ['ws-0142', 'ws-0187'] as const;
 export type WindowsHost = (typeof WINDOWS_HOSTS)[number];
 export const HOSTS = [...LINUX_HOSTS, ...WINDOWS_HOSTS] as const;
 export type Host = (typeof HOSTS)[number];
 export const WEB_HOSTS: readonly Host[] = ['web-01', 'web-02'];
 
-export type LogFile = 'auth' | 'access' | 'sysmon';
+export type LogFile = 'auth' | 'access' | 'sysmon' | 'security';
 
 /** File name inside `<out>/<host>/`. */
 export const FILE_NAMES: Record<LogFile, string> = {
   auth: 'auth.log',
   access: 'access.log',
   sysmon: 'sysmon.jsonl',
+  security: 'security.jsonl',
 };
 
 /** The `source` to ingest each file with (`npm run ingest -- --source ...`). */
@@ -24,6 +25,7 @@ export const FILE_SOURCES: Record<LogFile, SourceType> = {
   auth: 'linux_auth',
   access: 'nginx_access',
   sysmon: 'sysmon',
+  security: 'windows_event',
 };
 
 export interface GeneratedLine {

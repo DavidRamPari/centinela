@@ -4,14 +4,7 @@
  * back, following ARCHITECTURE §4.
  */
 import type { FieldValue, LogSource, SourceType } from '@centinela/shared';
-import { linuxAuthLogsources } from '../parsers/index.js';
-
-/** Sysmon actions (ARCHITECTURE §4.4) and their Sigma categories. */
-const SYSMON_CATEGORIES: Readonly<Record<string, string>> = {
-  process_start: 'process_creation',
-  network_connection: 'network_connection',
-  file_create: 'file_event',
-};
+import { linuxAuthLogsources, windowsLogsources } from '../parsers/index.js';
 
 export function logsourcesFor(
   source: SourceType,
@@ -27,9 +20,8 @@ export function logsourcesFor(
       return [{ category: 'webserver' }, { service: 'nginx' }];
     case 'apache_access':
       return [{ category: 'webserver' }, { service: 'apache' }];
-    case 'sysmon': {
-      const category = SYSMON_CATEGORIES[action];
-      return [category === undefined ? { product: 'windows' } : { product: 'windows', category }];
-    }
+    case 'sysmon':
+    case 'windows_event':
+      return windowsLogsources(source, action, fields);
   }
 }

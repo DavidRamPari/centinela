@@ -33,6 +33,11 @@ import type { Host, ScenarioTruth } from './model.js';
 import type { LineCollector } from './output.js';
 import { Random } from './prng.js';
 import {
+  SECURITY_SCENARIO_GENERATORS,
+  SECURITY_SCENARIOS,
+  SECURITY_SCHEDULE_HOURS,
+} from './scenarios-security.js';
+import {
   WINDOWS_SCENARIO_GENERATORS,
   WINDOWS_SCENARIOS,
   WINDOWS_SCHEDULE_HOURS,
@@ -156,6 +161,8 @@ export const SCENARIOS: readonly ScenarioMeta[] = [
   },
   // Windows workstations (S5): see scenarios-windows.ts.
   ...WINDOWS_SCENARIOS,
+  // Their Security log (S13): see scenarios-security.ts.
+  ...SECURITY_SCENARIOS,
 ];
 
 /**
@@ -174,6 +181,7 @@ export const SCHEDULE_HOURS: Readonly<Record<string, number>> = {
   'bruteforce-success': 54.3,
   'sudo-not-allowed': 61.5,
   ...WINDOWS_SCHEDULE_HOURS,
+  ...SECURITY_SCHEDULE_HOURS,
 };
 
 /** Context handed to each scenario generator. */
@@ -679,4 +687,5 @@ export const SCENARIO_GENERATORS: Readonly<
   'bruteforce-success': compromiseChain,
   'sudo-not-allowed': sudoNotAllowed,
   ...WINDOWS_SCENARIO_GENERATORS,
+  ...SECURITY_SCENARIO_GENERATORS,
 };

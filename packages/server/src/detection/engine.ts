@@ -11,7 +11,7 @@ import type { NormalizedEvent, RuleMeta } from '@centinela/shared';
 import type { AlertCandidate, Detector } from '../pipeline/types.js';
 import { correlationCandidate, eventRef, sigmaCandidate } from './candidates.js';
 import { CorrelationState, type CorrelationMatch } from './correlation/state.js';
-import { EventView } from './event-view.js';
+import { EventView, MEMO_UNKNOWN } from './event-view.js';
 import { correlationFingerprint, engineSnapshotSchema, type EngineSnapshot } from './snapshot.js';
 import { buildRulePlan, selectRules, type RulePlan } from './prefilter.js';
 import type { RuleSet } from './rules/ruleset.js';
@@ -64,6 +64,9 @@ export function createEngine(ruleSet: RuleSet, options: EngineOptions = {}): Det
   let lastSweep = Number.NEGATIVE_INFINITY;
 
   const isEnabled = (meta: RuleMeta) => disabled.size === 0 || !disabled.has(meta.id.toLowerCase());
+  // One memo for every event, cleared before each: its size grows with the whole rule set,
+  // and allocating it per event cost more than evaluating the rules of a web request.
+  const memo = ruleSet.memoSlots > 0 ? new Int8Array(ruleSet.memoSlots) : null;
 
   function advance(time: number): void {
     if (watermark === null || time > watermark) watermark = time;
@@ -109,7 +112,8 @@ export function createEngine(ruleSet: RuleSet, options: EngineOptions = {}): Det
       const time = detectionTime ?? own;
       if (Number.isNaN(time)) return [];
       advance(time);
-      const view = new EventView(event, ruleSet.memoSlots);
+      memo?.fill(MEMO_UNKNOWN);
+      const view = new EventView(event, memo ?? 0);
       const ref = eventRef(event, time, time === own ? event.ts : new Date(time).toISOString());
       const out: AlertCandidate[] = [];
       for (const rule of rulesFor(view, ruleSet.router.route(event.logsources))) {

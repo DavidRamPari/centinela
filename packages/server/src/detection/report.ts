@@ -5,7 +5,11 @@
  * timestamps), so the committed report only changes when the rules or the engine do.
  */
 import type { RuleMeta } from '@centinela/shared';
-import type { RegressionFileResult, RegressionResult } from './regression.js';
+import type {
+  RegressionFileResult,
+  RegressionFolderResult,
+  RegressionResult,
+} from './regression.js';
 import type { RuleSet } from './rules/ruleset.js';
 
 export interface FolderStats {
@@ -22,15 +26,29 @@ export interface ReportInput {
   sigmaCommit: string | null;
   regression: readonly RegressionResult[];
   regressionFiles: readonly RegressionFileResult[];
+  regressionFolders: readonly RegressionFolderResult[];
 }
 
-/** `rules/sigma/linux/builtin/sshd/x.yml` → `sigma/linux/builtin` (at most three levels). */
+/** Folders that group several vendored folders, one level deeper (S13). */
+const GROUPING_FOLDERS = new Set([
+  'sigma/windows/builtin',
+  'sigma/windows/file',
+  'sigma/windows/powershell',
+  'sigma/windows/registry',
+]);
+
+/**
+ * The folder a rule is counted in: `rules/sigma/linux/builtin/sshd/x.yml` →
+ * `sigma/linux/builtin` (three levels), one more below the Windows folders that group
+ * others (`sigma/windows/registry/registry_set`, `sigma/windows/builtin/security`).
+ */
 export function folderOf(path: string): string {
   const parts = path
     .replace(/^rules\//, '')
     .split('/')
     .slice(0, -1);
-  return parts.slice(0, 3).join('/') || '.';
+  const depth = GROUPING_FOLDERS.has(parts.slice(0, 3).join('/')) ? 4 : 3;
+  return parts.slice(0, depth).join('/') || '.';
 }
 
 /** `modifier:unknown (foo)` → `modifier:unknown`. */
@@ -86,7 +104,7 @@ export function sigmaHqCompileRate(ruleSet: RuleSet): { supported: number; total
 
 /** Short text summary for the console. */
 export function reportSummary(input: ReportInput): string {
-  const { ruleSet, regression, regressionFiles } = input;
+  const { ruleSet, regression, regressionFiles, regressionFolders } = input;
   const lines: string[] = [];
   const rate = sigmaHqCompileRate(ruleSet);
   for (const s of folderStats(ruleSet)) {
@@ -100,6 +118,10 @@ export function reportSummary(input: ReportInput): string {
     `Unsupported rules: ${unsupported.length}; load errors: ${ruleSet.errors.length}`,
     `Correlation rules: ${ruleSet.correlations.length} supported`,
     `Regression samples: ${regression.filter((r) => r.passed).length}/${regression.length} events matched (${percent(regression.filter((r) => r.passed).length, regression.length)}); ${regressionFiles.filter((f) => f.passed).length}/${regressionFiles.length} files`,
+    ...regressionFolders.map(
+      (f) =>
+        `  ${f.folder.padEnd(40)} ${String(f.filesPassed).padStart(4)}/${String(f.files).padEnd(4)} files (${percent(f.filesPassed, f.files)})  ${f.eventsMatched}/${f.events} events`,
+    ),
   );
   return lines.join('\n');
 }
@@ -119,7 +141,7 @@ function correlationRow(meta: RuleMeta, ruleSet: RuleSet): string {
 }
 
 export function buildRulesReport(input: ReportInput): string {
-  const { ruleSet, sigmaCommit, regression, regressionFiles } = input;
+  const { ruleSet, sigmaCommit, regression, regressionFiles, regressionFolders } = input;
   const out: string[] = [];
   const rate = sigmaHqCompileRate(ruleSet);
   const stats = folderStats(ruleSet);
@@ -228,13 +250,24 @@ export function buildRulesReport(input: ReportInput): string {
   );
 
   const failures = regression.filter((r) => !r.passed);
+  const eventsMatched = regression.length - failures.length;
+  const filesPassed = regressionFiles.filter((f) => f.passed).length;
   out.push(
     '## SigmaHQ regression samples',
     '',
-    'Every event in `rules/sigma/regression/windows/process_creation/**` evaluated against its rule with `Event.EventData` as the field view (the golden test). A file passes when at least the number of events its `info.yml` expects (`match_count`, default 1) match; some files hold context events that are not meant to match.',
+    "Every event in `rules/sigma/regression/windows/**` sent through the `windows_event` parser and evaluated against its rule: the rule must apply to the event's logsources and match its fields. A file passes when at least the number of events its `info.yml` expects (`match_count`, default 1) match; some files hold context events that are not meant to match. The process creation samples also pass S2's evaluation with `Event.EventData` as the field view, with the same verdict (the golden tests).",
     '',
-    `- Events: ${regression.length - failures.length} of ${regression.length} matched (${percent(regression.length - failures.length, regression.length)})`,
-    `- Files: ${regressionFiles.filter((f) => f.passed).length} of ${regressionFiles.length} passed`,
+    `- Events: ${eventsMatched} of ${regression.length} matched (${percent(eventsMatched, regression.length)})`,
+    `- Files: ${filesPassed} of ${regressionFiles.length} passed (${percent(filesPassed, regressionFiles.length)})`,
+    '',
+    '### By folder',
+    '',
+    '| Folder | Files | Files passed | Rate | Events | Events matched |',
+    '| --- | ---: | ---: | ---: | ---: | ---: |',
+    ...regressionFolders.map(
+      (f) =>
+        `| \`${f.folder}\` | ${f.files} | ${f.filesPassed} | ${percent(f.filesPassed, f.files)} | ${f.events} | ${f.eventsMatched} |`,
+    ),
     '',
     '### Events that did not match',
     '',
@@ -249,7 +282,7 @@ export function buildRulesReport(input: ReportInput): string {
         ? `${file.passed ? 'yes' : 'no'} (${file.matched}/${file.events} matched, ${file.expected} expected)`
         : '—';
       out.push(
-        `| \`${cell(sample.path.replace('rules/sigma/regression/windows/process_creation/', ''))}\` | ${sample.index} | ${filePasses} | ${cell(reason ?? '')} |`,
+        `| \`${cell(sample.path.replace('rules/sigma/regression/windows/', ''))}\` | ${sample.index} | ${filePasses} | ${cell(reason ?? '')} |`,
       );
     }
     out.push('');

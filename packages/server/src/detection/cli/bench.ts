@@ -6,7 +6,7 @@
  */
 import { linuxWebEvents, measure, windowsEvents, type BenchResult } from '../bench.js';
 import { loadRuleSet } from '../index.js';
-import { readRegressionSamples } from '../regression.js';
+import { PROCESS_CREATION_FOLDER, readRegressionSamples } from '../regression.js';
 import { BENCH_USAGE, parseBenchArgs, type BenchArgs } from './args.js';
 
 const WARM_UP_EVENTS = 5_000;
@@ -39,7 +39,7 @@ function main(argv: string[]): number {
       [];
     if (args.mix !== 'windows') mixes.push({ name: 'linux/web mix', build: linuxWebEvents });
     if (args.mix !== 'linux-web') {
-      const samples = readRegressionSamples(args.rulesDir);
+      const samples = readRegressionSamples(args.rulesDir, PROCESS_CREATION_FOLDER);
       mixes.push({ name: 'windows process_creation mix', build: (n) => windowsEvents(n, samples) });
     }
     for (const mix of mixes) {

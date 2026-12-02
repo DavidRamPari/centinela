@@ -11,6 +11,7 @@ import { createEngine } from '../../src/detection/engine.js';
 import { loadRuleSet } from '../../src/detection/index.js';
 import {
   evaluateRegression,
+  PROCESS_CREATION_FOLDER,
   readRegressionSamples,
   summarizeRegressionFiles,
 } from '../../src/detection/regression.js';
@@ -26,7 +27,7 @@ const byName = (name: string) => ruleSet.rules.find((r) => r.meta.name === name)
 describe('vendored SigmaHQ rules', () => {
   it('at least 99% compile', () => {
     const { supported, total } = sigmaHqCompileRate(ruleSet);
-    expect(total).toBeGreaterThanOrEqual(1231);
+    expect(total).toBeGreaterThanOrEqual(2409);
     expect(supported / total).toBeGreaterThanOrEqual(0.99);
   });
 
@@ -51,6 +52,7 @@ describe('vendored SigmaHQ rules', () => {
       sigmaCommit: commit,
       regression: [],
       regressionFiles: [],
+      regressionFolders: [],
     });
     for (const { meta } of ruleSet.rules.filter((r) => !r.meta.supported)) {
       expect(report).toContain(meta.path);
@@ -60,8 +62,11 @@ describe('vendored SigmaHQ rules', () => {
   });
 });
 
-describe('golden: SigmaHQ regression samples (Event.EventData as the field view)', () => {
-  const results = evaluateRegression(ruleSet, rulesDir);
+describe('golden: SigmaHQ process creation samples (Event.EventData as the field view)', () => {
+  const results = evaluateRegression(ruleSet, rulesDir, {
+    folder: PROCESS_CREATION_FOLDER,
+    direct: true,
+  });
   const files = summarizeRegressionFiles(results, rulesDir);
 
   it('reads every sample file, including those holding several objects', () => {
@@ -100,6 +105,21 @@ describe("Centinela's rules (ARCHITECTURE §6.1)", () => {
       false,
     ],
     ['centinela-web-not-found', { category: 'webserver' }, 'informational', true],
+    // S13: the Windows Security log.
+    ['centinela-win-logon-failure', { product: 'windows', service: 'security' }, 'low', true],
+    [
+      'centinela-win-logon-success',
+      { product: 'windows', service: 'security' },
+      'informational',
+      true,
+    ],
+    ['centinela-win-audit-log-cleared', { product: 'windows', service: 'security' }, 'high', false],
+    [
+      'centinela-win-local-admin-group-member-added',
+      { product: 'windows', service: 'security' },
+      'medium',
+      false,
+    ],
   ];
 
   it.each(base)(
@@ -196,6 +216,30 @@ describe("Centinela's rules (ARCHITECTURE §6.1)", () => {
       'medium',
       ['T1595.002'],
     ],
+    [
+      'centinela-win-bruteforce',
+      'event_count',
+      ['centinela-win-logon-failure'],
+      ['source.ip', 'host.name'],
+      5,
+      10,
+      null,
+      false,
+      'high',
+      ['T1110.001'],
+    ],
+    [
+      'centinela-win-bruteforce-success',
+      'temporal_ordered',
+      ['centinela-win-bruteforce', 'centinela-win-logon-success'],
+      ['source.ip'],
+      30,
+      null,
+      null,
+      false,
+      'critical',
+      ['T1110.001', 'T1078'],
+    ],
   ];
 
   it.each(correlations)(
@@ -228,7 +272,7 @@ describe("Centinela's rules (ARCHITECTURE §6.1)", () => {
 });
 
 describe('prefilter', () => {
-  const samples = readRegressionSamples(rulesDir);
+  const samples = readRegressionSamples(rulesDir, PROCESS_CREATION_FOLDER);
   it.each([
     ['linux/web mix', () => linuxWebEvents(3000)],
     ['windows mix', () => windowsEvents(3000, samples)],

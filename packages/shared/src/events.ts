@@ -9,10 +9,17 @@ export const DEFAULT_TENANT_ID = '00000000-0000-7000-8000-000000000001';
 /** Maximum length of `NormalizedEvent.message` (ARCHITECTURE §3.1, §12). */
 export const MAX_MESSAGE_LENGTH = 8192;
 
-export const SOURCE_TYPES = ['linux_auth', 'nginx_access', 'apache_access', 'sysmon'] as const;
+export const SOURCE_TYPES = [
+  'linux_auth',
+  'nginx_access',
+  'apache_access',
+  'sysmon',
+  'windows_event',
+] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPES);
 export type SourceType = z.infer<typeof sourceTypeSchema>;
 
+/** ECS `event.category` values; `configuration` to `library` came with Windows (S13). */
 export const EVENT_CATEGORIES = [
   'authentication',
   'iam',
@@ -21,6 +28,10 @@ export const EVENT_CATEGORIES = [
   'web',
   'network',
   'file',
+  'configuration',
+  'registry',
+  'driver',
+  'library',
   'other',
 ] as const;
 export const eventCategorySchema = z.enum(EVENT_CATEGORIES);

@@ -374,7 +374,7 @@ describe('folders', () => {
   it('uses the rule loader for a folder with Centinela’s layout (no regression samples)', () => {
     const files = listLintFiles(join(repoRoot, 'rules'));
     expect(files.some((f) => f.startsWith('sigma/regression/'))).toBe(false);
-    expect(files.filter((f) => f.startsWith('sigma/')).length).toBe(1231);
+    expect(files.filter((f) => f.startsWith('sigma/')).length).toBe(2409);
     expect(files).not.toContain('lint-baseline.json');
   });
 });
@@ -453,14 +453,33 @@ describe('Centinela’s rules', () => {
       'rpcping_credential_capture.yml',
       'susp_use_of_te_bin.yml',
     ]);
-    expect(sorted('fixed in SigmaHQ/sigma#6565')).toEqual(['dump64_defender_av_bypass_rename.yml']);
+    expect(sorted('fixed in SigmaHQ/sigma#6565')).toEqual([
+      'dump64_defender_av_bypass_rename.yml',
+      // Vendored in S13.
+      'sigma/windows/image_load/image_load_side_load_edputil.yml',
+      'sigma/windows/image_load/image_load_side_load_rjvplatform_non_default_location.yml',
+      'sigma/windows/image_load/image_load_side_load_robform.yml',
+      'sigma/windows/network_connection/net_connection_win_adws_unusual_connection.yml',
+    ]);
+    expect(sorted('fixed in SigmaHQ/sigma#6554')).toEqual([
+      'sigma/windows/registry/registry_set/registry_set_sentinelone_shell_context_tampering.yml',
+    ]);
+    expect(sorted('fixed in SigmaHQ/sigma#6560')).toEqual([
+      'sigma/windows/registry/registry_set/registry_set_disabled_exploit_guard_net_protection_on_ms_defender.yml',
+    ]);
+    expect(sorted('left as is upstream: added on purpose in SigmaHQ/sigma#6472')).toEqual([
+      'sigma/windows/file/file_event/file_event_win_susp_double_extension.yml',
+    ]);
     expect(sorted('fixed in SigmaHQ/sigma#6567')).toEqual([
       'agentexecutor_potential_abuse.yml',
       'hktl_quarks_pwdump.yml',
       'powershell_non_interactive_execution.yml',
       'remote_access_tools_teamviewer_incoming_connection.yml',
     ]);
-    expect(sorted('fix proposed in SigmaHQ/sigma#6577')).toEqual(['regsvr32_remote_share.yml']);
-    expect(byUpstream.size).toBe(5);
+    expect(sorted('fix proposed in SigmaHQ/sigma#6577')).toEqual([
+      'regsvr32_remote_share.yml',
+      'sigma/windows/registry/registry_delete/registry_delete_removal_com_hijacking_registry_key.yml',
+    ]);
+    expect(byUpstream.size).toBe(8);
   });
 });

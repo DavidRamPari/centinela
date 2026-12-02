@@ -46,7 +46,7 @@ describe('default run', () => {
     expect(elapsed).toBeLessThan(10_000);
   });
 
-  it('writes auth.log for every Linux host, access.log for the web servers and sysmon.jsonl for the workstations', () => {
+  it('writes auth.log for every Linux host, access.log for the web servers and sysmon.jsonl and security.jsonl for the workstations', () => {
     expect(result.files.map((f) => f.path)).toEqual([
       'bastion-01/auth.log',
       'web-01/auth.log',
@@ -55,7 +55,9 @@ describe('default run', () => {
       'web-02/access.log',
       'db-01/auth.log',
       'ws-0142/sysmon.jsonl',
+      'ws-0142/security.jsonl',
       'ws-0187/sysmon.jsonl',
+      'ws-0187/security.jsonl',
     ]);
     expect(result.files.map((f) => f.source)).toEqual([
       'linux_auth',
@@ -65,7 +67,9 @@ describe('default run', () => {
       'nginx_access',
       'linux_auth',
       'sysmon',
+      'windows_event',
       'sysmon',
+      'windows_event',
     ]);
     for (const file of result.files) {
       expect(file.content.endsWith('\n')).toBe(true);
@@ -97,7 +101,10 @@ describe('default run', () => {
       for (const match of line.text.matchAll(/(?<![\w./])(\d{1,3}(?:\.\d{1,3}){3})\b/g))
         ips.add(match[1] ?? '');
     }
-    const outside = [...ips].filter((ip) => !allowed.test(ip) && ip !== '0.0.0.0');
+    // Windows logs a sign-in at the console from the loopback address.
+    const outside = [...ips].filter(
+      (ip) => !allowed.test(ip) && ip !== '0.0.0.0' && ip !== '127.0.0.1',
+    );
     expect(outside).toEqual([]);
   });
 
@@ -156,6 +163,10 @@ describe('ground truth', () => {
       'regsvr32-scriptlet',
       'rundll32-proxy',
       'credential-dumping',
+      'windows-bruteforce',
+      'windows-bruteforce-success',
+      'local-admin-added',
+      'audit-log-cleared',
     ]);
     expect(byId['ssh-bruteforce']).toMatchObject({
       host: 'bastion-01',
@@ -208,10 +219,19 @@ describe('ground truth', () => {
       'centinela-sudo-user-not-in-sudoers',
       'centinela-win-lolbin-network-connection',
       'centinela-win-lolbin-file-drop',
+      'centinela-win-bruteforce',
+      'centinela-win-bruteforce-success',
+      'centinela-win-local-admin-group-member-added',
+      'centinela-win-audit-log-cleared',
     ]);
     const sigmaRoot = new URL('../../../rules/sigma/', import.meta.url);
     const sigmaFiles = new Set<string>();
-    for (const dir of ['linux/builtin', 'web/webserver_generic', 'windows/process_creation']) {
+    for (const dir of [
+      'linux/builtin',
+      'web/webserver_generic',
+      'windows/process_creation',
+      'windows/builtin/security',
+    ]) {
       for (const name of readdirSync(new URL(`${dir}/`, sigmaRoot)))
         sigmaFiles.add(name.replace(/\.yml$/, ''));
     }

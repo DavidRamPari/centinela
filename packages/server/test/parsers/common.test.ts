@@ -108,12 +108,13 @@ describe('time helpers', () => {
 });
 
 describe('parser registry', () => {
-  it('registers the S1 parsers and the S5 sysmon parser', () => {
+  it('registers the S1 parsers, the S5 sysmon parser and the S13 Windows event parser', () => {
     expect([...createParserRegistry().keys()].sort()).toEqual([
       'apache_access',
       'linux_auth',
       'nginx_access',
       'sysmon',
+      'windows_event',
     ]);
   });
 });

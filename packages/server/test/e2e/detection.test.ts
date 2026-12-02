@@ -77,7 +77,12 @@ describe('end-to-end detection: loggen --small through the pipeline and PostgreS
     const { rows } = await db.pool.query<{ source: string; count: string }>(
       'SELECT source, count(*) AS count FROM events GROUP BY source ORDER BY source',
     );
-    expect(rows.map((row) => row.source)).toEqual(['linux_auth', 'nginx_access', 'sysmon']);
+    expect(rows.map((row) => row.source)).toEqual([
+      'linux_auth',
+      'nginx_access',
+      'sysmon',
+      'windows_event',
+    ]);
   });
 
   it('detects every ground-truth scenario with each expected rule', () => {

@@ -82,9 +82,13 @@ export class EventView {
   /** The event's keys in its own order, read on the first miss. */
   private keys: readonly string[] | undefined;
 
-  constructor(event: MatchableEvent, memoSlots = 0) {
+  /**
+   * `memo` is the number of memo slots, or an array to use, cleared by the caller (the
+   * engine clears one array per event instead of allocating one: S13-15).
+   */
+  constructor(event: MatchableEvent, memo: number | Int8Array = 0) {
     this.event = event;
-    this.memo = memoSlots > 0 ? new Int8Array(memoSlots) : null;
+    this.memo = typeof memo === 'number' ? (memo > 0 ? new Int8Array(memo) : null) : memo;
   }
 
   /** The field's value; `undefined` when the event does not have the field. */
