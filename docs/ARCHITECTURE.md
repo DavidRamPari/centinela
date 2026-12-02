@@ -985,7 +985,7 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at mos
 | Golden | Vitest | SigmaHQ regression samples must match their rules; content-pack fixtures (S7) |
 | API | Vitest + Supertest + real PostgreSQL | each endpoint, validation errors, pagination |
 | End to end | Vitest | loggen `--small` → pipeline → alerts compared with `ground-truth.json`; Fluent Bit's records sent as a host's generated configuration says raise the same alerts as the same events in other shapes (S14) |
-| Captures | Vitest + real PostgreSQL | each sanitized capture in `scripts/captures/captures.json` through the ingest endpoint, with the accepted lines and alerts it must give; no address, SID or e-mail address outside the placeholder ranges (S14) |
+| Captures | Vitest + real PostgreSQL | each sanitized capture in `scripts/captures/captures.json` through the ingest endpoint, with the accepted lines and alerts it must give; no address, SID, e-mail address or SSH key fingerprint outside the placeholders (S14) |
 | UI | Vitest + React Testing Library + MSW | filters, triage actions, i18n parity, hostile strings |
 
 Tests never call external networks. Database tests use a throwaway schema.
