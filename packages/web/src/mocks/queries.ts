@@ -20,6 +20,7 @@ import {
   type StatsOverviewResponse,
 } from '@centinela/shared';
 import type { MockDb } from './fixtures/build';
+import { mockMonitor } from './fixtures/monitors';
 
 const DAY = 24 * 60 * 60 * 1000;
 const BUCKET_MS = { '5m': 5 * 60 * 1000, '1h': 60 * 60 * 1000, '1d': DAY } as const;
@@ -116,8 +117,10 @@ export function alertDetail(db: MockDb, id: string) {
     .map((eventId) => db.events.find((event) => event.id === eventId))
     .filter((event): event is NormalizedEvent => event !== undefined)
     .slice(0, 100);
-  const rule = db.rules.find((r) => r.id === alert.ruleId) ?? null;
-  const detail: AlertDetailResponse = { alert, rule, monitor: null, events };
+  const system = alert.ruleType === 'system';
+  const rule = system ? null : (db.rules.find((r) => r.id === alert.ruleId) ?? null);
+  const monitor = system ? mockMonitor(alert.ruleId) : null;
+  const detail: AlertDetailResponse = { alert, rule, monitor, events };
   return detail;
 }
 

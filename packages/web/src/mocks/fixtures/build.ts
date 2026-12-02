@@ -1203,6 +1203,38 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
     });
   }
 
+  // A host that stopped sending (S14): a system alert from a monitor, with no events.
+  // Outside the default 24 hours, so the lists the other tests read do not change.
+  const silentSince = ago(52 * 60);
+  const raisedAt = silentSince + 24 * HOUR + MINUTE;
+  alerts.push({
+    alert: {
+      id: uuidv7(raisedAt, rng),
+      ruleId: 'centinela-host-silent',
+      ruleTitle: 'A host stopped sending events',
+      ruleType: 'system',
+      level: 'medium',
+      status: 'new',
+      resolution: null,
+      note: null,
+      dedupKey: 'centinela-host-silent|db-01',
+      groupKey: 'db-01',
+      host: 'db-01',
+      techniques: ['T1685'],
+      tactics: ['defense-impairment'],
+      entities: { ips: [], users: [], hosts: ['db-01'] },
+      firstSeen: new Date(silentSince).toISOString(),
+      lastSeen: new Date(raisedAt).toISOString(),
+      count: 1,
+      author: 'Centinela',
+      ruleUrl: null,
+      license: 'MIT',
+      createdAt: new Date(raisedAt).toISOString(),
+      updatedAt: new Date(raisedAt).toISOString(),
+    },
+    eventIds: [],
+  });
+
   const events = [...f.events].sort(compareDesc);
   const sortedAlerts = alerts.sort((a, b) => compareAlertDesc(a.alert, b.alert));
   return {
