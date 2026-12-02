@@ -208,4 +208,53 @@ describe('collector end to end', () => {
     );
     expect(rows.map((row) => row.msgid)).toEqual([`x${'😀'.repeat(31)}`, 'after']);
   });
+
+  it('is not held back by a message the database refuses: the others are stored, that one is rejected once', async () => {
+    // No parser lets such a message through today, so PostgreSQL gets a reason to refuse
+    // one: a btree index on the messages of one process, which cannot hold 4,000
+    // characters that do not compress, as the index on user names could not before
+    // S16-R01. Before S16-R09 the request failed with 500 and the collector sent the batch
+    // again forever.
+    await syslogDb.pool.query(
+      `CREATE INDEX events_message_e2e_idx ON events (message)
+        WHERE fields->>'process.pid' = '4501'`,
+    );
+    try {
+      const at = new Date(Date.now() - 60_000).toISOString();
+      const { sent, rejectedByServer } = collector.counters;
+      const socket = connect({ port: collector.listeners()[0]?.port ?? 0, host: '127.0.0.1' });
+      await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+      const refused = randomBytes(3000).toString('base64url');
+      socket.write(`<86>${at} ${HOST} app[4500]: before\n`);
+      socket.write(`<86>${at} ${HOST} app[4501]: ${refused}\n`);
+      socket.write(`<86>${at} ${HOST} app[4502]: after\n`);
+      const started = Date.now();
+      while (collector.counters.sent < sent + 3 && Date.now() - started < 8000) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(collector.counters.sent).toBe(sent + 3);
+      expect(collector.counters.rejectedByServer).toBe(rejectedByServer + 1);
+
+      // The sender goes on: a later message is delivered, and nothing waits to be sent again.
+      socket.write(`<86>${at} ${HOST} app[4503]: later\n`);
+      while (collector.counters.sent < sent + 4 && Date.now() - started < 8000) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      socket.destroy();
+      expect(collector.counters.sent).toBe(sent + 4);
+      expect(collector.spool.stats().messages).toBe(0);
+      const { rows } = await syslogDb.pool.query<{ pid: string }>(
+        `SELECT fields->>'process.pid' AS pid FROM events
+          WHERE fields->>'process.pid' IN ('4500', '4501', '4502', '4503') ORDER BY 1`,
+      );
+      expect(rows.map((row) => row.pid)).toEqual(['4500', '4502', '4503']);
+      const streams = await syslogDb.pool.query<{ rejected: string }>(
+        'SELECT rejected FROM ingest_streams WHERE host = $1',
+        [HOST],
+      );
+      expect(streams.rows).toEqual([{ rejected: '1' }]);
+    } finally {
+      await syslogDb.pool.query('DROP INDEX events_message_e2e_idx');
+    }
+  });
 });
