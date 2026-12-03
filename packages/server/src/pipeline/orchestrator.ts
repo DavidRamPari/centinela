@@ -277,7 +277,8 @@ export interface OrchestratorOptions {
   /**
    * Called when the database refused events of a batch for what they are (S16-R09). Their
    * lines are rejected in the summary and the rest of the batch is stored; the server
-   * logs the error, which names the index or the constraint that refused them.
+   * logs the error, which names the index or the constraint that refused them. If it
+   * throws, `onBackgroundError` hears that and the call goes on.
    */
   onEventWriteError?: (failure: EventWriteFailure) => void;
 }
@@ -536,7 +537,13 @@ export function createOrchestrator(
         }
         rejected.push(...lines);
         rejected.sort((a, b) => a.line - b.line);
-        options.onEventWriteError?.({ error: refused[0]?.error, refused: lines });
+        // Telling of it never fails the call. The rest of the batch is stored by now: a
+        // call that failed here would leave those events stored and never evaluated.
+        try {
+          options.onEventWriteError?.({ error: refused[0]?.error, refused: lines });
+        } catch (err) {
+          options.onBackgroundError?.(err);
+        }
       }
     }
     for (const { line, reason } of rejected) reject(summary, line, reason);
