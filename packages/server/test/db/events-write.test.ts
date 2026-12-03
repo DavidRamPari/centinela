@@ -224,6 +224,21 @@ describe('when PostgreSQL refuses the data of an event (S16-R09)', () => {
     expect(performance.now() - started).toBeLessThan(15_000);
   }, 30_000);
 
+  it('spends no more on one refused event in every eight than on a chunk refused whole', async () => {
+    // The pattern that defeats halving: every group down to the last holds a refused event.
+    const events = Array.from({ length: 1000 }, (_, i) =>
+      event(i, { host: 'every-eighth', ...(i % 8 === 7 ? { message: tooLong() } : {}) }),
+    );
+    const refused = await createEventStore(db.pool).insertMany(events);
+    expect(refused?.map((r) => r.id)).toEqual(
+      events.filter((_, i) => i % 8 === 7).map((e) => e.id),
+    );
+    expect((await stored('every-eighth')).length).toBe(875);
+    // The chunk, its 254 groups and each event once at most: 1,255 for any chunk.
+    expect(inserts()).toBeLessThanOrEqual(1255);
+    expect(inserts()).toBeGreaterThan(1000);
+  }, 30_000);
+
   it('stores nothing when another error follows a refused event, and throws it', async () => {
     const events = Array.from({ length: 17 }, (_, i) => event(i, { host: 'not-the-data' }));
     events[5] = event(5, { host: 'not-the-data', message: tooLong() });
