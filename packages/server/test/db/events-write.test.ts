@@ -114,8 +114,9 @@ describe('PostgreSQL event store', () => {
  * Every refusal here is PostgreSQL's own. No parser lets such an event through today (the
  * two that did are S16-R01 and S16-R11), so the test's schema gets what a later migration
  * or a parser bug would bring: a btree index on `message`, which refuses an entry over
- * 2,704 bytes as `events_user_ts_idx` refused long user names, and a trigger that fails
- * an insert the way a full disk does.
+ * 2,704 bytes as `events_user_ts_idx` refused long user names, a trigger that fails an
+ * insert the way a full disk does, and one that ends the connection of the insert, as a
+ * restart of PostgreSQL does.
  */
 describe('when PostgreSQL refuses the data of an event (S16-R09)', () => {
   let db: TestDatabase;
@@ -139,6 +140,20 @@ describe('when PostgreSQL refuses the data of an event (S16-R09)', () => {
       END $$`);
     await db.pool.query(`CREATE TRIGGER fail_like_a_full_disk BEFORE INSERT ON events
       FOR EACH ROW EXECUTE FUNCTION fail_like_a_full_disk()`);
+    // A backend may end itself; the sleep is where it notices that it was told to.
+    await db.pool.query(`
+      CREATE FUNCTION lose_the_connection() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = 'connection_lost' THEN
+          PERFORM pg_terminate_backend(pg_backend_pid());
+          PERFORM pg_sleep(30);
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await db.pool.query(`CREATE TRIGGER lose_the_connection BEFORE INSERT ON events
+      FOR EACH ROW EXECUTE FUNCTION lose_the_connection()`);
+    // The server's pool logs the errors of clients it holds (`createPool`).
+    db.pool.on('error', () => undefined);
     querySpy = vi.spyOn(pg.Client.prototype, 'query');
   });
   afterEach(() => querySpy.mockClear());
@@ -220,6 +235,40 @@ describe('when PostgreSQL refuses the data of an event (S16-R09)', () => {
     });
     expect(await stored('not-the-data')).toEqual([]);
     expect(statements()).toContain('ROLLBACK');
+  });
+
+  it('fails the call, stores nothing and keeps the process when the connection is lost during the search (S16-R12)', async () => {
+    const events = Array.from({ length: 17 }, (_, i) => event(i, { host: 'lost-connection' }));
+    const bad = event(5, { host: 'lost-connection', message: tooLong() });
+    events[5] = bad;
+    events[11] = event(11, { host: 'lost-connection', action: 'connection_lost' });
+    // What would have ended the process: an `error` event of the transaction's client.
+    const faults: unknown[] = [];
+    const record = (fault: unknown) => faults.push(fault);
+    process.on('uncaughtException', record);
+    try {
+      // The refused event comes first and starts the search, so the connection is lost
+      // inside the transaction, with the groups before it already stored there.
+      await expect(createEventStore(db.pool).insertMany(events)).rejects.toMatchObject({
+        code: '57P01',
+      });
+      // The rollback finds the connection gone; its `error` event comes with that.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(faults).toEqual([]);
+    } finally {
+      process.off('uncaughtException', record);
+    }
+    expect(statements()).toContain('BEGIN');
+    expect(await stored('lost-connection')).toEqual([]);
+
+    // PostgreSQL is back and the shipper sends the batch again, over a new connection:
+    // every event is stored once and the refused one is refused again.
+    await db.pool.query('DROP TRIGGER lose_the_connection ON events');
+    const refused = await createEventStore(db.pool).insertMany(events);
+    expect(refused?.map((r) => r.id)).toEqual([bad.id]);
+    expect(await stored('lost-connection')).toEqual(
+      Array.from({ length: 17 }, (_, i) => i).filter((i) => i !== 5),
+    );
   });
 
   it('does not look for a refused event after an error that is not about the data', async () => {
