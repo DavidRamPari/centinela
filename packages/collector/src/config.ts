@@ -44,6 +44,12 @@ export const ANY = '*';
 const CERTIFICATE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 /** Most certificate names one sender may list. */
 export const MAX_CERTIFICATE_NAMES = 16;
+/**
+ * An address a certificate can carry. Node takes a zone for part of an address
+ * (`fe80::1%eth0`); a certificate holds none, and OpenSSL, which compares the names, throws
+ * on one (S16-R13).
+ */
+const isCertificateAddress = (name: string): boolean => isIP(name) !== 0 && !name.includes('%');
 
 /** A to Z lower-cased and nothing else, as the server compares host names. */
 function asciiLower(text: string): string {
@@ -137,8 +143,8 @@ const senderSchema = z
           .min(1)
           .max(253)
           .refine(
-            (name) => name === ANY || isIP(name) !== 0 || CERTIFICATE_NAME.test(name),
-            'a DNS name, a common name of letters, digits, ".", "_" and "-", an address, or "*"',
+            (name) => name === ANY || isCertificateAddress(name) || CERTIFICATE_NAME.test(name),
+            'a DNS name, a common name of letters, digits, ".", "_" and "-", an address without a zone, or "*"',
           )
           .transform(asciiLower),
       )

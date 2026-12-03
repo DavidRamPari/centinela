@@ -665,6 +665,14 @@ describe('the names a certificate carries (S16-R08)', () => {
     expect(certificateCarries(addressAsName, ['192.0.2.1', '192.0.2.111'])).toBe(false);
   });
 
+  it('takes a name OpenSSL cannot read for one the certificate does not carry (S16-R13)', () => {
+    const cert = pem(certs.issue('zone', 'subjectAltName=IP:fe80::1', '/CN=fw-04'));
+    // `checkIP` throws on an address with a zone, and a listener calls this in a socket's
+    // handler, where a throw ends the process.
+    expect(certificateCarries(cert, ['fe80::1%eth0'])).toBe(false);
+    expect(certificateCarries(cert, ['fe80::1%eth0', 'fe80::1'])).toBe(true);
+  });
+
   it('does not let a wildcard in a certificate stand for a name', () => {
     const wildcard = pem(certs.issue('wild', 'subjectAltName=DNS:*.example.org', '/CN=wild'));
     expect(certificateCarries(wildcard, ['fw-01.example.org'])).toBe(false);

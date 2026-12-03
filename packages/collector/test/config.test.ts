@@ -125,6 +125,8 @@ describe('configuration', () => {
     ['an empty list', []],
     ['a name that is too long', ['a'.repeat(254)]],
     ['too many names', Array.from({ length: 17 }, (_, i) => `fw-${i}`)],
+    // Node takes a zone for part of an address; OpenSSL, which compares the names, throws.
+    ['an address with a zone', ['fe80::1%eth0']],
   ])('refuses certificate names with %s', (_name, names) => {
     expect(problem(withSender({ certificate_names: names }))).toMatch(
       /senders\.0\.certificate_names/,

@@ -35,14 +35,27 @@ export function certificateRuleOf(
   return names.includes(ANY) ? { kind: 'any' } : { kind: 'names', names };
 }
 
+/**
+ * Whether the certificate carries the name. `checkIP` and `checkHost` throw on a name
+ * OpenSSL cannot read, such as an address with a zone (`fe80::1%eth0`), which `isIP`
+ * takes. The configuration refuses those; a listener asks from a socket's handler, where a
+ * throw would end the process, so here such a name is one no certificate carries (S16-R13).
+ */
+function carries(certificate: X509Certificate, name: string): boolean {
+  try {
+    return (
+      (isIP(name) !== 0 && certificate.checkIP(name) !== undefined) ||
+      certificate.checkHost(name, { subject: 'default', wildcards: false }) !== undefined
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the certificate carries one of the names (each a DNS or common name, or an address). */
 export function certificateCarries(
   certificate: X509Certificate,
   names: readonly string[],
 ): boolean {
-  return names.some(
-    (name) =>
-      (isIP(name) !== 0 && certificate.checkIP(name) !== undefined) ||
-      certificate.checkHost(name, { subject: 'default', wildcards: false }) !== undefined,
-  );
+  return names.some((name) => carries(certificate, name));
 }
