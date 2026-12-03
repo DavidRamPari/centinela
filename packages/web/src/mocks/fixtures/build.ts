@@ -32,6 +32,10 @@ export const SIGMAHQ_COMMIT = '05d1031f537e830b76da53bae2400c5814c89165';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+/** The host the hosts page shows as silent, and for how long: nothing else here is its own. */
+export const SILENT_HOST = 'db-02';
+export const SILENT_HOST_MINUTES = 52 * 60;
+
 /** The vendored rule files, as text, for `GET /api/rules/:id` (mock chunk only). */
 const SIGMA_SOURCES = import.meta.glob<string>(
   [
@@ -1204,8 +1208,10 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
   }
 
   // A host that stopped sending (S14): a system alert from a monitor, with no events.
-  // Outside the default 24 hours, so the lists the other tests read do not change.
-  const silentSince = ago(52 * 60);
+  // Outside the default 24 hours, so the lists the other tests read do not change. The
+  // host is the hosts page's silent one (`features/hosts/mocks.ts`), last heard then, and
+  // no event of this dataset is its own.
+  const silentSince = ago(SILENT_HOST_MINUTES);
   const raisedAt = silentSince + 24 * HOUR + MINUTE;
   alerts.push({
     alert: {
@@ -1217,12 +1223,12 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
       status: 'new',
       resolution: null,
       note: null,
-      dedupKey: 'centinela-host-silent|db-01',
-      groupKey: 'db-01',
-      host: 'db-01',
+      dedupKey: `centinela-host-silent|${SILENT_HOST}`,
+      groupKey: SILENT_HOST,
+      host: SILENT_HOST,
       techniques: ['T1685'],
       tactics: ['defense-impairment'],
-      entities: { ips: [], users: [], hosts: ['db-01'] },
+      entities: { ips: [], users: [], hosts: [SILENT_HOST] },
       firstSeen: new Date(silentSince).toISOString(),
       lastSeen: new Date(raisedAt).toISOString(),
       count: 1,

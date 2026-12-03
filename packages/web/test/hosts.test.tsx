@@ -43,7 +43,7 @@ describe('hosts page', () => {
     const { container } = renderApp({ path: '/hosts', language: 'en' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Hosts' })).toBeInTheDocument();
     const table = await hostsTable();
-    expect(within(rowOf(table, 'db-01')).getByText('Silent')).toBeInTheDocument();
+    expect(within(rowOf(table, 'db-02')).getByText('Silent')).toBeInTheDocument();
     expect(within(rowOf(table, 'web-01')).getByText('Sending')).toBeInTheDocument();
     expect(
       within(rowOf(table, 'web-01')).getByText('Linux auth.log, nginx access log'),
@@ -55,7 +55,7 @@ describe('hosts page', () => {
     expect(within(waiting).getByText('Never')).toBeInTheDocument();
     // An analyst's note is text, never markup.
     expect(
-      within(rowOf(table, 'db-01')).getByText(`Primary database ${HOSTILE.script}`),
+      within(rowOf(table, 'db-02')).getByText(`Standby database ${HOSTILE.script}`),
     ).toBeInTheDocument();
     expect(container.querySelector('script')).toBeNull();
   });
@@ -64,7 +64,7 @@ describe('hosts page', () => {
     renderApp({ path: '/hosts', language: 'es' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Hosts' })).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Hosts, por nombre' });
-    expect(within(rowOf(table, 'db-01')).getByText('Sin señal')).toBeInTheDocument();
+    expect(within(rowOf(table, 'db-02')).getByText('Sin señal')).toBeInTheDocument();
     expect(within(rowOf(table, 'laptop-07')).getByText('Sin límite')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Agregar un host' })).toBeInTheDocument();
     expect(
