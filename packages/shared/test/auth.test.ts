@@ -81,7 +81,7 @@ const cases: Array<{ name: string; schema: z.ZodType; valid: unknown; invalid: u
       { label: 'bell\u0007' },
       { label: 'rtl‮override' },
       { label: 'ok', extra: 1 },
-      { label: 'ok', sources: ['syslog'] },
+      { label: 'ok', sources: ['evtx'] },
       { label: 'ok', sources: 'linux_auth' },
       { label: 'ok', hosts: ['web-(01|02)'] },
       { label: 'ok', hosts: ['web-*-01'] },

@@ -31,7 +31,7 @@ describe('npm run rules:report', () => {
     expect(result.stdout).toContain('npm run rules:report');
     expect(result.stdout).toMatch(/sigma\/windows\/process_creation\s+1193 files/);
     expect(result.stdout).toMatch(/sigma\/windows\/builtin\/security\s+146 files/);
-    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/2409/);
+    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/2416/);
     expect(result.stdout).toMatch(/sigma\/windows\/registry\/registry_set\s+43\/43\s+files/);
     const report = readFileSync(join(scratch, 'report.md'), 'utf8');
     expect(report).toContain('# Rules report');

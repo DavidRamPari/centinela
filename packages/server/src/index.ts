@@ -60,6 +60,10 @@ const pipeline = createPipeline({
   // The alerts are held and written with the next write (S12-R08); dropped ones are lost.
   onAlertWriteError: ({ error, held, dropped }) =>
     logger.error({ err: error, held, dropped }, 'writing alerts failed'),
+  // Their lines were rejected and the rest of the batch stored (S16-R09). The error names
+  // the index or the constraint that refused them: a parser lets through what it should cut.
+  onEventWriteError: ({ error, refused }) =>
+    logger.warn({ err: error, refused: refused.length }, 'the database refused events'),
 });
 const app = createApp({ config, logger, pool, pipeline, rules, hub });
 

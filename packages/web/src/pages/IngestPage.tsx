@@ -33,6 +33,8 @@ const DEFAULT_HOST: Readonly<Record<SourceType, string>> = {
   apache_access: 'intranet-01',
   sysmon: 'ws-0142',
   windows_event: 'ws-0142',
+  syslog: 'db-01',
+  fortigate: 'fw-01',
 };
 
 export default function IngestPage() {

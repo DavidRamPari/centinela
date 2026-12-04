@@ -91,8 +91,25 @@ export interface Parser {
 /** Parsers by source type (`src/parsers/index.ts`). */
 export type ParserRegistry = ReadonlyMap<SourceType, Parser>;
 
+/** An event the store did not keep because the database refuses its data (S16-R09). */
+export interface RefusedEvent {
+  id: string;
+  /** What the database answered; the orchestrator derives the rejection's reason from it. */
+  error: unknown;
+}
+
 export interface EventStore {
-  insertMany(events: NormalizedEvent[], meta?: { streamId: string | null }): Promise<void>;
+  /**
+   * Store the events. When the database refuses the data of some of them (the errors for
+   * which `isTransientWriteError` is false), the others are stored and the refused ones
+   * are returned. Any other failure rejects, and then none of the events is stored: the
+   * orchestrator hands over one batch, which is stored whole, without its refused events,
+   * or not at all.
+   */
+  insertMany(
+    events: NormalizedEvent[],
+    meta?: { streamId: string | null },
+  ): Promise<readonly RefusedEvent[] | void>;
 }
 
 /** Reads stored events back for the detector after a restart (ARCHITECTURE §6.3). */
