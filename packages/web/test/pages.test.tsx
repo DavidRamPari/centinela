@@ -77,6 +77,12 @@ const cases: PageCase[] = [
     heading: 'Ingest',
     ready: () => screen.findByRole('heading', { name: 'Upload a log file' }),
   },
+  {
+    name: 'hosts',
+    path: () => '/hosts',
+    heading: 'Hosts',
+    ready: () => screen.findByRole('table', { name: 'Hosts, by name' }),
+  },
 ];
 
 describe('every page renders with mocks', () => {

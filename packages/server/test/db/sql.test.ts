@@ -73,6 +73,9 @@ describe('withTransaction when its connection is lost (S16-R12)', () => {
       await client.query(`INSERT INTO rule_state (rule_id, enabled) VALUES ('during', true)`);
       const pid = await backendOf(client);
       const sleeping = client.query('SELECT pg_sleep(30)');
+      // It can fail before `await sleeping` below: a handler now keeps that failure from
+      // being unhandled, and the await still throws it.
+      sleeping.catch(() => undefined);
       // Wait until PostgreSQL runs the statement, so it is the one that fails.
       for (;;) {
         const { rows } = await admin.query<{ state: string }>(
@@ -82,7 +85,9 @@ describe('withTransaction when its connection is lost (S16-R12)', () => {
         if (rows[0]?.state === 'active') break;
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      await admin.query('SELECT pg_terminate_backend($1)', [pid]);
+      // The two connections answer in either order. Waiting before this one answers makes
+      // the statement fail first, the order that left its failure unhandled (S16-R12).
+      await admin.query('SELECT pg_terminate_backend($1), pg_sleep(0.2)', [pid]);
       await sleeping;
     });
     await expect(work).rejects.toMatchObject({ code: '57P01' });

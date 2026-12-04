@@ -126,6 +126,24 @@ describe('audit log', () => {
     ).toEqual(['alert.triage', 'rule.update']);
   });
 
+  it('lists an entry whose action this version does not know, as a rollback leaves (S14-R10)', async () => {
+    // A newer version wrote this row; the application never rewrites the audit log.
+    await db.pool.query(
+      `INSERT INTO audit_log (id, at, actor, action, target, details)
+       VALUES (gen_random_uuid(), now(), $1, 'case.create', 'case-7', '{"title":"x"}')`,
+      [TEST_USERNAME],
+    );
+    const res = await request(app).get('/api/audit?limit=1').expect(200);
+    expect(auditPageSchema.parse(res.body).items).toMatchObject([
+      { actor: TEST_USERNAME, action: 'case.create', target: 'case-7', details: { title: 'x' } },
+    ]);
+    const { items } = await listAudit(db.pool, { limit: 200 });
+    expect(items.map((entry) => entry.action)).toContain('case.create');
+    // The filter still takes only the actions this version writes.
+    await request(app).get('/api/audit?action=case.create').expect(400);
+    expect(await entries('rule.update')).not.toHaveLength(0);
+  });
+
   it('reads rows written in the same millisecond in the order they were written', async () => {
     // Regression (CI on 2 vCPUs): ordering by (at, id) put a lockout row before the failed
     // sign-in written just before it, because UUIDs carry no order within a millisecond.

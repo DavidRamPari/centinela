@@ -1,5 +1,6 @@
+import { runner } from 'node-pg-migrate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runMigrations } from '../../src/db/migrate.js';
+import { MIGRATIONS_TABLE, migrationsDir, runMigrations } from '../../src/db/migrate.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
 
 describe('migrations', () => {
@@ -30,6 +31,7 @@ describe('migrations', () => {
       'audit_log',
       'detector_checkpoints',
       'events',
+      'hosts',
       'ingest_streams',
       'ingest_tokens',
       'pgmigrations',
@@ -159,6 +161,49 @@ describe('migrations', () => {
     await db.pool.query('DELETE FROM ingest_streams');
   });
 
+  it('creates the hosts an analyst states, and accepts system alerts (S14)', async () => {
+    expect(await columns('hosts')).toEqual({
+      tenant_id: 'uuid',
+      name: 'text',
+      silent_after_seconds: 'integer',
+      note: 'text',
+      created_at: 'timestamp with time zone',
+      updated_at: 'timestamp with time zone',
+    });
+    await db.pool.query(`INSERT INTO hosts (name) VALUES ('web-01')`);
+    const { rows } = await db.pool.query<{ silent_after_seconds: number; tenant_id: string }>(
+      `SELECT silent_after_seconds, tenant_id FROM hosts WHERE name = 'web-01'`,
+    );
+    expect(rows).toEqual([
+      { silent_after_seconds: 86_400, tenant_id: '00000000-0000-7000-8000-000000000001' },
+    ]);
+    await expect(db.pool.query(`INSERT INTO hosts (name) VALUES ('web-01')`)).rejects.toThrow(
+      /hosts_pkey/,
+    );
+    for (const seconds of [59, 31_536_001]) {
+      await expect(
+        db.pool.query(`INSERT INTO hosts (name, silent_after_seconds) VALUES ('x', $1)`, [seconds]),
+      ).rejects.toThrow(/check constraint/);
+    }
+    await db.pool.query(`INSERT INTO hosts (name, silent_after_seconds) VALUES ('laptop', NULL)`);
+    await expect(
+      db.pool.query(`INSERT INTO hosts (name, note) VALUES ('y', $1)`, ['n'.repeat(1001)]),
+    ).rejects.toThrow(/check constraint/);
+    await db.pool.query('DELETE FROM hosts');
+
+    const alert = (id: string, type: string) =>
+      db.pool.query(
+        `INSERT INTO alerts (id, rule_id, rule_title, rule_type, level, dedup_key, first_seen, last_seen)
+         VALUES ($1, 'centinela-host-silent', 't', $2, 'medium', 'k', now(), now())`,
+        [id, type],
+      );
+    await alert('01930f6e-8a4b-7c2d-9e1f-0000000000b1', 'system');
+    await expect(alert('01930f6e-8a4b-7c2d-9e1f-0000000000b2', 'monitor')).rejects.toThrow(
+      /check constraint/,
+    );
+    await db.pool.query('DELETE FROM alerts');
+  });
+
   it('creates the indexes', async () => {
     const { rows } = await db.pool.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE schemaname = $1`,
@@ -195,5 +240,42 @@ describe('migrations', () => {
 
   it('is a no-op when run again', async () => {
     expect(await runMigrations({ databaseUrl: db.databaseUrl, schema: db.schema })).toEqual([]);
+  });
+});
+
+describe('migration 006 (S14)', () => {
+  let db: TestDatabase;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+  });
+  afterAll(() => db.cleanup());
+
+  const migrate = (direction: 'up' | 'down') =>
+    runner({
+      databaseUrl: db.databaseUrl,
+      dir: migrationsDir,
+      direction,
+      count: 1,
+      migrationsTable: MIGRATIONS_TABLE,
+      schema: db.schema,
+      checkOrder: true,
+      singleTransaction: true,
+      log: () => undefined,
+    });
+
+  it('goes down, removing hosts and system alerts, and up again', async () => {
+    await db.pool.query(`INSERT INTO hosts (name) VALUES ('web-01')`);
+    await db.pool.query(
+      `INSERT INTO alerts (id, rule_id, rule_title, rule_type, level, dedup_key, first_seen, last_seen)
+       VALUES ('01930f6e-8a4b-7c2d-9e1f-0000000000c1', 'centinela-host-silent', 't', 'system',
+               'medium', 'k', now(), now()),
+              ('01930f6e-8a4b-7c2d-9e1f-0000000000c2', 'r', 't', 'sigma', 'medium', 'k', now(), now())`,
+    );
+    expect((await migrate('down')).map((m) => m.name)).toEqual(['006_hosts']);
+    const { rows } = await db.pool.query<{ rule_type: string }>('SELECT rule_type FROM alerts');
+    expect(rows).toEqual([{ rule_type: 'sigma' }]);
+    await expect(db.pool.query('SELECT 1 FROM hosts')).rejects.toThrow(/does not exist/);
+    expect((await migrate('up')).map((m) => m.name)).toEqual(['006_hosts']);
+    await db.pool.query(`INSERT INTO hosts (name) VALUES ('web-01')`);
   });
 });

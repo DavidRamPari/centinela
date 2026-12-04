@@ -1,4 +1,4 @@
-import type { Alert, NormalizedEvent, RuleMeta } from '@centinela/shared';
+import type { Alert, NormalizedEvent } from '@centinela/shared';
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,11 +14,13 @@ import { Section } from '../components/ui/Section';
 import { LoadingRegion, Skeleton, SkeletonLines, SkeletonText } from '../components/ui/Skeleton';
 import { EmptyState, ErrorState, RefreshFailed } from '../components/ui/States';
 import { userDomains } from '../features/alerts/entities';
+import { MonitorNext, MonitorPanel } from '../features/alerts/MonitorPanel';
 import { RulePanel } from '../features/alerts/RulePanel';
 import { Timeline } from '../features/alerts/timeline/Timeline';
 import { TriagePanel } from '../features/alerts/TriagePanel';
 import { PlaybookPanel } from '../features/alerts/playbook/PlaybookPanel';
 import { TechniqueList } from '../features/attack/TechniqueLink';
+import { isLanguage } from '../i18n';
 import { useFormat } from '../lib/format';
 import { useDocumentTitle } from '../lib/document-title';
 
@@ -67,7 +69,8 @@ function Breadcrumb() {
  * (keys, ids) wait in a collapsed "Technical details" (docs/decisions/S7b.md).
  */
 function AlertDetail({ id }: { id: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = isLanguage(i18n.resolvedLanguage) ? i18n.resolvedLanguage : 'en';
   const detail = useAlert(id);
   // The tab names the rule once the alert is here; "Alert" (or "not found") until then.
   useDocumentTitle(
@@ -90,7 +93,8 @@ function AlertDetail({ id }: { id: string }) {
     }
     return <AlertDetailSkeleton />;
   }
-  const { alert, rule, events } = detail.data;
+  const { alert, rule, monitor, events } = detail.data;
+  const system = alert.ruleType === 'system';
 
   return (
     <section>
@@ -110,14 +114,26 @@ function AlertDetail({ id }: { id: string }) {
       ) : null}
       <div className={COLUMNS}>
         <div className="flex min-w-0 flex-col gap-10">
-          <WhatHappened alert={alert} rule={rule} events={events} />
-          <Section
-            title={t('alertDetail.timeline.title')}
-            description={t('alertDetail.timeline.count', { count: events.length })}
-          >
-            <Timeline events={events} />
-          </Section>
-          <RulePanel alert={alert} rule={rule} />
+          <WhatHappened
+            alert={alert}
+            description={rule?.description ?? (monitor ? monitor.description[language] : null)}
+            events={events}
+          />
+          {system ? (
+            <p className="max-w-prose text-muted">{t('alertDetail.monitor.noEvents')}</p>
+          ) : (
+            <Section
+              title={t('alertDetail.timeline.title')}
+              description={t('alertDetail.timeline.count', { count: events.length })}
+            >
+              <Timeline events={events} />
+            </Section>
+          )}
+          {system ? (
+            <MonitorPanel alert={alert} monitor={monitor} />
+          ) : (
+            <RulePanel alert={alert} rule={rule} />
+          )}
           <TechnicalDetails alert={alert} />
         </div>
         <aside aria-labelledby="next-title" className={ASIDE}>
@@ -126,7 +142,11 @@ function AlertDetail({ id }: { id: string }) {
           </h2>
           <TriagePanel key={alert.id} alert={alert} />
           <div className="border-t border-line pt-8">
-            <PlaybookPanel ruleId={alert.ruleId} origin={rule?.origin} />
+            {system ? (
+              <MonitorNext />
+            ) : (
+              <PlaybookPanel ruleId={alert.ruleId} origin={rule?.origin} />
+            )}
           </div>
         </aside>
       </div>
@@ -165,11 +185,12 @@ function EntityLinks({
 
 function WhatHappened({
   alert,
-  rule,
+  description,
   events,
 }: {
   alert: Alert;
-  rule: RuleMeta | null;
+  /** The rule's description, or the monitor's in the page's language. */
+  description: string | null;
   events: NormalizedEvent[];
 }) {
   const { t } = useTranslation();
@@ -224,9 +245,7 @@ function WhatHappened({
   ];
   return (
     <Section framed title={t('alertDetail.whatHappened')}>
-      {rule?.description ? (
-        <p className="max-w-prose text-lead text-fg">{rule.description}</p>
-      ) : null}
+      {description ? <p className="max-w-prose text-lead text-fg">{description}</p> : null}
       <DescriptionList items={items} />
     </Section>
   );

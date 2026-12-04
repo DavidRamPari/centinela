@@ -4,6 +4,7 @@ import {
   auditEntrySchema,
   auditPageSchema,
   auditQuerySchema,
+  isAuditAction,
   ingestTokenCreateBodySchema,
   ingestTokenCreatedSchema,
   ingestTokenListSchema,
@@ -103,7 +104,9 @@ const cases: Array<{ name: string; schema: z.ZodType; valid: unknown; invalid: u
     schema: auditEntrySchema,
     valid: entry,
     invalid: [
-      { ...entry, action: 'alert.delete' },
+      { ...entry, action: '' },
+      { ...entry, action: 'x'.repeat(101) },
+      { ...entry, action: 7 },
       { ...entry, details: 'text' },
       { ...entry, at: 'now' },
     ],
@@ -152,5 +155,17 @@ describe('auth schemas', () => {
     });
     expect(auditQuerySchema.safeParse({ action: 'auth.delete' }).success).toBe(false);
     expect(auditQuerySchema.safeParse({ limit: '201' }).success).toBe(false);
+  });
+
+  it('reads an entry whose action a newer version wrote, and filters by known actions only (S14-R10)', () => {
+    // After a rollback the log keeps rows of the newer version: they must still be read.
+    const later = { ...entry, action: 'case.create' };
+    expect(auditEntrySchema.parse(later).action).toBe('case.create');
+    expect(auditPageSchema.safeParse({ items: [entry, later], nextCursor: null }).success).toBe(
+      true,
+    );
+    expect(isAuditAction('case.create')).toBe(false);
+    expect(isAuditAction('host.update')).toBe(true);
+    expect(auditQuerySchema.safeParse({ action: 'case.create' }).success).toBe(false);
   });
 });

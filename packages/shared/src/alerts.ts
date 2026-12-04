@@ -35,6 +35,31 @@ export const RULE_TYPES = ['sigma', 'correlation'] as const;
 export const ruleTypeSchema = z.enum(RULE_TYPES);
 export type RuleType = z.infer<typeof ruleTypeSchema>;
 
+/** What raised an alert: a rule, or `system`, one of Centinela's monitors (S14). */
+export const ALERT_RULE_TYPES = [...RULE_TYPES, 'system'] as const;
+export const alertRuleTypeSchema = z.enum(ALERT_RULE_TYPES);
+export type AlertRuleType = z.infer<typeof alertRuleTypeSchema>;
+
+/**
+ * One of Centinela's monitors (S14, ARCHITECTURE §7.1): it watches Centinela's own inputs
+ * instead of events and raises `system` alerts. Its texts come in both languages, since no
+ * rule file carries them.
+ */
+export const monitorMetaSchema = z.object({
+  id: z.string().regex(/^centinela-[a-z0-9-]{1,60}$/),
+  level: levelSchema,
+  title: z.object({ en: z.string().min(1), es: z.string().min(1) }),
+  description: z.object({ en: z.string().min(1), es: z.string().min(1) }),
+  techniques: z.array(z.string().regex(/^T\d{4}(?:\.\d{3})?$/)),
+  tactics: z.array(z.string()),
+});
+export type MonitorMeta = z.infer<typeof monitorMetaSchema>;
+
+/** Whether a rule id names one of Centinela's monitors (`centinela-…`) rather than a rule. */
+export function isMonitorId(id: string): boolean {
+  return monitorMetaSchema.shape.id.safeParse(id).success;
+}
+
 export const LICENSES = ['DRL-1.1', 'MIT'] as const;
 export const licenseSchema = z.enum(LICENSES);
 export type License = z.infer<typeof licenseSchema>;
@@ -53,7 +78,7 @@ export const alertSchema = z.object({
   id: z.uuid(),
   ruleId: z.string().min(1),
   ruleTitle: z.string().min(1),
-  ruleType: ruleTypeSchema,
+  ruleType: alertRuleTypeSchema,
   level: levelSchema,
   status: alertStatusSchema,
   resolution: resolutionSchema.nullable(),

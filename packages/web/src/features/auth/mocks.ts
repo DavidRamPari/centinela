@@ -115,7 +115,8 @@ function problem(
 
 const unauthorized = () => problem(401, 'Unauthorized', 'Sign in to continue');
 
-function audit(entry: Omit<AuditEntry, 'id' | 'at' | 'ip'>): void {
+/** Records an audit entry, as the server does with each change (also for the hosts mock). */
+export function audit(entry: Omit<AuditEntry, 'id' | 'at' | 'ip'>): void {
   state.nextId += 1;
   state.audit.unshift({
     ...entry,
@@ -131,6 +132,39 @@ async function jsonBody(request: Request): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+/** Whether the mock is signed in (the hosts mock answers 401 like the server otherwise). */
+export function mockSignedIn(): boolean {
+  return state.signedIn;
+}
+
+/** A new active token, audited as the server does; the secret is returned once. */
+export function addMockToken(input: {
+  label: string;
+  sources: IngestToken['sources'];
+  hosts: string[];
+}): { token: IngestToken; secret: string } {
+  state.nextId += 1;
+  const secret = `cnt_mock${hex(state.nextId, 39)}`;
+  const token: IngestToken = {
+    id: mockId(state.nextId),
+    label: input.label,
+    prefix: secret.slice(0, 12),
+    sources: input.sources,
+    hosts: input.hosts,
+    createdAt: new Date().toISOString(),
+    lastUsedAt: null,
+    revokedAt: null,
+  };
+  state.tokens.unshift(token);
+  audit({
+    actor: MOCK_USERNAME,
+    action: 'token.create',
+    target: token.id,
+    details: { label: token.label, sources: token.sources, hosts: token.hosts },
+  });
+  return { token, secret };
 }
 
 export function createAuthHandlers() {
@@ -173,26 +207,7 @@ export function createAuthHandlers() {
       if (!state.signedIn) return unauthorized();
       const body = ingestTokenCreateBodySchema.safeParse(await jsonBody(request));
       if (!body.success) return problem(400, 'Bad Request', 'Invalid body');
-      state.nextId += 1;
-      const secret = `cnt_mock${hex(state.nextId, 39)}`;
-      const token: IngestToken = {
-        id: mockId(state.nextId),
-        label: body.data.label,
-        prefix: secret.slice(0, 12),
-        sources: body.data.sources,
-        hosts: body.data.hosts,
-        createdAt: new Date().toISOString(),
-        lastUsedAt: null,
-        revokedAt: null,
-      };
-      state.tokens.unshift(token);
-      audit({
-        actor: MOCK_USERNAME,
-        action: 'token.create',
-        target: token.id,
-        details: { label: token.label, sources: token.sources, hosts: token.hosts },
-      });
-      return HttpResponse.json({ token, secret }, { status: 201 });
+      return HttpResponse.json(addMockToken(body.data), { status: 201 });
     }),
 
     http.post('/api/tokens/:id/revoke', ({ params }) => {

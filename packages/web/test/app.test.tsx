@@ -14,6 +14,7 @@ const pages = [
   { link: 'ATT&CK', heading: 'ATT&CK matrix', path: '/attack' },
   { link: 'Rules', heading: 'Rules', path: '/rules' },
   { link: 'Ingest', heading: 'Ingest', path: '/ingest' },
+  { link: 'Hosts', heading: 'Hosts', path: '/hosts' },
 ];
 
 describe('app shell', () => {

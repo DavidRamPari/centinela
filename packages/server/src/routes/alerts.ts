@@ -16,6 +16,7 @@ import { withTransaction } from '../db/sql.js';
 import type { AppDeps } from '../deps.js';
 import { HttpError } from '../http/problem.js';
 import { validate } from '../http/validate.js';
+import { monitorMeta } from '../monitors/index.js';
 import { clientIp } from '../security/client-ip.js';
 import { checkIp, parseCursor, resolveTimeRange } from './query.js';
 
@@ -75,7 +76,8 @@ export function createAlertsRouter({ pool, rules, hub }: Pick<AppDeps, 'pool' | 
     await rules.ready();
     const response: AlertDetailResponse = {
       alert,
-      rule: rules.get(alert.ruleId)?.meta ?? null,
+      rule: alert.ruleType === 'system' ? null : (rules.get(alert.ruleId)?.meta ?? null),
+      monitor: alert.ruleType === 'system' ? (monitorMeta(alert.ruleId) ?? null) : null,
       events,
     };
     res.json(response);

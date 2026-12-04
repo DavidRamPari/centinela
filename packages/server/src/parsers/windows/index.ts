@@ -1,7 +1,8 @@
 /**
  * `windows_event` and `sysmon` parsers (ARCHITECTURE §4.4): one Windows event per line, as
- * JSON, in the nested `Event.System` / `Event.EventData` shape, the flat shape or
- * Winlogbeat's (`winlog.*`), see `schema.ts`.
+ * JSON, in the nested `Event.System` / `Event.EventData` shape, the flat shape,
+ * Winlogbeat's (`winlog.*`) or Fluent Bit's (flat, data under `EventData`), see
+ * `schema.ts`.
  *
  * The provider and the event ID say what the event is (`classify.ts`): Sysmon
  * (`sysmon.ts`), the Security log (`security.ts`), PowerShell's script blocks, or any
@@ -32,6 +33,8 @@ import { dataFields, splitAccount, textOf } from './fields.js';
 import {
   dataSchema,
   flatEnvelopeSchema,
+  fluentBitEventSchema,
+  isFluentBitRecord,
   nestedEventSchema,
   winlogbeatEventSchema,
 } from './schema.js';
@@ -121,6 +124,29 @@ function readFlat(value: Record<string, unknown>, label: string): WindowsRecord 
   };
 }
 
+/**
+ * Fluent Bit's record. Only `EventData` holds the event's data: the envelope's other keys
+ * (`Message`, `UserID`, `Qualifiers`, ...) describe the record, not the event, and stay in
+ * the raw line. `StringInserts` are the data without their names, which no rule can
+ * match; the configuration Centinela makes asks for `EventData` instead.
+ */
+function readFluentBit(value: Record<string, unknown>, label: string): WindowsRecord | string {
+  const parsed = fluentBitEventSchema.safeParse(value);
+  if (!parsed.success) return `not a ${label} event (EventID or EventData missing or invalid)`;
+  const { EventID, Computer, TimeCreated, ProviderName, Channel, Keywords, EventData } =
+    parsed.data;
+  const fields = dataFields(EventData);
+  return {
+    eventId: EventID,
+    provider: stringOf(ProviderName),
+    channel: stringOf(Channel),
+    computer: stringOf(Computer),
+    times: present([textOf(fields, 'UtcTime'), TimeCreated]),
+    audit: auditOfMask(Keywords),
+    fields,
+  };
+}
+
 function readWinlogbeat(value: Record<string, unknown>, label: string): WindowsRecord | string {
   const parsed = winlogbeatEventSchema.safeParse(value);
   if (!parsed.success) return `not a ${label} event (invalid winlog)`;
@@ -137,12 +163,23 @@ function readWinlogbeat(value: Record<string, unknown>, label: string): WindowsR
   };
 }
 
+/** Fluent Bit's `TimeCreated`: local time and its offset, `2026-10-21 09:03:12 -0500`. */
+const SPACED_OFFSET =
+  /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?) ([+-])(\d{2})(\d{2})$/;
+
 /**
- * Sysmon's `UtcTime` (`2026-10-21 14:03:12.123`, always UTC) or an ISO 8601 time such as
- * `SystemTime` (`2026-10-21T14:03:12.1234567Z`). Times without an offset are UTC.
+ * Sysmon's `UtcTime` (`2026-10-21 14:03:12.123`, always UTC), an ISO 8601 time such as
+ * `SystemTime` (`2026-10-21T14:03:12.1234567Z`) or Fluent Bit's `TimeCreated`
+ * (`2026-10-21 09:03:12 -0500`). Times without an offset are UTC.
  */
 export function parseWindowsTime(text: string): number | undefined {
-  return parseRfc3339Time(text.trim().replace(' ', 'T'), 'UTC');
+  const trimmed = text.trim();
+  const spaced = SPACED_OFFSET.exec(trimmed);
+  if (spaced) {
+    const [, date, time, sign, hours, minutes] = spaced;
+    return parseRfc3339Time(`${date}T${time}${sign}${hours}:${minutes}`, 'UTC');
+  }
+  return parseRfc3339Time(trimmed.replace(' ', 'T'), 'UTC');
 }
 
 function eventTypeOf(fields: Readonly<Record<string, FieldValue>>): string | undefined {
@@ -170,7 +207,9 @@ export function parseWindowsEvent(
     ? readNested(value, label)
     : isRecord(value.winlog)
       ? readWinlogbeat(value, label)
-      : readFlat(value, label);
+      : isFluentBitRecord(value)
+        ? readFluentBit(value, label)
+        : readFlat(value, label);
   if (typeof record === 'string') return reject(record);
 
   if (record.times.length === 0) return reject('missing timestamp');

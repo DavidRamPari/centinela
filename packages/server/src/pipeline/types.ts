@@ -4,6 +4,7 @@
  */
 import type {
   Alert,
+  AlertRuleType,
   IngestAck,
   IngestSummary,
   Level,
@@ -143,7 +144,8 @@ export interface CheckpointStore {
 export interface AlertRuleInfo {
   id: string;
   title: string;
-  type: 'sigma' | 'correlation';
+  /** `system`: one of Centinela's monitors (S14), not a rule. */
+  type: AlertRuleType;
   level: Level;
   techniques: string[];
   tactics: string[];
