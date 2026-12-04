@@ -36,7 +36,8 @@ These detection rules are copied unchanged from the SigmaHQ repository and are l
 | `windows/registry/registry_set/` | `rules/windows/registry/registry_set/` | 206 | Sysmon event ID 13 |
 | `windows/sysmon/` | `rules/windows/sysmon/` | 6 | Sysmon's status, configuration and error events, blocked files (27, 28) and executables detected (29) |
 | `windows/wmi_event/` | `rules/windows/wmi_event/` | 3 | Sysmon event IDs 19, 20 and 21 |
-| **Total** | | **2,409** | |
+| `network/fortinet/fortigate/` | `rules/network/fortinet/fortigate/` | 7 | FortiGate event logs over syslog (`fortigate`, S16): configuration changes |
+| **Total** | | **2,416** | |
 
 Not included: `rules/windows/file/file_access/` and `rules/windows/file/file_rename/`, whose events come from an ETW provider that no shipper Centinela reads sends, and the PowerShell folders other than script blocks (`powershell_classic/`, `powershell_module/`), which Centinela does not read yet (`docs/decisions/S13.md`).
 

@@ -15,6 +15,8 @@ export const SOURCE_TYPES = [
   'apache_access',
   'sysmon',
   'windows_event',
+  'syslog',
+  'fortigate',
 ] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPES);
 export type SourceType = z.infer<typeof sourceTypeSchema>;

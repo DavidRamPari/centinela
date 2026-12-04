@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildEvent,
   MAX_LINE_LENGTH,
+  MAX_USER_LENGTH,
   normalizeIp,
   parsePort,
   sanitizeLine,
@@ -57,6 +59,30 @@ describe('sanitizeLine and truncate', () => {
     expect(truncate(text, 10)).toBe(`${'a'.repeat(9)}�`);
     expect(truncate('short', 10)).toBe('short');
   });
+
+  it('cuts a user name to what the index on events.user_name can hold (S16-R01)', () => {
+    // Three bytes of UTF-8 per character, the most a UTF-16 code unit can take.
+    const user = '€'.repeat(10_000);
+    const result = buildEvent({
+      ts: Date.UTC(2026, 9, 21),
+      source: 'syslog',
+      host: 'h',
+      logsources: [],
+      category: 'authentication',
+      action: 'ssh_invalid_user',
+      outcome: 'failure',
+      user,
+      message: 'm',
+      fields: { 'other.name': user },
+    });
+    if (!result.ok) throw new Error('rejected');
+    expect(result.event.user).toBe(user.slice(0, MAX_USER_LENGTH));
+    expect(result.event.fields['user.name']).toBe(result.event.user);
+    // PostgreSQL refuses btree entries over 2,704 bytes.
+    expect(Buffer.byteLength(result.event.user ?? '')).toBeLessThanOrEqual(2000);
+    // Other fields keep the usual 8,192 characters.
+    expect(result.event.fields['other.name']).toHaveLength(8192);
+  });
 });
 
 describe('time helpers', () => {
@@ -108,11 +134,13 @@ describe('time helpers', () => {
 });
 
 describe('parser registry', () => {
-  it('registers the S1 parsers, the S5 sysmon parser and the S13 Windows event parser', () => {
+  it('registers the S1 parsers, sysmon (S5), windows_event (S13), syslog and fortigate (S16)', () => {
     expect([...createParserRegistry().keys()].sort()).toEqual([
       'apache_access',
+      'fortigate',
       'linux_auth',
       'nginx_access',
+      'syslog',
       'sysmon',
       'windows_event',
     ]);

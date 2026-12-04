@@ -2,7 +2,8 @@
  * Ingest orchestrator (ARCHITECTURE §2.3, §6.2, §6.3). Per batch of up to 1,000 lines:
  * parse → reject timestamps that cannot be stored or lie too far in the future → assign
  * UUIDv7 ids and ingestedAt →
- * store → hand to the reorder buffer → evaluate what the buffer releases (detect → upsert
+ * store, and reject the lines of the events the database refuses (S16-R09) → hand the
+ * stored ones to the reorder buffer → evaluate what the buffer releases (detect → upsert
  * alerts → publish). Events wait in the buffer until the horizon passes them, so several
  * machines sending at once are evaluated in the order things happened.
  *
@@ -52,24 +53,56 @@ export const HOST_NOT_ALLOWED_REASON = 'host not allowed for this token';
 export const MAX_HELD_ALERTS = 10_000;
 
 /**
- * SQLSTATE classes in which PostgreSQL refuses the data itself: data exception (22: an
- * invalid value, an untranslatable character), integrity constraint violation (23) and
- * program limit exceeded (54: a value too large for an index).
+ * SQLSTATE classes in which PostgreSQL refuses the data itself, with its name for each:
+ * data exception (22: an invalid value, an untranslatable character), integrity constraint
+ * violation (23) and program limit exceeded (54: a value too large for an index).
  */
-const DATA_ERROR_CLASSES: readonly string[] = ['22', '23', '54'];
+const DATA_ERROR_CLASSES: ReadonlyMap<string, string> = new Map([
+  ['22', 'data exception'],
+  ['23', 'integrity constraint violation'],
+  ['54', 'program limit exceeded'],
+]);
 
-/**
- * Whether a failed alert write is worth repeating with the same alerts: everything but
- * PostgreSQL refusing the data itself. A dropped connection, a pool timeout, a deadlock, a
- * read-only standby during a failover, a lock timeout or a refused password say nothing
- * about the alerts, which are written once the database is back (S11-R02).
- */
-export function isTransientWriteError(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return true;
+/** The SQLSTATE of an error PostgreSQL answered with; undefined for any other error. */
+function sqlStateOf(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
   const { code, severity } = err as { code?: unknown; severity?: unknown };
   const fromDatabase =
     typeof severity === 'string' && typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code);
-  return !fromDatabase || !DATA_ERROR_CLASSES.includes(code.slice(0, 2));
+  return fromDatabase ? code : undefined;
+}
+
+/**
+ * Whether a failed write is worth repeating with the same data: everything but PostgreSQL
+ * refusing the data itself. A dropped connection, a pool timeout, a deadlock, a read-only
+ * standby during a failover, a lock timeout or a refused password say nothing about the
+ * data, which is written once the database is back (S11-R02). Alert writes (S11) and event
+ * writes (S16-R09) decide with it.
+ */
+export function isTransientWriteError(err: unknown): boolean {
+  const code = sqlStateOf(err);
+  return code === undefined || !DATA_ERROR_CLASSES.has(code.slice(0, 2));
+}
+
+/**
+ * The reason a line is rejected with when the database refuses its event (S16-R09):
+ * PostgreSQL's name for the class of the error and its SQLSTATE. Never its message, which
+ * can quote the value it refuses, and that value is the sender's text.
+ */
+export function eventRefusedReason(err: unknown): string {
+  const code = sqlStateOf(err);
+  const name = code === undefined ? undefined : DATA_ERROR_CLASSES.get(code.slice(0, 2));
+  return name === undefined
+    ? 'refused by the database'
+    : `refused by the database: ${name} (SQLSTATE ${code})`;
+}
+
+/** What `onEventWriteError` hears when the database refused events of a batch. */
+export interface EventWriteFailure {
+  /** What the database answered for the first of them. */
+  error: unknown;
+  /** The rejected lines, with the reason each is reported with. */
+  refused: Array<{ line: number; reason: string }>;
 }
 
 /** What `onAlertWriteError` hears after a failed write. */
@@ -241,6 +274,13 @@ export interface OrchestratorOptions {
    * next write, in order; an ingest call whose events were stored does not fail for it.
    */
   onAlertWriteError?: (failure: AlertWriteFailure) => void;
+  /**
+   * Called when the database refused events of a batch for what they are (S16-R09). Their
+   * lines are rejected in the summary and the rest of the batch is stored; the server
+   * logs the error, which names the index or the constraint that refused them. If it
+   * throws, `onBackgroundError` hears that and the call goes on.
+   */
+  onEventWriteError?: (failure: EventWriteFailure) => void;
 }
 
 interface PendingLine {
@@ -436,55 +476,91 @@ export function createOrchestrator(
     const parser = parsers.get(ctx.source);
     const ingestedAt = now().toISOString();
     const receivedAt = ctx.receivedAt.getTime();
-    const items: Buffered[] = [];
+    /** The batch's rejected lines, in line order until the database adds its own. */
+    const rejected: Array<{ line: number; reason: string }> = [];
+    const parsed: Array<{ item: Buffered; line: number; eventTime: number }> = [];
     for (const { lineNumber, text } of batch) {
       if (!parser) {
-        reject(summary, lineNumber, 'unknown source');
+        rejected.push({ line: lineNumber, reason: 'unknown source' });
         continue;
       }
       let result;
       try {
         result = parser.parse(text, ctx);
       } catch {
-        reject(summary, lineNumber, 'parser error');
+        rejected.push({ line: lineNumber, reason: 'parser error' });
         continue;
       }
       if (!result.ok) {
-        reject(summary, lineNumber, result.reason);
+        rejected.push({ line: lineNumber, reason: result.reason });
         continue;
       }
       if (ctx.acceptsHost !== undefined && !ctx.acceptsHost(result.event.host)) {
-        reject(summary, lineNumber, HOST_NOT_ALLOWED_REASON);
+        rejected.push({ line: lineNumber, reason: HOST_NOT_ALLOWED_REASON });
         continue;
       }
       const eventTime = Date.parse(result.event.ts);
       if (Number.isNaN(eventTime) || eventTime < MIN_EVENT_TIME_MS) {
-        reject(summary, lineNumber, INVALID_TIMESTAMP_REASON);
+        rejected.push({ line: lineNumber, reason: INVALID_TIMESTAMP_REASON });
         continue;
       }
       if (eventTime - receivedAt > maxFutureSkewMs) {
-        reject(summary, lineNumber, FUTURE_TIMESTAMP_REASON);
+        rejected.push({ line: lineNumber, reason: FUTURE_TIMESTAMP_REASON });
         continue;
       }
       const event: NormalizedEvent = { ...result.event, id: newId(), ingestedAt };
       // An event cannot have happened after it was received: detection never runs on a
       // time ahead of the server's clock, whatever the log line claims.
-      items.push({ event, time: Math.min(eventTime, receivedAt), call: state.call });
+      const item = { event, time: Math.min(eventTime, receivedAt), call: state.call };
+      parsed.push({ item, line: lineNumber, eventTime });
+    }
+
+    let kept = parsed;
+    if (parsed.length > 0) {
+      // Array.prototype.sort is stable, so equal timestamps keep their line order.
+      const stored = [...parsed].sort((a, b) => a.item.time - b.item.time);
+      const refused = await eventStore.insertMany(
+        stored.map(({ item }) => item.event),
+        { streamId: state.streamId },
+      );
+      if (refused !== undefined && refused.length > 0) {
+        // The database refuses these events for what they are, and would refuse them
+        // again: their lines are rejected and the rest of the batch goes on (S16-R09).
+        // They are not stored, so nothing below, and no restart, ever evaluates them.
+        const reasons = new Map(refused.map(({ id, error }) => [id, eventRefusedReason(error)]));
+        const lines: EventWriteFailure['refused'] = [];
+        kept = [];
+        for (const entry of parsed) {
+          const reason = reasons.get(entry.item.event.id);
+          if (reason === undefined) kept.push(entry);
+          else lines.push({ line: entry.line, reason });
+        }
+        rejected.push(...lines);
+        rejected.sort((a, b) => a.line - b.line);
+        // Telling of it never fails the call. The rest of the batch is stored by now: a
+        // call that failed here would leave those events stored and never evaluated.
+        try {
+          options.onEventWriteError?.({ error: refused[0]?.error, refused: lines });
+        } catch (err) {
+          options.onBackgroundError?.(err);
+        }
+      }
+    }
+    for (const { line, reason } of rejected) reject(summary, line, reason);
+    if (kept.length === 0) return;
+
+    summary.accepted += kept.length;
+    for (const { item, eventTime } of kept) {
+      if (state.newest === undefined || item.time > state.newest) state.newest = item.time;
       if (state.newestEventTime === undefined || eventTime > state.newestEventTime) {
         state.newestEventTime = eventTime;
       }
     }
-    if (items.length === 0) return;
 
-    // Array.prototype.sort is stable, so equal timestamps keep their line order.
-    const stored = [...items].sort((a, b) => a.time - b.time).map((item) => item.event);
-    await eventStore.insertMany(stored, { streamId: state.streamId });
-    summary.accepted += items.length;
-    for (const item of items) {
-      if (state.newest === undefined || item.time > state.newest) state.newest = item.time;
-    }
-
-    const late = await admit(items, summary);
+    const late = await admit(
+      kept.map(({ item }) => item),
+      summary,
+    );
     summary.late += late.length;
   }
 
