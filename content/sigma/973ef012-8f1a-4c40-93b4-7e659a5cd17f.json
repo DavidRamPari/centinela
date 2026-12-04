@@ -1,0 +1,117 @@
+{
+  "rule": {
+    "id": "973ef012-8f1a-4c40-93b4-7e659a5cd17f",
+    "title": "Periodic Backup For System Registry Hives Enabled",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_enable_periodic_backup.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_enable_periodic_backup.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1113"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso estableció el valor de registro EnablePeriodicBackup en 1, lo que reactiva la copia periódica de los hives del sistema en C:\\Windows\\System32\\config\\RegBack.",
+      "what_it_detects": "Eventos registry_set en los que TargetObject termina en \\Control\\Session Manager\\Configuration Manager\\EnablePeriodicBackup y Details es 'DWORD (0x00000001)'. Desde Windows 10 versión 1803 este comportamiento viene desactivado por defecto.",
+      "why_it_matters": "Al reiniciar, Windows copia hives como SAM, SYSTEM y SECURITY a RegBack y crea la tarea RegIdleBackup. Esas copias pueden servir para recolectar credenciales o secretos fuera de línea. La regla lo clasifica como recolección (táctica collection, etiqueta T1113).",
+      "triage_steps": [
+        "Revisar Image y User del evento: identificar qué proceso y qué cuenta modificó el valor (reg.exe, powershell.exe, regedit.exe o un binario poco común).",
+        "Buscar el proceso padre y la CommandLine en los eventos de creación de procesos del mismo host dentro de +/- 15 minutos.",
+        "Confirmar si existe un cambio aprobado o una GPO/herramienta de gestión que habilite RegBack en el host.",
+        "Comprobar si se creó o ejecutó la tarea programada RegIdleBackup y si hay archivos recientes en C:\\Windows\\System32\\config\\RegBack.",
+        "Buscar accesos, copias o compresión de archivos de RegBack (SAM, SYSTEM, SECURITY) y transferencias de red salientes posteriores.",
+        "Revisar alertas previas del mismo host y usuario, en especial volcado de credenciales, shadow copies o movimiento lateral."
+      ],
+      "false_positives": [
+        "Administradores que habilitan RegBack de forma legítima para recuperación del sistema.",
+        "Scripts de hardening, imágenes de sistema o GPO corporativas que reactivan la copia del registro.",
+        "Herramientas de soporte o respaldo de terceros que configuran este valor."
+      ],
+      "response_steps": [
+        "Verificar con el responsable del host o el equipo de TI si el cambio fue autorizado.",
+        "Si no está autorizado, aislar el endpoint y preservar los archivos de RegBack y la evidencia del proceso antes de modificarlos.",
+        "Restablecer EnablePeriodicBackup a 0, deshabilitar la tarea RegIdleBackup si no se requiere y eliminar las copias tras preservarlas.",
+        "Si hay indicios de acceso a los hives, rotar credenciales locales y de servicio del host y buscar su uso en otros sistemas."
+      ],
+      "severity_rationale": "Media: el cambio puede tener motivos administrativos legítimos, pero expone copias de hives sensibles y no es habitual en equipos modernos."
+    },
+    "en": {
+      "summary": "A process set the EnablePeriodicBackup registry value to 1, re-enabling periodic backup of system hives to C:\\Windows\\System32\\config\\RegBack.",
+      "what_it_detects": "registry_set events where TargetObject ends with \\Control\\Session Manager\\Configuration Manager\\EnablePeriodicBackup and Details is 'DWORD (0x00000001)'. This behavior has been disabled by default since Windows 10 version 1803.",
+      "why_it_matters": "On restart Windows copies hives such as SAM, SYSTEM and SECURITY to RegBack and creates the RegIdleBackup task. Those copies can be harvested for offline credential or secret extraction. The rule tags this as collection (T1113).",
+      "triage_steps": [
+        "Review Image and User in the event: which process and account changed the value (reg.exe, powershell.exe, regedit.exe or an unusual binary).",
+        "Find the parent process and CommandLine in process creation events on the same host within +/- 15 minutes.",
+        "Check for an approved change, GPO or management tool that enables RegBack on this host.",
+        "Check whether the RegIdleBackup scheduled task was created or ran and whether recent files exist in C:\\Windows\\System32\\config\\RegBack.",
+        "Look for reads, copies or archiving of RegBack files (SAM, SYSTEM, SECURITY) and subsequent outbound transfers.",
+        "Review earlier alerts for the same host and user, especially credential dumping, shadow copies or lateral movement."
+      ],
+      "false_positives": [
+        "Administrators legitimately enabling RegBack for system recovery.",
+        "Hardening scripts, system images or corporate GPOs that re-enable registry backup.",
+        "Third-party support or backup tools that set this value."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or IT team whether the change was authorized.",
+        "If unauthorized, isolate the endpoint and preserve the RegBack files and process evidence before changing anything.",
+        "Reset EnablePeriodicBackup to 0, disable RegIdleBackup if not needed, and remove the copies after preservation.",
+        "If hives were accessed, rotate local and service credentials for the host and hunt for their use elsewhere."
+      ],
+      "severity_rationale": "Medium: the change can be legitimate administration, but it exposes copies of sensitive hives and is uncommon on modern systems."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe enables periodic registry backup",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Configuration Manager\\EnablePeriodicBackup",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Value set back to 0 (disabling backup) does not match Details",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Configuration Manager\\EnablePeriodicBackup",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "Different value under Configuration Manager",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Configuration Manager\\BackupCount",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

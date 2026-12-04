@@ -1,0 +1,114 @@
+{
+  "rule": {
+    "id": "828af599-4c53-4ed2-ba4a-a9f835c434ea",
+    "title": "Fax Service DLL Search Order Hijack",
+    "level": "high",
+    "status": "test",
+    "author": "NVISO",
+    "path": "windows/image_load/image_load_side_load_ualapi.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_ualapi.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El servicio de Fax de Windows (fxssvc.exe) cargó una DLL llamada ualapi.dll desde una ruta fuera de C:\\Windows\\WinSxS\\. Windows normalmente no incluye esa DLL, así que una copia cargada probablemente fue colocada para ejecutar código como SYSTEM.",
+      "what_it_detects": "Eventos de carga de imagen donde Image termina en \\fxssvc.exe e ImageLoaded termina en ualapi.dll, excluyendo cargas desde C:\\Windows\\WinSxS\\.",
+      "why_it_matters": "Es secuestro del orden de búsqueda de DLL (T1574.001). El servicio de Fax busca una ualapi.dll inexistente, así que cualquier copia en su ruta de búsqueda, normalmente System32, se ejecuta como SYSTEM. Sirve para persistencia y escalamiento de privilegios.",
+      "triage_steps": [
+        "Registre la ruta completa de ImageLoaded, su hash, estado de firma y fecha de creación; compárelos con binarios de Microsoft e inteligencia de amenazas.",
+        "Identifique qué proceso y usuario escribió ualapi.dll (eventos de creación de archivos) y revise ese árbol de procesos.",
+        "Verifique quién inició o reconfiguró el servicio de Fax: eventos de servicios, sc.exe o net start fax en CommandLine dentro de +/- 15 minutos.",
+        "Revise procesos hijos, conexiones de red y archivos nuevos de fxssvc.exe después de la carga.",
+        "Busque el mismo hash o ruta de ualapi.dll en otros endpoints y alertas previas del mismo host y usuario.",
+        "Confirme si el host necesita legítimamente el servicio de Fax."
+      ],
+      "false_positives": [
+        "La regla no espera ninguno; Windows no incluye ualapi.dll fuera de WinSxS.",
+        "Software de fax o impresión de terceros poco común que instale una ualapi.dll legítima; verifique la firma del proveedor y el registro de instalación."
+      ],
+      "response_steps": [
+        "Verifique que la DLL no está autorizada: sin firma o de editor desconocido, escrita recientemente por un proceso que no es instalador.",
+        "Aísle el endpoint y detenga el servicio de Fax; recolecte la DLL y la memoria para análisis antes de eliminarla.",
+        "Elimine la DLL maliciosa y cualquier persistencia relacionada, restablezca credenciales usadas en el host y busque el hash en toda la flota.",
+        "Deshabilite el servicio de Fax donde no se necesite y restaure el host a un estado confiable si se confirma compromiso como SYSTEM."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque un secuestro exitoso otorga ejecución como SYSTEM y persistencia, y las coincidencias legítimas son muy improbables."
+    },
+    "en": {
+      "summary": "The Windows Fax service (fxssvc.exe) loaded a DLL named ualapi.dll from a path outside C:\\Windows\\WinSxS\\. Windows normally ships no such DLL, so a loaded copy is likely planted to run code as SYSTEM.",
+      "what_it_detects": "Image load events where Image ends with \\fxssvc.exe and ImageLoaded ends with ualapi.dll, excluding loads from C:\\Windows\\WinSxS\\.",
+      "why_it_matters": "This is DLL search order hijacking (T1574.001). The Fax service looks for a missing ualapi.dll, so any copy placed in its search path, usually System32, runs as SYSTEM. Attackers use it for persistence and privilege escalation.",
+      "triage_steps": [
+        "Record the full ImageLoaded path, its hash, signature status and file creation time; compare against known Microsoft binaries and threat intelligence.",
+        "Find which process and user wrote ualapi.dll (file creation events) and pivot to that process tree.",
+        "Check who started or reconfigured the Fax service: service control events, sc.exe or net start fax in CommandLine within +/- 15 minutes.",
+        "Review child processes, network connections and new files from fxssvc.exe after the load.",
+        "Search other endpoints for the same ualapi.dll hash or path, and earlier alerts for the same host and user.",
+        "Confirm whether the host has a legitimate need for the Fax service."
+      ],
+      "false_positives": [
+        "Rule lists none expected; Windows ships no ualapi.dll outside WinSxS.",
+        "Rare third-party fax or print software that installs a genuine ualapi.dll; verify the vendor signature and install record."
+      ],
+      "response_steps": [
+        "Verify the DLL is unauthorized: unsigned or unknown publisher, recent write by a non-installer process.",
+        "Isolate the endpoint and stop the Fax service; collect the DLL and memory for analysis before removal.",
+        "Remove the malicious DLL and any related persistence, reset credentials used on the host, and hunt for the hash across the fleet.",
+        "Disable the Fax service where not needed and restore the host from a known-good state if SYSTEM compromise is confirmed."
+      ],
+      "severity_rationale": "High fits because a successful hijack gives SYSTEM code execution and persistence, and legitimate matches are very unlikely."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "fxssvc.exe loads a planted ualapi.dll from System32",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\fxssvc.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\ualapi.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "fxssvc.exe loads ualapi.dll from WinSxS (filtered)",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\fxssvc.exe",
+          "ImageLoaded": "C:\\Windows\\WinSxS\\amd64_microsoft-windows-fax-service_31bf3856ad364e35_10.0.19041.1_none_abc\\ualapi.dll",
+          "Signed": "true",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Fax service loads a normal system DLL, not ualapi.dll",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\fxssvc.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\fxsapi.dll",
+          "Signed": "true",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

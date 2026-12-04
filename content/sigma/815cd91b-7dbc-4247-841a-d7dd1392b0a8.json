@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "815cd91b-7dbc-4247-841a-d7dd1392b0a8",
+    "title": "Sysmon Configuration Error",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/sysmon/sysmon_config_modification_error.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/sysmon/sysmon_config_modification_error.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1564"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Sysmon registró un error (evento ID 255) indicando que no pudo abrir la configuración de su servicio o conectarse a su driver para actualizarla. Alguien podría estar manipulando Sysmon para dejar de generar registros.",
+      "what_it_detects": "Eventos de error de Sysmon cuyo campo Description contiene 'Failed to open service configuration with error' o 'Failed to connect to the driver to update configuration'. Se excluyen variantes benignas conocidas: mensajes de 'media is write protected' (inglés y francés) y los códigos de error 19 y 93.",
+      "why_it_matters": "Los atacantes desactivan o alteran Sysmon (editando su configuración en el registro, descargando el driver SysmonDrv o cambiando su altitude) para que sus acciones posteriores no queden registradas. Corresponde a ATT&CK T1564 (Hide Artifacts) y se relaciona con T1562.001. Sin telemetría de Sysmon el SOC queda ciego en ese equipo.",
+      "triage_steps": [
+        "Lea el Description completo, anote el código de error y el host, y confirme si siguen llegando eventos de Sysmon después de la alerta.",
+        "En el mismo host, +/- 15 minutos, busque ejecución de fltmc.exe (unload SysmonDrv), sysmon.exe -c o -u, y reg.exe o PowerShell modificando claves de Sysmon o SysmonDrv.",
+        "Revise eventos de registro en HKLM\\SYSTEM\\CurrentControlSet\\Services\\SysmonDrv\\Parameters (Rules, Options) y el valor Altitude del driver.",
+        "Identifique el usuario y el proceso padre de esas acciones y si la cuenta pertenece a un administrador autorizado.",
+        "Consulte con TI si había una actualización, reinstalación o despliegue de configuración de Sysmon (GPO, SCCM, Intune) programado.",
+        "Revise alertas previas del host y del usuario, en especial acceso a credenciales, movimiento lateral u otra evasión de defensas."
+      ],
+      "false_positives": [
+        "Acción administrativa legítima, como actualización, desinstalación o cambio de configuración de Sysmon por TI.",
+        "Scripts de despliegue que coinciden con un reinicio del servicio o del equipo y generan errores transitorios.",
+        "Productos EDR o de endpoint que bloquean el acceso al driver durante actualizaciones."
+      ],
+      "response_steps": [
+        "Verifique el estado de Sysmon con 'sc query sysmon64', 'sc query SysmonDrv' y 'fltmc', y compare el hash de la configuración con la línea base aprobada.",
+        "Si la manipulación no está autorizada, aísle el endpoint y preserve memoria, hives del registro y logs de eventos.",
+        "Restaure la configuración y el driver aprobados de Sysmon y confirme que los eventos vuelven a llegar a Centinela.",
+        "Investigue el periodo sin registros con otra telemetría (EDR, log Security, red) y restablezca credenciales de la cuenta involucrada si está comprometida."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los fallos de configuración de Sysmon sin explicación suelen indicar un intento deliberado de cegar el monitoreo, y las variantes benignas conocidas ya están filtradas."
+    },
+    "en": {
+      "summary": "Sysmon logged an error (event ID 255) saying it could not open its service configuration or could not reach its driver to update the configuration. Someone may be tampering with Sysmon to blind logging.",
+      "what_it_detects": "Sysmon error events whose Description contains 'Failed to open service configuration with error' or 'Failed to connect to the driver to update configuration'. Known benign variants are excluded: 'media is write protected' messages (English and French) and error codes 19 and 93.",
+      "why_it_matters": "Attackers disable or alter Sysmon (by editing its registry configuration, unloading the SysmonDrv driver or changing its altitude) so their later actions go unlogged. This maps to ATT&CK T1564 (Hide Artifacts) and relates to impairing defenses (T1562.001). Losing Sysmon telemetry blinds the SOC on that host.",
+      "triage_steps": [
+        "Read the full Description, note the error code and the host, and confirm whether Sysmon events keep arriving after the alert time.",
+        "On the same host within +/- 15 minutes, look for process creation of fltmc.exe (unload SysmonDrv), sysmon.exe -c or -u, reg.exe or PowerShell touching SysmonDrv or Sysmon service keys.",
+        "Check registry events for changes under HKLM\\SYSTEM\\CurrentControlSet\\Services\\SysmonDrv\\Parameters (Rules, Options) and the driver Altitude value.",
+        "Identify the user and parent process behind those actions and whether the account is an authorized administrator.",
+        "Ask IT whether a Sysmon upgrade, reinstall or configuration push (GPO, SCCM, Intune) was scheduled for this host.",
+        "Review earlier alerts for the host and user, especially credential access, lateral movement or other defense evasion."
+      ],
+      "false_positives": [
+        "Legitimate administrative action such as a Sysmon upgrade, uninstall or configuration update by IT.",
+        "Configuration deployment scripts racing with a service restart or reboot, producing transient errors.",
+        "Endpoint or EDR products that interfere with driver access during updates."
+      ],
+      "response_steps": [
+        "Verify Sysmon state with 'sc query sysmon64', 'sc query SysmonDrv' and 'fltmc' and compare the configuration hash with the approved baseline.",
+        "If tampering is unauthorized, isolate the endpoint and preserve memory, registry hives and event logs.",
+        "Restore the approved Sysmon configuration and driver, then confirm events flow again to Centinela.",
+        "Investigate the gap period with other telemetry (EDR, Security log, network) and reset credentials of the involved account if compromised."
+      ],
+      "severity_rationale": "High fits because unexplained Sysmon configuration failures often indicate deliberate attempts to blind monitoring, and the known benign error variants are already filtered."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon cannot open its service configuration with access denied (error 5), as seen after registry tampering.",
+        "event": {
+          "EventID": 255,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2025-10-25 14:03:12.418",
+          "ID": "DriverCommunication",
+          "Description": "Failed to open service configuration with error 5 - Last error: Access is denied."
+        }
+      },
+      {
+        "description": "Sysmon cannot reach its driver to update configuration, consistent with SysmonDrv being unloaded.",
+        "event": {
+          "EventID": 255,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2025-10-25 14:05:47.102",
+          "ID": "DriverCommunication",
+          "Description": "Failed to connect to the driver to update configuration - Last error: The system cannot find the file specified."
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Known benign write-protected media error, excluded by filter_generic_english and filter_by_errorcode.",
+        "event": {
+          "EventID": 255,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "UtcTime": "2025-10-25 09:12:03.551",
+          "ID": "DriverCommunication",
+          "Description": "Failed to open service configuration with error 19 - Last error: The media is write protected."
+        }
+      },
+      {
+        "description": "Benign error code 93 excluded by filter_by_errorcode.",
+        "event": {
+          "EventID": 255,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "SRV-FS-03.andes.example.com",
+          "UtcTime": "2025-10-25 11:40:29.007",
+          "ID": "DriverCommunication",
+          "Description": "Failed to open service configuration with error 93 - Last error: The operation completed successfully."
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

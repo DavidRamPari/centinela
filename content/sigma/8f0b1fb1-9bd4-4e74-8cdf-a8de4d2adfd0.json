@@ -1,0 +1,122 @@
+{
+  "rule": {
+    "id": "8f0b1fb1-9bd4-4e74-8cdf-a8de4d2adfd0",
+    "title": "Unusual File Deletion by Dns.exe",
+    "level": "high",
+    "status": "test",
+    "author": "Tim Rauch (Nextron Systems), Elastic (idea)",
+    "path": "windows/file/file_delete/file_delete_win_unusual_deletion_by_dns_exe.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_delete/file_delete_win_unusual_deletion_by_dns_exe.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1133"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso del servidor DNS de Windows (dns.exe) eliminó un archivo distinto de su log de depuración dns.log. Un servidor DNS rara vez elimina otros archivos, así que esto puede indicar que alguien explotó el servicio DNS.",
+      "what_it_detects": "Eventos de eliminación de archivos (file_delete de Sysmon) donde Image termina en \\dns.exe y TargetFilename no termina en \\dns.log.",
+      "why_it_matters": "Los servidores DNS suelen correr en controladores de dominio. La regla cita CVE-2020-1350 (SigRed), una vulnerabilidad de ejecución remota de código en el servicio DNS. Eliminar archivos puede ocultar payloads o alterar el sistema tras la explotación (T1133, External Remote Services).",
+      "triage_steps": [
+        "Revise TargetFilename: ruta, extensión y carpeta. Ejecutables, scripts o DLL en Temp, ProgramData o perfiles de usuario son más sospechosos que archivos de zona o configuración DNS.",
+        "Confirme que Image sea C:\\Windows\\System32\\dns.exe y valide su hash y su firma. Averigüe si el host es un controlador de dominio.",
+        "En el mismo host, +/- 15 minutos, busque procesos hijos de dns.exe, creación o modificación de archivos por dns.exe y servicios o tareas programadas nuevas.",
+        "Revise si dns.exe falló o se reinició (logs DNS Server y System) y si hubo respuestas DNS grandes o malformadas cerca de la hora de la alerta.",
+        "Verifique el nivel de parches del servidor DNS, incluida la corrección de CVE-2020-1350 o el workaround TcpReceivePacketSize.",
+        "Busque alertas previas del mismo host y conexiones salientes de dns.exe hacia IP inusuales."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno conocido. Causas posibles: un administrador que elimina archivos de zona o de respaldo desde la consola DNS, o un log de depuración DNS configurado con otro nombre que no sea dns.log."
+      ],
+      "response_steps": [
+        "Confirme con los administradores de DNS si hubo cambios legítimos de zonas, logging o configuración.",
+        "Si no puede explicar la eliminación, preserve evidencia de memoria y disco y luego aísle el servidor. Coordine con el equipo de identidad si es un controlador de dominio.",
+        "Aplique los parches del servicio DNS, busque persistencia y robo de credenciales y restaure desde respaldo los archivos eliminados si hace falta.",
+        "Restablezca las credenciales privilegiadas si el controlador de dominio pudo estar comprometido y siga monitoreando la actividad de archivos de dns.exe."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque es raro que dns.exe elimine otros archivos y podría indicar ejecución de código en un controlador de dominio."
+    },
+    "en": {
+      "summary": "The Windows DNS Server process (dns.exe) deleted a file other than its own debug log dns.log. DNS servers rarely delete other files, so this can point to exploitation of the DNS service.",
+      "what_it_detects": "File deletion events (Sysmon file_delete) where Image ends with \\dns.exe and TargetFilename does not end with \\dns.log.",
+      "why_it_matters": "DNS servers often run on domain controllers. The rule cites CVE-2020-1350 (SigRed), a remote code execution flaw in the DNS service. Deleting files can hide payloads or tamper with the system after exploitation (T1133, External Remote Services).",
+      "triage_steps": [
+        "Review TargetFilename: path, extension and folder. Executables, scripts or DLLs in Temp, ProgramData or user folders are more suspicious than DNS zone or config files.",
+        "Confirm Image is C:\\Windows\\System32\\dns.exe and check its hash and signature. Find out if the host is a domain controller.",
+        "On the same host within +/- 15 minutes, look for child processes of dns.exe, file creation or modification by dns.exe, and new services or scheduled tasks.",
+        "Check if dns.exe crashed or restarted (DNS Server and System event logs) and whether there were large or malformed DNS responses near the alert time.",
+        "Confirm the DNS Server patch level, including the CVE-2020-1350 fix or the TcpReceivePacketSize workaround.",
+        "Look for earlier alerts for the same host and for outbound connections from dns.exe to unusual IPs."
+      ],
+      "false_positives": [
+        "The rule lists none known. Possible causes: an administrator removing zone or backup files through DNS management, or DNS debug logging set to a file name other than dns.log."
+      ],
+      "response_steps": [
+        "Check with DNS administrators whether there was legitimate zone, logging or configuration work.",
+        "If you can't explain the deletion, preserve memory and disk evidence, then isolate the server. Plan this with the identity team if the host is a domain controller.",
+        "Patch the DNS service, look for persistence and credential theft, and restore the deleted files from backup if needed.",
+        "Reset privileged credentials if the domain controller may be compromised, and keep monitoring dns.exe file activity."
+      ],
+      "severity_rationale": "High fits because dns.exe deleting other files is rare and could mean code execution on a domain controller."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "dns.exe deletes a DLL dropped in the Windows Temp folder on a domain controller",
+        "event": {
+          "EventID": 23,
+          "Computer": "DC-01.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 2148,
+          "Image": "C:\\Windows\\System32\\dns.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\svcupd.dll",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      {
+        "description": "dns.exe deletes a script from ProgramData",
+        "event": {
+          "EventID": 26,
+          "Computer": "DNS-02.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 1876,
+          "Image": "C:\\Windows\\System32\\dns.exe",
+          "TargetFilename": "C:\\ProgramData\\cache\\run.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "dns.exe rotates and deletes its own debug log dns.log (excluded by the filter)",
+        "event": {
+          "EventID": 23,
+          "Computer": "DC-01.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 2148,
+          "Image": "C:\\Windows\\System32\\dns.exe",
+          "TargetFilename": "C:\\Windows\\System32\\dns\\dns.log"
+        }
+      },
+      {
+        "description": "An administrator deletes a DNS zone backup with explorer.exe, not dns.exe",
+        "event": {
+          "EventID": 23,
+          "Computer": "DC-01.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 5520,
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetFilename": "C:\\Windows\\System32\\dns\\backup\\example.com.dns"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

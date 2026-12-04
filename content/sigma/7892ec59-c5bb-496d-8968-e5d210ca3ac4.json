@@ -1,0 +1,122 @@
+{
+  "rule": {
+    "id": "7892ec59-c5bb-496d-8968-e5d210ca3ac4",
+    "title": "DPAPI Backup Keys And Certificate Export Activity IOC",
+    "level": "high",
+    "status": "test",
+    "author": "Nounou Mbeiri, Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_susp_dpapi_backup_and_cert_export_ioc.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_susp_dpapi_backup_and_cert_export_ioc.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1552.004",
+      "T1555"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó un archivo cuyo nombre sigue el patrón que usan Mimikatz o DSInternals al exportar las claves de respaldo DPAPI del dominio o sus certificados. Normalmente indica que alguien extrajo la clave maestra de respaldo DPAPI desde un controlador de dominio.",
+      "what_it_detects": "Eventos de creación de archivos donde TargetFilename contiene ntds_capi_, ntds_legacy_ o ntds_unknown_ y termina en .cer, .key, .pfx o .pvk. Herramientas como Mimikatz (lsadump::backupkeys /export) y DSInternals generan estos nombres.",
+      "why_it_matters": "La clave de respaldo DPAPI del dominio permite descifrar los secretos protegidos con DPAPI de cualquier usuario, como credenciales guardadas en el navegador, claves Wi-Fi y claves privadas (T1555, T1552.004). Microsoft no admite rotar esta clave, por lo que el robo tiene un impacto duradero.",
+      "triage_steps": [
+        "Registre el host, TargetFilename, Image, User y la hora. Indique si el equipo es un controlador de dominio o una estación de trabajo.",
+        "Revise el proceso creador (Image), su proceso padre y su línea de comandos. Busque mimikatz, cmdlets de DSInternals como Get-ADDBBackupKey o Get-LsaBackupKey, o binarios renombrados.",
+        "Busque en la misma carpeta otros archivos de la misma exportación, por ejemplo con el mismo GUID o con otras extensiones.",
+        "En los controladores de dominio, revise el evento 4662 sobre objetos BCKUPKEY y el acceso remoto LSARPC/BackupKey desde la misma cuenta u origen en +/- 15 minutos.",
+        "Verifique los inicios de sesión recientes del usuario (4624), su nivel de privilegios y las alertas previas del mismo host o cuenta.",
+        "Busque si los archivos se copiaron o exfiltraron poco después de crearse, por ejemplo por SMB, con herramientas de compresión o con cargas a la nube."
+      ],
+      "false_positives": [
+        "Poco probable. Las posibles excepciones son ejercicios autorizados de red team o pentest, y administradores que usan DSInternals en una auditoría DPAPI documentada o en un respaldo de recuperación. Confírmelo con el ticket de cambio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta y con los registros de cambios si la exportación estaba autorizada. Si no se demuestra, trátela como un compromiso del dominio.",
+        "Preserve los archivos, sus hashes y la telemetría de procesos. Aísle el host y deshabilite o restablezca las cuentas involucradas.",
+        "Investigue cómo se obtuvieron los privilegios de administrador de dominio y elimine las herramientas y la persistencia.",
+        "Siga la guía de Microsoft para una clave de respaldo DPAPI comprometida. Puede requerir una clave nueva, volver a cifrar los secretos de los usuarios y reemitir los certificados expuestos."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos nombres de archivo casi solo los generan herramientas de robo de credenciales, y la clave robada expone secretos de todo el dominio."
+    },
+    "en": {
+      "summary": "A file was created whose name follows the pattern Mimikatz or DSInternals uses when exporting domain DPAPI backup keys or their certificates. This usually means someone extracted the domain's DPAPI master backup key from a domain controller.",
+      "what_it_detects": "File creation events where TargetFilename contains ntds_capi_, ntds_legacy_ or ntds_unknown_ and ends in .cer, .key, .pfx or .pvk. These names come from tools such as Mimikatz (lsadump::backupkeys /export) and DSInternals.",
+      "why_it_matters": "The domain DPAPI backup key can decrypt any domain user's DPAPI-protected secrets, such as saved browser credentials, Wi-Fi keys and private keys (T1555, T1552.004). Microsoft does not support rotating this key, so theft has lasting impact.",
+      "triage_steps": [
+        "Record the host, TargetFilename, Image, User and timestamp. Note whether the host is a domain controller or a workstation.",
+        "Check the creating process (Image) and its parent and command line for mimikatz, DSInternals cmdlets such as Get-ADDBBackupKey or Get-LsaBackupKey, or renamed binaries.",
+        "Look for other files from the same export in that folder, such as matching GUIDs or other extensions.",
+        "On domain controllers, review event 4662 for BCKUPKEY objects and LSARPC/BackupKey remote access from the same account or source within +/- 15 minutes.",
+        "Check the user's recent logons (4624), privilege level and earlier alerts on the same host or account.",
+        "Look for exfiltration or copying of the files, such as SMB, archive tools or cloud uploads, from the host shortly after creation."
+      ],
+      "false_positives": [
+        "Unlikely. Possible exceptions are authorized red team or penetration tests, and administrators running DSInternals for a documented DPAPI audit or disaster-recovery backup. Confirm against a change ticket."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and the change records whether the export was authorized. Treat it as a domain compromise unless that is proven.",
+        "Preserve the files, their hashes and process telemetry. Isolate the host and disable or reset the accounts involved.",
+        "Investigate how domain admin rights were obtained, and remove the tooling and any persistence.",
+        "Follow Microsoft's guidance for a compromised DPAPI backup key. This may require a new key, re-encrypting user secrets and reissuing exposed certificates."
+      ],
+      "severity_rationale": "High fits because these file names almost only come from credential-theft tools, and the stolen key exposes secrets across the whole domain."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Mimikatz lsadump::backupkeys /export writing the CAPI private key as a .pvk file on a domain controller",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Users\\Public\\m64.exe",
+          "TargetFilename": "C:\\Users\\Public\\ntds_capi_0_3f2a9c1e-7b4d-4e21-9a6f-1c2d3e4f5a6b.keyx.rsa.pvk",
+          "User": "ANDES\\adm-jperez",
+          "ProcessId": 4120
+        }
+      },
+      {
+        "description": "DSInternals export of a legacy DPAPI backup key as a .key file",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Temp\\out\\ntds_legacy_b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e.key",
+          "User": "ANDES\\adm-jperez",
+          "ProcessId": 7744
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "File has the ntds_capi_ prefix but a .der extension, which is not in the rule's list",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Users\\Public\\m64.exe",
+          "TargetFilename": "C:\\Users\\Public\\ntds_capi_0_3f2a9c1e-7b4d-4e21-9a6f-1c2d3e4f5a6b.der",
+          "User": "ANDES\\adm-jperez",
+          "ProcessId": 4120
+        }
+      },
+      {
+        "description": "Legitimate certificate export whose name contains ntds but not any of the rule's prefixes",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\certutil.exe",
+          "TargetFilename": "C:\\Backup\\ntds_ldaps_cert_2024.pfx",
+          "User": "ANDES\\svc-pki",
+          "ProcessId": 3312
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

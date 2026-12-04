@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "48bfd177-7cf2-412b-ad77-baf923489e82",
+    "title": "Potentially Suspicious Volume Shadow Copy Vsstrace.dll Load",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/image_load/image_load_dll_vsstrace_susp_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_dll_vsstrace_susp_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1490"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado en una ruta poco común cargó vsstrace.dll, la biblioteca de trazas del Servicio de instantáneas de volumen (VSS). El malware y el ransomware cargan componentes de VSS directamente para enumerar o borrar instantáneas sin usar vssadmin.",
+      "what_it_detects": "Eventos de carga de imagen donde ImageLoaded termina en \\vsstrace.dll y el Image que la carga está fuera de las rutas excluidas: carpetas del sistema, Program Files, cachés de instaladores, la carpeta scratch de WinRE y un instalador temporal de Avira.",
+      "why_it_matters": "Borrar las instantáneas impide recuperar el sistema (ATT&CK T1490, Inhibit System Recovery). El ransomware suele hacerlo justo antes de cifrar. Herramientas como DeleteShadowCopies usan la API COM de VSS directamente para evadir detecciones por línea de comandos.",
+      "triage_steps": [
+        "Revise el Image, su firmante, su hash y su carpeta. Las rutas escribibles por el usuario, como AppData, Temp, Downloads, Public o ProgramData, son las más sospechosas.",
+        "Obtenga el proceso padre y la línea de comandos del Image. Identifique quién lo ejecutó y si forma parte de una instalación o actualización conocida.",
+        "Verifique si el mismo proceso también cargó vssapi.dll o vss_ps.dll. Son las reglas relacionadas y refuerzan la señal.",
+        "En el mismo host, +/- 15 minutos, busque borrado de instantáneas (eventos de VSS, 'vssadmin delete', 'wmic shadowcopy'), cambios con bcdedit o servicios detenidos.",
+        "Busque indicios de ransomware: renombrado masivo de archivos, notas de rescate, escritura intensa o manipulación de herramientas de seguridad.",
+        "Pivotee por el usuario y el hash: alertas previas, otros hosts que ejecutan el mismo binario y su reputación."
+      ],
+      "false_positives": [
+        "Herramientas de respaldo, imagen o disco instaladas fuera de Program Files, como versiones portables.",
+        "Instaladores o actualizadores que usan VSS y se ejecutan desde Temp o desde carpetas personalizadas.",
+        "Herramientas administrativas o forenses que enumeran instantáneas."
+      ],
+      "response_steps": [
+        "Si el binario es desconocido o no está firmado, aísle el host de inmediato. El borrado de instantáneas suele preceder al cifrado.",
+        "Recolecte el binario, la memoria y el árbol de procesos. Confirme si se borraron instantáneas (vssadmin list shadows).",
+        "Termine el proceso malicioso y elimine su persistencia. Restablezca las credenciales de las cuentas usadas en el host.",
+        "Restaure desde respaldos offline si hace falta. Si el binario es legítimo, agregue un filtro con la ruta exacta y el firmante."
+      ],
+      "severity_rationale": "Medium es adecuado porque cargar una DLL de VSS no es malicioso por sí solo, pero desde un binario poco común es un fuerte precursor de un impacto por ransomware."
+    },
+    "en": {
+      "summary": "A process running from an unusual location loaded vsstrace.dll, the Volume Shadow Copy Service tracing library. Malware and ransomware load VSS components directly so they can enumerate or delete shadow copies without calling vssadmin.",
+      "what_it_detects": "Image load events where ImageLoaded ends with \\vsstrace.dll and the loading Image is outside the excluded paths: Windows system folders, Program Files, installer caches, WinRE scratch and a known Avira temp installer.",
+      "why_it_matters": "Deleting shadow copies prevents system recovery (ATT&CK T1490, Inhibit System Recovery). Ransomware often does this right before encryption. Tools such as DeleteShadowCopies use the VSS COM API directly to avoid command-line detections.",
+      "triage_steps": [
+        "Review Image, its signer, hash and folder. User-writable paths such as AppData, Temp, Downloads, Public or ProgramData are the most suspicious.",
+        "Get the parent process and the command line of the Image. Check who launched it and whether it is part of a known install or update.",
+        "Check whether vssapi.dll or vss_ps.dll was also loaded by the same process. These are the related rules and strengthen the signal.",
+        "On the same host within +/- 15 minutes, look for shadow copy deletion (VSS event logs, 'vssadmin delete', 'wmic shadowcopy'), bcdedit changes, or service stops.",
+        "Look for signs of ransomware: mass file renames, ransom notes, high write volume, or security tool tampering.",
+        "Pivot on the user and the hash: earlier alerts, other hosts running the same binary, and its reputation."
+      ],
+      "false_positives": [
+        "Backup, imaging or disk tools installed outside Program Files, such as portable editions.",
+        "Software installers or updaters that use VSS and run from Temp or custom folders.",
+        "Admin or forensic tools that enumerate shadow copies."
+      ],
+      "response_steps": [
+        "If the binary is unknown or unsigned, isolate the host promptly. Shadow copy deletion often comes right before encryption.",
+        "Collect the binary, memory and process tree. Confirm whether any shadow copies were deleted (vssadmin list shadows).",
+        "Kill the malicious process and remove its persistence. Reset credentials for accounts used on the host.",
+        "Restore from offline backups if needed. If the binary is legitimate, add a filter for the exact path and signer."
+      ],
+      "severity_rationale": "Medium fits because a VSS DLL load alone is not malicious, but from an uncommon binary it is a strong precursor to ransomware impact."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in a user's Temp folder loads vsstrace.dll, consistent with direct VSS API shadow copy deletion.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\dsc.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\vsstrace.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "ProcessId": 6120
+        }
+      },
+      {
+        "description": "Executable dropped in C:\\ProgramData (not a Package Cache installer) loads vsstrace.dll.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\ProgramData\\svcupd\\update.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\vsstrace.dll",
+          "ProcessId": 4388
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Backup software under Program Files loads vsstrace.dll; excluded by filter_main_program_files.",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-BKP-01",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\Veeam\\Endpoint Backup\\Veeam.EndPoint.Service.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\vsstrace.dll",
+          "ProcessId": 2210
+        }
+      },
+      {
+        "description": "Suspicious Temp binary loads vssapi.dll, not vsstrace.dll, so the selection does not match.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\dsc.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\vssapi.dll",
+          "ProcessId": 6120
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "7021255e-5db3-4946-a8b9-0ba7a4644a69",
+    "title": "Potential Provisioning Registry Key Abuse For Binary Proxy Execution - REG",
+    "level": "high",
+    "status": "test",
+    "author": "Swachchhanda Shrawan Poudel",
+    "path": "windows/registry/registry_set/registry_set_provisioning_command_abuse.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_provisioning_command_abuse.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor en HKLM\\SOFTWARE\\Microsoft\\Provisioning\\Commands\\, la clave que lee Provlaunch.exe. Un atacante puede guardar ahí un comando y ejecutarlo después a través de ese binario firmado de Windows.",
+      "what_it_detects": "Eventos de modificación del registro cuyo TargetObject contiene \\SOFTWARE\\Microsoft\\Provisioning\\Commands\\. Provlaunch.exe puede ejecutar comandos guardados en subclaves de esa ruta, por ejemplo LicenseStore\\<GUID>\\<n>\\altitude y valores CommandLine.",
+      "why_it_matters": "Es ejecución indirecta mediante un binario del sistema (T1218). El payload corre como hijo de provlaunch.exe, un binario confiable de Microsoft, lo que ayuda a evadir listas de aplicaciones permitidas y detecciones basadas en procesos padre-hijo.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote la ruta completa de la subclave y la línea de comandos escrita en el valor CommandLine.",
+        "Identifique el proceso que escribió (Image) y el usuario. Si son reg.exe, powershell.exe, Office o intérpretes de scripts, es muy sospechoso.",
+        "Revise el proceso padre y el árbol de procesos del escritor en el mismo host +/- 15 minutos, incluida la CommandLine completa de reg.exe o PowerShell.",
+        "Busque en el mismo host ejecuciones de provlaunch.exe y procesos hijos de provlaunch.exe, como cmd.exe, powershell.exe o rundll32.exe.",
+        "Verifique si el comando guardado apunta a archivos en rutas con permisos de escritura para el usuario. Obtenga su hash y consúltelo en threat intel.",
+        "Busque alertas previas del host y del usuario, y si la misma clave aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Posibles paquetes de aprovisionamiento legítimos o herramientas de imagen OEM o MDM que escriben comandos de aprovisionamiento. Confirme el ticket de cambio y que quien escribe sea un proceso firmado del sistema."
+      ],
+      "response_steps": [
+        "Confirme la intención maliciosa a partir del proceso escritor, el comando guardado y la línea de tiempo.",
+        "Si es malicioso, aísle el endpoint y suspenda las cuentas o sesiones involucradas.",
+        "Exporte las subclaves de Provisioning\\Commands como evidencia y luego elimínelas junto con los archivos de payload referenciados.",
+        "Busque la misma clave y el mismo comando en toda la flota, restaure a un estado confiable y rote credenciales si hace falta."
+      ],
+      "severity_rationale": "Alta, porque escribir en esta clave poco usada no tiene una línea base benigna conocida y prepara la ejecución indirecta mediante un binario firmado."
+    },
+    "en": {
+      "summary": "A process wrote a value under HKLM\\SOFTWARE\\Microsoft\\Provisioning\\Commands\\, the key that Provlaunch.exe reads. Attackers can store a command there and later launch it through the signed Windows binary.",
+      "what_it_detects": "Registry set events whose TargetObject contains \\SOFTWARE\\Microsoft\\Provisioning\\Commands\\. Provlaunch.exe can run commands stored in subkeys of this key, for example LicenseStore\\<GUID>\\<n>\\altitude and CommandLine values.",
+      "why_it_matters": "This is system binary proxy execution (T1218). A payload runs as a child of the trusted Microsoft binary provlaunch.exe, which helps it slip past application allowlisting and parent-child process detections.",
+      "triage_steps": [
+        "Review TargetObject and Details: record the full subkey path and the command line written to the CommandLine value.",
+        "Identify the writing process (Image) and the user. reg.exe, powershell.exe or Office or script hosts writing here are highly suspicious.",
+        "Check the parent and process tree of the writer for the 15 minutes before and after, including the full CommandLine of reg.exe or PowerShell.",
+        "Search the same host for provlaunch.exe executions and for children of provlaunch.exe, such as cmd.exe, powershell.exe or rundll32.exe.",
+        "Check whether the stored command references files in user-writable paths. Hash those files and check them against threat intel.",
+        "Check earlier alerts for this host and user, and whether the same key appears on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Possibly legitimate provisioning packages or OEM or MDM imaging tools that write provisioning commands. Confirm the change ticket and that the writer is a signed system process."
+      ],
+      "response_steps": [
+        "Confirm malicious intent from the writer process, the stored command and the timeline.",
+        "If malicious, isolate the endpoint and suspend the involved accounts or sessions.",
+        "Export the Provisioning\\Commands subkeys as evidence, then delete them along with any referenced payload files.",
+        "Hunt across the fleet for the same key and command, then recover from a known-good state and reset credentials if needed."
+      ],
+      "severity_rationale": "High fits because writes to this rarely used key have no known benign baseline and set up proxy execution through a signed binary."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe writes a CommandLine value under the Provisioning\\Commands LicenseStore subkey",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Provisioning\\Commands\\LicenseStore\\1\\altitude\\CommandLine",
+          "Details": "C:\\Users\\Public\\update.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell creates a provisioning command entry",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Provisioning\\Commands\\LicenseStore\\2\\x\\CommandLine",
+          "Details": "cmd.exe /c calc.exe",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Write to a different Provisioning subkey that is not under Commands",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Provisioning\\Diagnostics\\AutoPilot\\CloudAssignedTenantDomain",
+          "Details": "example.com",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Unrelated Run key modification by an installer",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Example\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\ExampleAgent",
+          "Details": "C:\\Program Files\\Example\\agent.exe",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

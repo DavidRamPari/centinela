@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "614cf376-6651-47c4-9dcc-6b9527f749f4",
+    "title": "Suspicious Scheduled Task Update",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/security/win_security_susp_scheduled_task_update.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_scheduled_task_update.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1053.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó una tarea programada (Event ID 4702) y su nueva definición ejecuta un intérprete o LOLBin desde una ruta escribible por usuarios o de staging. Este patrón es típico de persistencia o escalamiento de privilegios mediante el secuestro de tareas.",
+      "what_it_detects": "Event ID 4702 de Security (tarea programada actualizada) cuyo TaskContentNew contiene una ruta sospechosa (Temp, AppData, Users\\Public, ProgramData, Downloads, Desktop, PerfLogs) y además un comando sospechoso (powershell, cmd /c, rundll32, regsvr32, mshta, certutil, bitsadmin, wscript, entre otros).",
+      "why_it_matters": "Modificar una tarea existente y confiable es una forma discreta de ejecutar código de manera programada, a menudo como SYSTEM, sin crear una tarea nueva (ATT&CK T1053.005, Scheduled Task). Sirve para persistencia, ejecución y escalamiento de privilegios.",
+      "triage_steps": [
+        "Revise TaskName y el XML completo de TaskContentNew: Command, Arguments, el principal de ejecución (UserId/RunLevel) y los triggers.",
+        "Identifique quién hizo el cambio con SubjectUserName, SubjectDomainName y SubjectLogonId; correlacione con el evento 4624 para obtener tipo de logon e IP de origen.",
+        "Compare con la definición anterior de la tarea (un 4698/4702 previo o un export de referencia) para ver qué acción cambió.",
+        "Verifique si el archivo referenciado en la ruta escribible existe; obtenga hash, firmante y fecha de creación, y revise su contenido.",
+        "Revise la creación de procesos en el host en +/- 15 minutos: schtasks.exe, powershell o herramientas de administración remota que hicieron el cambio.",
+        "Busque el mismo TaskName, comando o hash en otros hosts, y alertas previas del mismo usuario o equipo."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos; valide cada caso contra registros de cambios.",
+        "Scripts de mantenimiento de TI guardados en C:\\ProgramData o C:\\Temp y lanzados con powershell o cmd.",
+        "Actualizadores o agentes instalados por usuario en AppData que actualizan sus propias tareas."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la tarea o el ticket de cambio si la modificación estaba autorizada.",
+        "Si es maliciosa, deshabilite la tarea (sin borrarla aún), exporte su XML y preserve el payload referenciado para análisis.",
+        "Aísle el host si el payload se ejecutó o hay otra actividad sospechosa; restablezca las credenciales de la cuenta SubjectUserName.",
+        "Elimine la acción y el archivo maliciosos, restaure la definición original y busque los mismos indicadores en otros endpoints."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque modificar una tarea para ejecutar un intérprete o LOLBin desde una ruta escribible rara vez es legítimo y otorga ejecución programada, a menudo privilegiada."
+    },
+    "en": {
+      "summary": "A scheduled task was modified (Event ID 4702), and its new definition runs a script interpreter or LOLBin from a user-writable or staging path. This pattern is typical of persistence or privilege escalation through task hijacking.",
+      "what_it_detects": "Security Event ID 4702 (scheduled task updated) where TaskContentNew contains both a suspicious path (Temp, AppData, Users\\Public, ProgramData, Downloads, Desktop, PerfLogs) and a suspicious command (powershell, cmd /c, rundll32, regsvr32, mshta, certutil, bitsadmin, wscript and others).",
+      "why_it_matters": "Changing an existing, trusted task is a quiet way to get code run on a schedule, often as SYSTEM, without creating a new task name (ATT&CK T1053.005, Scheduled Task). It supports persistence, execution and privilege escalation.",
+      "triage_steps": [
+        "Read TaskName and the full TaskContentNew XML: note Command, Arguments, the RunAs principal (UserId/RunLevel) and the triggers.",
+        "Identify who made the change from SubjectUserName, SubjectDomainName and SubjectLogonId; correlate with the 4624 logon to find the logon type and source IP.",
+        "Compare with the previous task definition (an earlier 4698/4702 or a baseline export) to see exactly which action changed.",
+        "Check whether the referenced file in the writable path exists; collect its hash, signer and creation time, and review its contents.",
+        "Review process creation on the host within +/- 15 minutes for schtasks.exe, powershell or remote management tools that made the update.",
+        "Search for the same TaskName, command or file hash across other hosts and for earlier alerts on this user or host."
+      ],
+      "false_positives": [
+        "The rule lists none known; validate any case against change records.",
+        "Admin or IT maintenance scripts stored in C:\\ProgramData or C:\\Temp and launched through powershell or cmd.",
+        "Software updaters or agents installed per user under AppData that refresh their own tasks."
+      ],
+      "response_steps": [
+        "Confirm with the task owner or change ticket whether the update was authorized.",
+        "If malicious, disable the task (do not delete yet), export its XML and preserve the referenced payload for analysis.",
+        "Isolate the host if the payload executed or other suspicious activity appears; reset credentials of the SubjectUserName account.",
+        "Remove the malicious action and file, restore the original task definition, and hunt for the same indicators on other endpoints."
+      ],
+      "severity_rationale": "High fits because modifying a task to run an interpreter or LOLBin from a writable path rarely happens legitimately and gives scheduled, often privileged, code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Existing task updated to run hidden PowerShell script from the user's AppData\\Roaming folder.",
+        "event": {
+          "EventID": 4702,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "TaskName": "\\Microsoft\\Windows\\UpdateOrchestrator\\SyncHelper",
+          "TaskContentNew": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Actions Context=\"Author\"><Exec><Command>powershell.exe</Command><Arguments>-NoP -W Hidden -File C:\\Users\\jperez\\AppData\\Roaming\\upd\\sync.ps1</Arguments></Exec></Actions></Task>"
+        }
+      },
+      {
+        "description": "Task updated to launch cmd /c on a batch file staged in C:\\ProgramData.",
+        "event": {
+          "EventID": 4702,
+          "Channel": "Security",
+          "Computer": "SRV-FS02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5C1B09",
+          "TaskName": "\\NightlyCleanup",
+          "TaskContentNew": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Actions Context=\"Author\"><Exec><Command>cmd.exe</Command><Arguments>/c C:\\ProgramData\\svc\\run.bat</Arguments></Exec></Actions></Task>"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate updater task refreshed, binary in Program Files and no suspicious command keyword.",
+        "event": {
+          "EventID": 4702,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7",
+          "TaskName": "\\GoogleUpdateTaskMachineUA",
+          "TaskContentNew": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Actions Context=\"Author\"><Exec><Command>C:\\Program Files (x86)\\Google\\Update\\GoogleUpdate.exe</Command><Arguments>/ua /installsource scheduler</Arguments></Exec></Actions></Task>"
+        }
+      },
+      {
+        "description": "Near miss: PowerShell maintenance task whose script lives under Program Files, so no suspicious path matches.",
+        "event": {
+          "EventID": 4702,
+          "Channel": "Security",
+          "Computer": "SRV-APP01.andes.example.com",
+          "SubjectUserName": "adm_mrojas",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x7A2F10",
+          "TaskName": "\\Contoso\\LogRotation",
+          "TaskContentNew": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task><Actions Context=\"Author\"><Exec><Command>C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe</Command><Arguments>-File \"C:\\Program Files\\Contoso\\maint.ps1\"</Arguments></Exec></Actions></Task>"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

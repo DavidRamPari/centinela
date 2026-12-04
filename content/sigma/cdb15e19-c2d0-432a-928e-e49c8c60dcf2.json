@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "cdb15e19-c2d0-432a-928e-e49c8c60dcf2",
+    "title": "Potential DLL Sideloading Of MsCorSvc.DLL",
+    "level": "medium",
+    "status": "test",
+    "author": "Wietze Beukema",
+    "path": "windows/image_load/image_load_side_load_mscorsvc.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_mscorsvc.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cargó mscorsvc.dll desde una ruta fuera de los directorios de .NET Framework y WinSxS. Puede tratarse de DLL sideloading, en el que un ejecutable confiable carga una copia maliciosa de la DLL.",
+      "what_it_detects": "Eventos de carga de imagen de Sysmon (Event ID 7) en los que ImageLoaded termina en \\mscorsvc.dll y la ruta no empieza con C:\\Windows\\Microsoft.NET\\Framework, Framework64, FrameworkArm, FrameworkArm64 ni C:\\Windows\\WinSxS.",
+      "why_it_matters": "mscorsvc.dll es una DLL del servicio de optimización de .NET. Si se coloca una copia junto a un binario confiable, el atacante ejecuta código dentro de un proceso firmado, lo que favorece el sigilo, la persistencia y posiblemente la escalada de privilegios (ATT&CK T1574.001).",
+      "triage_steps": [
+        "Revise ImageLoaded e Image: ¿el ejecutable que carga la DLL es un binario legítimo copiado a una carpeta con permisos de escritura del usuario, como AppData, Temp, ProgramData o Public?",
+        "Verifique la firma, el hash y la compañía de la DLL cargada. Si no tiene firma o no la firma Microsoft, es muy sospechosa.",
+        "Compare el hash de la DLL con las copias legítimas en C:\\Windows\\Microsoft.NET\\Framework*.",
+        "Determine cómo llegaron ambos archivos a la carpeta: eventos de creación de archivos, descargas o extracción de archivos comprimidos en el mismo host, +/- 15 minutos.",
+        "Analice el árbol de procesos: ParentImage, procesos hijos, conexiones de red y el usuario que ejecuta el proceso.",
+        "Busque el mismo hash o la misma ruta en otros endpoints y revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "Aplicaciones o instaladores legítimos que incluyen y cargan su propia copia de mscorsvc.dll.",
+        "Herramientas de desarrollo, runtimes .NET portables o carpetas de compilación con copias de archivos del framework.",
+        "Herramientas de seguridad o forenses que copian DLL del sistema para analizarlas."
+      ],
+      "response_steps": [
+        "Valide el hallazgo: confirme que la DLL no tiene firma de Microsoft y que la carpeta no pertenece a una aplicación conocida.",
+        "Si es maliciosa, aísle el endpoint y detenga el proceso que cargó la DLL.",
+        "Recolecte la DLL, el ejecutable anfitrión y los artefactos relacionados, y elimínelos después de preservar la evidencia.",
+        "Elimine la persistencia asociada (claves Run, servicios, tareas programadas) y, si corresponde, restablezca las credenciales del usuario.",
+        "Busque el hash en toda la organización y agregue exclusiones acotadas para las rutas legítimas confirmadas."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque cargar esta DLL desde una ruta inusual es un indicio fuerte de sideloading, aunque algunas aplicaciones legítimas incluyen su propia copia."
+    },
+    "en": {
+      "summary": "A process loaded mscorsvc.dll from a path outside the .NET Framework directories and WinSxS. This may be DLL sideloading, where a trusted executable loads a malicious copy of the DLL.",
+      "what_it_detects": "Sysmon image load events (Event ID 7) where ImageLoaded ends with \\mscorsvc.dll and the path does not start with C:\\Windows\\Microsoft.NET\\Framework, Framework64, FrameworkArm, FrameworkArm64 or C:\\Windows\\WinSxS.",
+      "why_it_matters": "mscorsvc.dll is a .NET runtime optimization service DLL. Planting a copy next to a trusted binary lets attackers run code inside a signed process, which helps with stealth, persistence and possibly privilege escalation (ATT&CK T1574.001, DLL search order hijacking).",
+      "triage_steps": [
+        "Review ImageLoaded and Image: is the loading executable a legitimate binary that was copied to a user-writable folder such as AppData, Temp, ProgramData or Public?",
+        "Check the signature, hash and company name of the loaded DLL. A file that is unsigned or not signed by Microsoft is highly suspicious.",
+        "Compare the DLL hash with the legitimate copies under C:\\Windows\\Microsoft.NET\\Framework*.",
+        "Find out how both files reached the folder: file creation events, downloads and archive extraction on the same host within +/- 15 minutes.",
+        "Inspect the process tree: ParentImage, child processes, network connections and the user context of the loading process.",
+        "Search for the same DLL hash or folder path on other endpoints, and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Legitimate applications or installers that ship and load their own copy of mscorsvc.dll.",
+        "Developer tools, portable .NET runtimes or build directories that contain copies of framework files.",
+        "Security or forensic tools that copy system DLLs for analysis."
+      ],
+      "response_steps": [
+        "Verify the finding: confirm that the DLL is not signed by Microsoft and that the folder is not a known application path.",
+        "If it is malicious, isolate the endpoint and stop the loading process.",
+        "Collect the DLL, the host executable and related artifacts, then remove them after evidence is preserved.",
+        "Remove persistence such as Run keys, services or scheduled tasks that point to the folder, and reset the affected user's credentials if needed.",
+        "Hunt for the hash fleet-wide, and add confirmed legitimate application paths as narrow exclusions."
+      ],
+      "severity_rationale": "Medium fits because loading this DLL from an unusual path is a strong sideloading signal, but some legitimate applications bundle their own copy."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Copied binary in the user's AppData folder loads mscorsvc.dll from the same folder",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd\\mscorsvw.exe",
+          "ImageLoaded": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd\\mscorsvc.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable"
+        }
+      },
+      {
+        "description": "mscorsvc.dll loaded from ProgramData with mixed-case path",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\ProgramData\\Updater\\svchelper.exe",
+          "ImageLoaded": "C:\\ProgramData\\Updater\\MsCorSvc.DLL",
+          "Signed": "false"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate load from the .NET Framework64 directory, excluded by the filter",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\mscorsvw.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\mscorsvc.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      },
+      {
+        "description": "Similarly named DLL that does not end with \\mscorsvc.dll",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\ExampleApp\\app.exe",
+          "ImageLoaded": "C:\\Program Files\\ExampleApp\\mscorsvc_helper.dll",
+          "Signed": "true"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

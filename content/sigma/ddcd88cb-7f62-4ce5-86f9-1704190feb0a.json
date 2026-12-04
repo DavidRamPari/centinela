@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "ddcd88cb-7f62-4ce5-86f9-1704190feb0a",
+    "title": "Potential In-Memory Execution Using Reflection.Assembly",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_dotnet_assembly_from_file.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_dotnet_assembly_from_file.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1620"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script de PowerShell registrado por Script Block Logging llamó a [Reflection.Assembly]::Load*, lo que puede cargar un assembly .NET directamente en memoria. Puede ser administración legítima o un payload que evita escribir en disco.",
+      "what_it_detects": "Eventos 4104 en los que ScriptBlockText contiene '[Reflection.Assembly]::load' (Load, LoadFile, LoadFrom, LoadWithPartialName). Excluye el script SqlPsPostScript.ps1 del módulo SQLPS de SQL Server.",
+      "why_it_matters": "La carga reflectiva de código (ATT&CK T1620) permite ejecutar assemblies .NET desde bytes en memoria, a menudo descargados o decodificados de Base64. Así se evaden controles basados en archivos y se ejecutan herramientas de post-explotación.",
+      "triage_steps": [
+        "Revise ScriptBlockText completo: identifique el origen del argumento (bytes en Base64, DownloadData, IO.File::ReadAllBytes, nombre de assembly del GAC).",
+        "Revise Path: un script en una ruta de producto conocida es menos sospechoso que uno sin Path (interactivo) o en Temp, AppData o Downloads.",
+        "Reconstruya todos los bloques del mismo ScriptBlockId y busque otros 4104 del host en +/- 15 minutos.",
+        "Identifique el proceso padre de powershell.exe y su línea de comandos (4688 o Sysmon 1): -enc, -w hidden, Office o wscript son señales de alerta.",
+        "Si hay bytes embebidos, extráigalos, calcule el hash y consulte reputación; analice el assembly en un sandbox.",
+        "Busque conexiones de red, nuevos procesos o persistencia del mismo host y usuario después del evento, y alertas previas de esas entidades."
+      ],
+      "false_positives": [
+        "Uso legítimo de la librería: scripts administrativos que cargan assemblies como System.Windows.Forms o System.Drawing con LoadWithPartialName.",
+        "Módulos de proveedores o herramientas de gestión (SQL, SCCM, backup) que cargan DLL propias desde Program Files.",
+        "Scripts de desarrollo o automatización internos firmados y ejecutados por cuentas de servicio conocidas."
+      ],
+      "response_steps": [
+        "Verifique con el dueño del host o del script si la ejecución era esperada; si es legítima, documente y considere una exclusión por Path y contenido.",
+        "Si es sospechosa, aísle el endpoint con el EDR y preserve memoria y registros de PowerShell.",
+        "Termine el proceso malicioso, elimine la persistencia y los archivos relacionados tras confirmar su origen.",
+        "Restablezca credenciales del usuario afectado si hay indicios de robo de credenciales y busque los IOC en otros hosts."
+      ],
+      "severity_rationale": "Medium es adecuado porque la técnica es común en malware sin archivos, pero también aparece en scripts administrativos legítimos y requiere contexto para confirmarse."
+    },
+    "en": {
+      "summary": "A PowerShell script captured by Script Block Logging called [Reflection.Assembly]::Load*, which can load a .NET assembly directly into memory. It may be legitimate administration or a payload avoiding disk writes.",
+      "what_it_detects": "Event 4104 records where ScriptBlockText contains '[Reflection.Assembly]::load' (Load, LoadFile, LoadFrom, LoadWithPartialName). The SQL Server SQLPS module script SqlPsPostScript.ps1 is excluded.",
+      "why_it_matters": "Reflective code loading (ATT&CK T1620) runs .NET assemblies from in-memory bytes, often downloaded or Base64-decoded. This evades file-based controls and is common for launching post-exploitation tooling.",
+      "triage_steps": [
+        "Read the full ScriptBlockText: identify the argument source (Base64 bytes, DownloadData, IO.File::ReadAllBytes, or a GAC assembly name).",
+        "Check Path: a script under a known product folder is less suspicious than an empty Path (interactive) or Temp, AppData or Downloads.",
+        "Rebuild all blocks sharing the ScriptBlockId and review other 4104 events on the host within +/- 15 minutes.",
+        "Find the parent of powershell.exe and its command line (4688 or Sysmon 1); -enc, -w hidden, Office or wscript parents are red flags.",
+        "If bytes are embedded, extract them, hash them, check reputation and detonate the assembly in a sandbox.",
+        "Look for network connections, new processes or persistence from the same host and user afterwards, plus earlier alerts for those entities."
+      ],
+      "false_positives": [
+        "Legitimate library use: admin scripts loading System.Windows.Forms or System.Drawing via LoadWithPartialName.",
+        "Vendor modules or management tools (SQL, SCCM, backup) loading their own DLLs from Program Files.",
+        "Signed internal automation or developer scripts run by known service accounts."
+      ],
+      "response_steps": [
+        "Confirm with the host or script owner whether it was expected; if legitimate, document it and consider a tuned exclusion by Path and content.",
+        "If suspicious, isolate the endpoint via EDR and preserve memory and PowerShell logs.",
+        "Kill the malicious process and remove persistence and related files after confirming their origin.",
+        "Reset the affected user's credentials if theft is suspected and hunt the IOCs across other hosts."
+      ],
+      "severity_rationale": "Medium fits because the technique is common in fileless malware but also appears in legitimate admin scripts, so context is needed to confirm."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Interactive script loads a Base64-decoded assembly into memory with [Reflection.Assembly]::Load",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f1c2a9e-8b4d-4e21-9a77-0c5d6e7f8a90",
+          "Path": "",
+          "ScriptBlockText": "$b = [Convert]::FromBase64String($data); $a = [Reflection.Assembly]::Load($b); $a.EntryPoint.Invoke($null, @(,[string[]]@()))"
+        }
+      },
+      {
+        "description": "Script in user Temp folder uses LoadFile on a DLL",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.ps1",
+          "ScriptBlockText": "[Reflection.Assembly]::LoadFile('C:\\Users\\jperez\\AppData\\Local\\Temp\\lib.dll') | Out-Null; [Lib.Runner]::Go()"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "SQL Server SQLPS post-script excluded by the optional filter",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SQL-01.andes.example.com",
+          "ScriptBlockId": "1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7a8b",
+          "Path": "C:\\Program Files\\Microsoft SQL Server\\150\\Tools\\PowerShell\\Modules\\SQLPS\\SqlPsPostScript.ps1",
+          "ScriptBlockText": "[Reflection.Assembly]::LoadWithPartialName('Microsoft.SqlServer.Smo') | Out-Null; function SQLSERVER: { Set-Location SQLSERVER: }"
+        }
+      },
+      {
+        "description": "Script uses Add-Type to load an assembly, without the Reflection.Assembly load call",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f",
+          "Path": "C:\\Scripts\\report.ps1",
+          "ScriptBlockText": "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('Report ready')"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

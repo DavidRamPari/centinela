@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "674202d0-b22a-4af4-ae5f-2eda1f3da1af",
+    "title": "Bypass UAC Using Event Viewer",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_bypass_uac_using_eventviewer.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_bypass_uac_using_eventviewer.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.010"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó el valor predeterminado de mscfile\\shell\\open\\command en la sección Classes de un usuario con un comando distinto del legítimo de mmc.exe. Es la técnica clásica de evasión de UAC mediante eventvwr.exe.",
+      "what_it_detects": "Escrituras de registro (registry_set) cuyo TargetObject termina en _Classes\\mscfile\\shell\\open\\command\\(Default), es decir HKCU\\Software\\Classes, excepto cuando Details empieza con '%SystemRoot%\\system32\\mmc.exe \"%1\" %'.",
+      "why_it_matters": "eventvwr.exe se ejecuta con integridad alta sin aviso de UAC y consulta primero HKCU para abrir archivos .msc. Un atacante con privilegios de usuario puede así ejecutar su payload elevado sin archivos en disco (Bypass UAC, ATT&CK T1548.002; la regla también está etiquetada como T1547.010).",
+      "triage_steps": [
+        "Revise Details: anote el ejecutable o comando escrito (cmd.exe, powershell.exe, rutas en %TEMP% o AppData, argumentos codificados).",
+        "Identifique el proceso que escribió el valor (Image, ProcessId) y su proceso padre; reg.exe, powershell.exe o binarios no firmados son sospechosos.",
+        "Obtenga el SID del TargetObject y relaciónelo con la cuenta del usuario; confirme si es administrador local.",
+        "Busque en el mismo host, +/- 15 minutos, la ejecución de eventvwr.exe y procesos hijos de eventvwr.exe o mmc.exe con integridad alta.",
+        "Verifique si el valor fue borrado poco después; la limpieza rápida es típica de esta técnica.",
+        "Pivote por usuario y host en alertas previas: phishing, ejecución de scripts o descargas recientes."
+      ],
+      "false_positives": [
+        "La regla indica falsos positivos desconocidos; son raros.",
+        "Pruebas autorizadas de red team o Atomic Red Team (T1548.002).",
+        "Herramientas de administración o reparación que reescriben asociaciones .msc con una ruta de mmc.exe en formato distinto al filtrado."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y el equipo de TI si existe una prueba o cambio autorizado.",
+        "Si no es legítimo, aísle el endpoint y preserve el valor de registro, la memoria y los artefactos del payload.",
+        "Elimine el valor malicioso de HKCU\\Software\\Classes\\mscfile tras documentarlo y termine los procesos elevados derivados.",
+        "Restablezca las credenciales del usuario, busque persistencia adicional y configure UAC en 'Notificar siempre' donde sea viable."
+      ],
+      "severity_rationale": "Nivel alto: modificar esta clave casi no tiene uso legítimo e indica un intento directo de elevar privilegios."
+    },
+    "en": {
+      "summary": "The default value of mscfile\\shell\\open\\command in a user's Classes hive was set to something other than the legitimate mmc.exe command. This is the classic eventvwr.exe UAC bypass.",
+      "what_it_detects": "Registry set events whose TargetObject ends with _Classes\\mscfile\\shell\\open\\command\\(Default) (HKCU\\Software\\Classes), unless Details starts with '%SystemRoot%\\system32\\mmc.exe \"%1\" %'.",
+      "why_it_matters": "eventvwr.exe auto-elevates without a UAC prompt and checks HKCU first when opening .msc files. A user-level attacker can run a payload at high integrity without dropping files (Bypass UAC, ATT&CK T1548.002; the rule is also tagged T1547.010).",
+      "triage_steps": [
+        "Read Details: note the command written (cmd.exe, powershell.exe, paths in %TEMP% or AppData, encoded arguments).",
+        "Identify the writing process (Image, ProcessId) and its parent; reg.exe, powershell.exe or unsigned binaries are suspicious.",
+        "Map the SID in TargetObject to the user account and check whether it is a local administrator.",
+        "On the same host within +/- 15 minutes, look for eventvwr.exe execution and high-integrity children of eventvwr.exe or mmc.exe.",
+        "Check whether the value was deleted shortly after; quick cleanup is typical of this technique.",
+        "Pivot on the user and host for earlier alerts: phishing, script execution or recent downloads."
+      ],
+      "false_positives": [
+        "The rule lists false positives as unknown; they are rare.",
+        "Authorized red team or Atomic Red Team tests (T1548.002).",
+        "Admin or repair tools rewriting .msc associations with an mmc.exe path formatted differently from the filter."
+      ],
+      "response_steps": [
+        "Confirm with the user and IT whether an authorized test or change exists.",
+        "If not legitimate, isolate the endpoint and preserve the registry value, memory and payload artifacts.",
+        "After documenting, remove the malicious value under HKCU\\Software\\Classes\\mscfile and kill elevated processes spawned from it.",
+        "Reset the user's credentials, hunt for further persistence and set UAC to 'Always notify' where feasible."
+      ],
+      "severity_rationale": "High fits because this key has almost no legitimate use and its change signals a direct privilege escalation attempt."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets the user's mscfile open command to cmd.exe (Atomic Red Team style)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\system32\\reg.exe",
+          "ProcessId": 4312,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\mscfile\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Windows\\System32\\cmd.exe"
+        }
+      },
+      {
+        "description": "PowerShell writes a payload path in AppData to the hijacked key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 7720,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1188_Classes\\mscfile\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\update.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same key restored to the legitimate mmc.exe command; excluded by the filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 3100,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\mscfile\\shell\\open\\command\\(Default)",
+          "Details": "%SystemRoot%\\system32\\mmc.exe \"%1\" %*"
+        }
+      },
+      {
+        "description": "Machine-wide HKLM Classes key, not a user _Classes hive; does not match the selection",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\servicing\\TrustedInstaller.exe",
+          "ProcessId": 980,
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\mscfile\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Windows\\System32\\mmc.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

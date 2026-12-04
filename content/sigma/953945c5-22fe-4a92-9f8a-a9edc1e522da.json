@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "953945c5-22fe-4a92-9f8a-a9edc1e522da",
+    "title": "Abuse of Service Permissions to Hide Services Via Set-Service - PS",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_using_set_service_to_hide_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_using_set_service_to_hide_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell ejecutó Set-Service con un SDDL nuevo que incluye ACE de denegación (DCLCWPDTSD). Es una forma conocida de ocultar un servicio a sc.exe, Get-Service y herramientas similares.",
+      "what_it_detects": "Registro de script blocks (Event ID 4104) donde ScriptBlockText contiene 'Set-Service ', la cadena de derechos de denegación 'DCLCWPDTSD' y además '-SecurityDescriptorSddl ' o su alias '-sd '. Ese parámetro solo existe en PowerShell 7.",
+      "why_it_matters": "Al negar a usuarios, servicios y administradores los permisos de consulta y enumeración, el servicio queda oculto. Suele usarse para persistencia o escalamiento de privilegios. Corresponde al abuso de permisos de servicios (T1574.011) con fines de evasión.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote el nombre del servicio afectado y qué SID (IU, SU, BA, WD) reciben ACE de denegación.",
+        "Identifique el host, el usuario y el proceso (pwsh.exe). Revise el proceso padre y si la sesión fue interactiva, remota o programada.",
+        "Desde una consola elevada, ejecute 'sc.exe sdshow <servicio>' o revise en el registro HKLM\\SYSTEM\\CurrentControlSet\\Services\\<servicio> para confirmar que el servicio existe, junto con su ImagePath y tipo de inicio.",
+        "Analice el binario del servicio: ruta, firma y hash. Búsquelo en threat intel y en el inventario interno de software.",
+        "En el mismo host, revise los eventos de creación de servicios (7045, 4697) y de creación de procesos en una ventana de +/- 15 minutos.",
+        "Busque alertas previas del mismo usuario y host, y la misma cadena SDDL en otros endpoints."
+      ],
+      "false_positives": [
+        "Uso legítimo poco común de servicios ocultos, por ejemplo productos de seguridad o antimanipulación que protegen su propio servicio.",
+        "Scripts de administración o hardening que restringen a propósito las ACL de servicios. Valide contra los registros de cambios.",
+        "Fragmentación del script block: un script largo puede coincidir sin que haya una llamada real a Set-Service."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el cambio estaba autorizado. Si no lo estaba, trátelo como un compromiso.",
+        "Aísle el host. Preserve la clave de registro del servicio, el binario y los logs de PowerShell.",
+        "Con evidencia confirmada, restablezca un SDDL predeterminado con 'sc.exe sdset' y luego detenga y elimine el servicio malicioso y su binario.",
+        "Restablezca las credenciales de la cuenta involucrada, busque la misma técnica en otros hosts y, si hace falta, restaure desde un estado confiable."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque ocultar un servicio con ACE de denegación casi nunca es legítimo y apunta claramente a persistencia o evasión de defensas."
+    },
+    "en": {
+      "summary": "A PowerShell script block ran Set-Service with a new SDDL that contains deny ACEs (DCLCWPDTSD). This is a known way to hide a service from sc.exe, Get-Service and similar tools.",
+      "what_it_detects": "Script block logging (Event ID 4104) where ScriptBlockText contains 'Set-Service ', the deny rights string 'DCLCWPDTSD', and either '-SecurityDescriptorSddl ' or its alias '-sd '. The parameter only exists in PowerShell 7.",
+      "why_it_matters": "Denying query and enumeration rights to users, services and administrators hides a service, which is often a persistence or privilege escalation mechanism. This is service permission abuse (T1574.011) used for stealth.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note the target service name and which SIDs (IU, SU, BA, WD) receive deny ACEs.",
+        "Identify the host, the user and the process (pwsh.exe). Check the parent process and whether the session was interactive, remote or scheduled.",
+        "From an elevated shell, run 'sc.exe sdshow <service>' or read HKLM\\SYSTEM\\CurrentControlSet\\Services\\<service> in the registry to confirm the service exists, plus its ImagePath and start type.",
+        "Check the service binary: path, signature and hash. Look it up in threat intel and in your internal software inventory.",
+        "On the same host, review service creation events (7045, 4697) and process creation within +/- 15 minutes.",
+        "Search for earlier alerts on the same user and host, and for the same SDDL string on other endpoints."
+      ],
+      "false_positives": [
+        "Rare intended use of hidden services, such as security or anti-tamper products that protect their own service.",
+        "Admin or hardening scripts that deliberately restrict service ACLs. Confirm against the change records.",
+        "Script block fragmentation: a long script may produce a match that does not reflect a real Set-Service call."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the change was authorized. If it was not, treat it as a compromise.",
+        "Isolate the host. Preserve the service registry key, the binary and the PowerShell logs.",
+        "Once you have evidence, restore a default SDDL with 'sc.exe sdset', then stop and remove the malicious service and its binary.",
+        "Reset credentials for the account involved, hunt for the same technique on other hosts, and restore from a known good state if needed."
+      ],
+      "severity_rationale": "High fits because hiding a service with deny ACEs is rarely legitimate and points strongly to persistence or defense evasion."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Set-Service with -SecurityDescriptorSddl applying deny ACEs to IU, SU and BA to hide a service",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "4f1c2a7e-9b3d-4e21-8c55-0a1b2c3d4e5f",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svc.ps1",
+          "ScriptBlockText": "Set-Service -Name UpdaterSvc -SecurityDescriptorSddl \"D:(D;;DCLCWPDTSD;;;IU)(D;;DCLCWPDTSD;;;SU)(D;;DCLCWPDTSD;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)\""
+        }
+      },
+      {
+        "description": "Same technique using the -sd alias",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "UserID": "ANDES\\svc_backup",
+          "ScriptBlockId": "a2b3c4d5-1111-4222-8333-444455556666",
+          "Path": "",
+          "ScriptBlockText": "$sddl = 'D:(D;;DCLCWPDTSD;;;IU)(D;;DCLCWPDTSD;;;SU)(D;;DCLCWPDTSD;;;BA)(A;;CCLCSWRPWPDTLOCRRC;;;SY)'; Set-Service -Name WinTelemetryHost -sd $sddl"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Set-Service SDDL change without the DCLCWPDTSD deny rights",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\admin.ops",
+          "ScriptBlockId": "c0ffee00-2222-4333-8444-555566667777",
+          "Path": "C:\\Scripts\\Harden-Services.ps1",
+          "ScriptBlockText": "Set-Service -Name Spooler -SecurityDescriptorSddl \"D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)\""
+        }
+      },
+      {
+        "description": "Routine Set-Service call that changes the startup type only",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "UserID": "ANDES\\admin.ops",
+          "ScriptBlockId": "d1e2f3a4-3333-4444-8555-666677778888",
+          "Path": "C:\\Scripts\\Config-Services.ps1",
+          "ScriptBlockText": "Set-Service -Name W32Time -StartupType Automatic; Start-Service -Name W32Time"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

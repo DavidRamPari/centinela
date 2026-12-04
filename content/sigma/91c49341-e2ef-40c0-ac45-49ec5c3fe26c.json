@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "91c49341-e2ef-40c0-ac45-49ec5c3fe26c",
+    "title": "RTCore Suspicious Service Installation",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/system/service_control_manager/win_system_susp_rtcore64_service_install.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_susp_rtcore64_service_install.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows llamado RTCore64 (registro System, evento 7045 de Service Control Manager). Este es el servicio del driver de MSI Afterburner, que los atacantes también cargan para abusar de un driver de kernel firmado y vulnerable.",
+      "what_it_detects": "Evento 7045 de Service Control Manager (servicio nuevo instalado) donde ServiceName es exactamente RTCore64, el nombre que usa el driver de kernel RTCore64.sys.",
+      "why_it_matters": "Un atacante puede instalar un driver firmado legítimamente pero vulnerable (bring your own vulnerable driver) para leer y escribir memoria del kernel. Herramientas como CheekyBlinder usan RTCore64 así para quitar callbacks del EDR. Registrar el driver como servicio también le da persistencia.",
+      "triage_steps": [
+        "Revise el evento 7045: ImagePath, ServiceType (driver de kernel), StartType y AccountName. Verifique si el driver se ejecuta desde una ruta inusual, como carpetas de usuario, Temp, Public o ProgramData.",
+        "Calcule el hash del driver ubicado en ImagePath y valide su firma. Luego confirme si MSI Afterburner está instalado en el equipo y si se espera que esté ahí.",
+        "Identifique quién creó el servicio: revise el evento 4697 de Security, Sysmon 1 (sc.exe, PowerShell) y Sysmon 6 (carga de driver) en el mismo host dentro de +/- 15 minutos.",
+        "Verifique si la telemetría del EDR o del antivirus se detuvo, o si se alteraron servicios de protección, después de cargar el driver.",
+        "Revise el usuario con sesión iniciada y los inicios de sesión recientes (4624/4672), además de alertas previas del mismo host y usuario.",
+        "Busque en el resto del parque otras instalaciones de RTCore64 y el mismo hash del driver."
+      ],
+      "false_positives": [
+        "Instalación o actualización legítima de MSI Afterburner (o de herramientas que incluyen RivaTuner) en estaciones de juego o de pruebas de GPU.",
+        "Utilidades de overclocking o monitoreo de hardware que incluyen el mismo driver y que TI distribuye."
+      ],
+      "response_steps": [
+        "Si el equipo no tiene un uso aprobado de MSI Afterburner, trátelo como posible manipulación del EDR y aísle el host después de confirmarlo.",
+        "Recolecte el driver, la clave de registro del servicio y el árbol de procesos antes de eliminar cualquier cosa.",
+        "Detenga y elimine el servicio RTCore64 y el driver solo después de preservar la evidencia. Luego restablezca el agente EDR y verifique que funcione bien.",
+        "Habilite la lista de bloqueo de drivers vulnerables de Microsoft o una política de control de aplicaciones. Después busque actividad posterior y restablezca las credenciales expuestas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un driver de kernel con abuso conocido puede cegar las herramientas de seguridad, y ese nombre de servicio rara vez aparece fuera de utilidades de GPU de nicho."
+    },
+    "en": {
+      "summary": "A Windows service named RTCore64 was installed (System log, Service Control Manager event 7045). This is the driver service used by MSI Afterburner, and attackers also load it to abuse a vulnerable signed kernel driver.",
+      "what_it_detects": "Service Control Manager event ID 7045 (new service installed) where ServiceName is exactly RTCore64, the name used for the RTCore64.sys kernel driver.",
+      "why_it_matters": "Attackers can install a legitimately signed but vulnerable driver (bring your own vulnerable driver) to get kernel memory read/write. Tools like CheekyBlinder use RTCore64 this way to remove EDR kernel callbacks. Registering the driver as a service also gives it persistence.",
+      "triage_steps": [
+        "Review the 7045 event: ImagePath, ServiceType (kernel driver), StartType and AccountName. Check whether the driver runs from an odd location such as a user, Temp, Public or ProgramData folder.",
+        "Hash the driver file at ImagePath and check its signature. Then check whether MSI Afterburner is actually installed on the host and is expected there.",
+        "Find out who created the service: look at Security 4697, Sysmon 1 (sc.exe, PowerShell) and Sysmon 6 (driver loaded) on the same host within +/- 15 minutes.",
+        "Check whether EDR or antivirus telemetry stopped, or whether protection services were tampered with, after the driver loaded.",
+        "Check the logged-on user and any recent logons (4624/4672), plus earlier alerts for the same host and user.",
+        "Search the rest of the fleet for RTCore64 installations and for the same driver hash."
+      ],
+      "false_positives": [
+        "A legitimate install or update of MSI Afterburner (or tools bundling RivaTuner) on gaming or GPU test workstations.",
+        "Hardware overclocking or monitoring utilities that ship the same driver, deployed by IT."
+      ],
+      "response_steps": [
+        "If the host has no approved MSI Afterburner use, treat it as suspected EDR tampering and isolate the host after confirming.",
+        "Collect the driver file, service registry key and process tree before you remove anything.",
+        "Stop and delete the RTCore64 service and driver only after the evidence is preserved. Then restore and verify the EDR agent's health.",
+        "Enable the Microsoft vulnerable driver blocklist or an application control policy, then hunt for follow-on activity and reset any exposed credentials."
+      ],
+      "severity_rationale": "High fits because a known abusable kernel driver can blind security tools, and the service name rarely appears outside niche GPU utilities."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "RTCore64 kernel driver service installed from a user-writable Public folder",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "RTCore64",
+          "ImagePath": "C:\\Users\\Public\\RTCore64.sys",
+          "ServiceType": "kernel mode driver",
+          "StartType": "demand start",
+          "AccountName": ""
+        }
+      },
+      {
+        "description": "RTCore64 service installed from the MSI Afterburner program folder (still alerts; analyst validates)",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0207.andes.example.com",
+          "ServiceName": "RTCore64",
+          "ImagePath": "\\??\\C:\\Program Files (x86)\\MSI Afterburner\\RTCore64.sys",
+          "ServiceType": "kernel mode driver",
+          "StartType": "system start",
+          "AccountName": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A different driver service (RTCore32) is installed, so ServiceName does not equal RTCore64",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "RTCore32",
+          "ImagePath": "C:\\Program Files (x86)\\MSI Afterburner\\RTCore32.sys",
+          "ServiceType": "kernel mode driver",
+          "StartType": "demand start",
+          "AccountName": ""
+        }
+      },
+      {
+        "description": "Service state change event 7036 for RTCore64, not a new service installation",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7036,
+          "Channel": "System",
+          "Computer": "WS-0207.andes.example.com",
+          "ServiceName": "RTCore64",
+          "param1": "RTCore64",
+          "param2": "running"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

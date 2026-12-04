@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "9827ae57-3802-418f-994b-d5ecf5cd974b",
+    "title": "Potential Registry Persistence Attempt Via DbgManagedDebugger",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_dbgmanageddebugger_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_dbgmanageddebugger_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió el valor de registro DbgManagedDebugger de .NET Framework con un comando distinto al depurador JIT predeterminado de Visual Studio. El programa configurado se ejecuta cuando falla una aplicación administrada (.NET), lo que puede usarse para persistencia.",
+      "what_it_detects": "Eventos de modificación de registro cuyo TargetObject termina en \\Microsoft\\.NETFramework\\DbgManagedDebugger (incluido WOW6432Node), excluyendo en Details la línea de comandos estándar de vsjitdebugger.exe.",
+      "why_it_matters": "Un atacante puede registrar cualquier ejecutable como depurador JIT administrado para que se ejecute, a menudo con privilegios elevados, cada vez que falla una aplicación .NET. Es secuestro del flujo de ejecución (ATT&CK T1574) para persistencia sigilosa y posible escalamiento de privilegios.",
+      "triage_steps": [
+        "Revise Details: identifique la ruta del ejecutable y los argumentos configurados. Marque rutas escribibles por el usuario (AppData, Temp, Public, ProgramData), scripts, LOLBins o comandos codificados.",
+        "Identifique el proceso que escribió (Image) y el usuario. Determine si es un instalador, un IDE (Visual Studio, Rider) o una shell, script host o binario sin firma inesperado.",
+        "Verifique hash, firma y fecha de creación del ejecutable indicado en Details; consúltelo en threat intelligence y en el inventario de archivos.",
+        "Pivotee en el mismo host +/- 15 minutos: procesos padre e hijo de Image, creación del binario depurador y otros cambios de registro (DbgJITDebugLaunchSetting, claves Run, IFEO).",
+        "Busque eventos de creación de procesos donde el binario depurador se haya ejecutado después, sobre todo como hijo de procesos .NET que fallaron.",
+        "Confirme si el host es una estación de desarrollo con un depurador aprobado y revise alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Desarrolladores que instalan o configuran un depurador legítimo (variantes de Visual Studio, depuradores .NET de terceros) en sus estaciones.",
+        "Instaladores de Visual Studio o SDK que escriben una ruta o línea de comandos de vsjitdebugger.exe ligeramente distinta a la filtrada.",
+        "Herramientas de depuración o diagnóstico de fallas desplegadas por TI para recolectar volcados de memoria."
+      ],
+      "response_steps": [
+        "Verifique con el usuario o el responsable de la aplicación si el cambio fue intencional y aprobado.",
+        "Si no está autorizado, aísle el endpoint y preserve el valor de registro, el binario referenciado y la telemetría de procesos relacionada.",
+        "Restablezca DbgManagedDebugger a su valor predeterminado o elimínelo, y revierta DbgJITDebugLaunchSetting si fue modificado.",
+        "Elimine el binario malicioso tras su análisis, busque el mismo hash o ruta en toda la flota y revise otros mecanismos de persistencia.",
+        "Restablezca las credenciales del usuario afectado si se confirma el compromiso y documente los depuradores aprobados para ajustar la regla."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el cambio es un vector real de persistencia, pero también se realiza legítimamente en equipos de desarrollo, por lo que el contexto decide."
+    },
+    "en": {
+      "summary": "A process wrote the .NET Framework DbgManagedDebugger registry value with a command other than the default Visual Studio JIT debugger. The configured program runs when a managed (.NET) application crashes, which can be abused for persistence.",
+      "what_it_detects": "Registry set events whose TargetObject ends with \\Microsoft\\.NETFramework\\DbgManagedDebugger (including WOW6432Node), excluding the standard vsjitdebugger.exe command line in Details.",
+      "why_it_matters": "An attacker can register any executable as the managed JIT debugger so it launches, often with elevated context, whenever a .NET application crashes. This is execution flow hijacking (ATT&CK T1574) used for stealthy persistence and possible privilege escalation.",
+      "triage_steps": [
+        "Read Details: identify the executable path and arguments now set as the managed debugger. Flag user-writable paths (AppData, Temp, Public, ProgramData), scripts, LOLBins or encoded commands.",
+        "Identify the writing process (Image) and user. Check whether it is an installer, IDE (Visual Studio, Rider) or an unexpected shell, script host or unsigned binary.",
+        "Check the hash, signature and creation time of the Details executable; look it up in threat intelligence and file inventory.",
+        "Pivot on the same host +/- 15 minutes: parent and child processes of Image, file creations of the debugger binary, other registry changes (DbgJITDebugLaunchSetting, Run keys, IFEO).",
+        "Search process creation events for the debugger binary launched later, especially as a child of crashing .NET processes.",
+        "Confirm whether the host is a developer workstation with an approved debugger, and review earlier alerts for the same host and user."
+      ],
+      "false_positives": [
+        "Developers installing or configuring a legitimate debugger (Visual Studio variants, third-party .NET debuggers) on their workstations.",
+        "Visual Studio or SDK installers writing a slightly different vsjitdebugger.exe command line or path than the filtered default.",
+        "Debugging or crash-diagnostics tools deployed by IT to collect dumps."
+      ],
+      "response_steps": [
+        "Verify with the user or application owner whether the debugger change was intended and approved.",
+        "If unauthorized, isolate the endpoint and preserve the registry value, the referenced binary and related process telemetry.",
+        "Restore DbgManagedDebugger to the default value or remove it, and reset DbgJITDebugLaunchSetting if modified.",
+        "Remove the malicious binary after analysis, hunt for the same hash or path across the fleet, and check other persistence locations.",
+        "Reset credentials of the affected user if compromise is confirmed, and document approved debuggers to tune the rule."
+      ],
+      "severity_rationale": "Medium fits because the change is a real persistence vector but is also legitimately made on developer machines, so context decides."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell sets DbgManagedDebugger to a binary in a user-writable folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\.NETFramework\\DbgManagedDebugger",
+          "Details": "\"C:\\Users\\Public\\Libraries\\svchelper.exe\" PID %d APPDOM %d EXTEXT \"%s\" EVTHDL %d"
+        }
+      },
+      {
+        "description": "reg.exe sets the WOW6432Node DbgManagedDebugger to a cmd.exe command",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\.NETFramework\\DbgManagedDebugger",
+          "Details": "cmd.exe /c C:\\ProgramData\\upd\\run.bat"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Visual Studio installer writes the default vsjitdebugger.exe command, excluded by the filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\.NETFramework\\DbgManagedDebugger",
+          "Details": "\"C:\\Windows\\system32\\vsjitdebugger.exe\" PID %d APPDOM %d EXTEXT \"%s\" EVTHDL %d"
+        }
+      },
+      {
+        "description": "Change to a different .NETFramework value (DbgJITDebugLaunchSetting) does not match the selection",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "Image": "C:\\Windows\\regedit.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\.NETFramework\\DbgJITDebugLaunchSetting",
+          "Details": "DWORD (0x00000002)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "ebfe73c2-5bc9-4ed9-aaa8-8b54b2b4777d",
+    "title": "MSSQL Server Failed Logon From External Network",
+    "level": "medium",
+    "status": "test",
+    "author": "j4son",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_failed_logon_from_external_network.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_failed_logon_from_external_network.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1110"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un servidor MSSQL registró un inicio de sesión fallido (EventID 18456) desde una IP cliente fuera de los rangos privados, loopback y link-local. Si se repite, puede indicar adivinación de contraseñas contra un SQL Server expuesto a internet.",
+      "what_it_detects": "Eventos del log Application de un proveedor MSSQL (Provider_Name contiene 'MSSQL') con EventID 18456 cuyo campo Data muestra un CLIENT fuera de 10/8, 172.16/12, 192.168/16, 127/8, 169.254/16 o <local machine>.",
+      "why_it_matters": "Los SQL Server expuestos son objetivos frecuentes de fuerza bruta y password spraying (ATT&CK T1110, Brute Force). Acertar una contraseña, sobre todo de 'sa' u otros logins privilegiados, permite robo de datos o ejecución de comandos en el host.",
+      "triage_steps": [
+        "Leer el campo Data: extraer el login, el texto de Reason y la IP de CLIENT.",
+        "Contar eventos 18456 desde la misma IP y contra el mismo servidor en +/- 15 minutos; anotar cuántos logins distintos se probaron.",
+        "Verificar si hubo un inicio de sesión exitoso (18454/18453) desde esa IP o para ese login después de los fallos.",
+        "Investigar la IP de origen: propietario, reputación y si corresponde a un socio, salida VPN o proveedor cloud conocido.",
+        "Confirmar si el puerto SQL (normalmente 1433) debe estar accesible desde internet; revisar reglas de firewall y NAT.",
+        "Buscar alertas previas y otros servidores con la misma IP de origen o el mismo login."
+      ],
+      "false_positives": [
+        "Aplicaciones remotas o socios legítimos que se conectan desde IP públicas con credenciales vencidas o incorrectas.",
+        "Clientes detrás de NAT público o CGNAT, o redes internas que usan rangos fuera de RFC1918.",
+        "Servicios mal configurados que reintentan con una contraseña antigua tras una rotación.",
+        "Escaneos de vulnerabilidades o pruebas de penetración autorizadas."
+      ],
+      "response_steps": [
+        "Validar con el responsable de la aplicación o base de datos si la IP y el login son esperados.",
+        "Si no lo son, bloquear la IP en el firewall perimetral y limitar la exposición del puerto SQL a direcciones en lista blanca.",
+        "Si algún inicio de sesión tuvo éxito, restablecer las credenciales, revisar sesiones, logins creados, uso de xp_cmdshell y consultas recientes.",
+        "Deshabilitar o renombrar 'sa' cuando sea posible, exigir contraseñas robustas y bloqueo de cuentas, y preferir autenticación de Windows.",
+        "Documentar hallazgos y ajustar la regla para clientes externos legítimos confirmados."
+      ],
+      "severity_rationale": "Medium es adecuado porque un solo fallo es evidencia débil, pero los intentos externos contra SQL Server suelen preceder a un compromiso y requieren revisión oportuna."
+    },
+    "en": {
+      "summary": "An MSSQL server logged a failed logon (EventID 18456) from a client IP outside the private, loopback and link-local ranges. Repeated hits may indicate password guessing against an internet-exposed SQL Server.",
+      "what_it_detects": "Application log events from an MSSQL provider (Provider_Name contains 'MSSQL') with EventID 18456 whose Data field has a CLIENT address not in 10/8, 172.16/12, 192.168/16, 127/8, 169.254/16 or <local machine>.",
+      "why_it_matters": "Exposed SQL Servers are common targets of brute-force and password-spraying attacks (ATT&CK T1110, Brute Force). A successful guess, especially for 'sa' or other privileged logins, can lead to data theft or command execution on the host.",
+      "triage_steps": [
+        "Read the Data field: extract the login name, the Reason text and the CLIENT IP.",
+        "Count 18456 events from the same CLIENT IP and against the same server within +/- 15 minutes; note how many distinct logins were tried.",
+        "Check whether any 18454/18453 successful logon from that IP or for the targeted login followed the failures.",
+        "Look up the source IP: ownership, reputation, and whether it belongs to a known partner, VPN egress or cloud provider you use.",
+        "Confirm whether the SQL port (often 1433) should be reachable from the internet; review firewall and NAT rules.",
+        "Search earlier alerts and other servers for the same source IP or login name."
+      ],
+      "false_positives": [
+        "Legitimate remote applications or partners connecting from public IPs with expired or wrong credentials.",
+        "Clients behind public or carrier-grade NAT addresses, or internal networks using non-RFC1918 ranges.",
+        "Misconfigured services retrying with an old password after a rotation.",
+        "Authorized vulnerability scans or penetration tests."
+      ],
+      "response_steps": [
+        "Verify with the application or database owner whether the source IP and login are expected.",
+        "If unexpected, block the source IP at the perimeter firewall and restrict SQL port exposure to allowlisted addresses.",
+        "If any logon succeeded, reset the affected credentials, review sessions, created logins, xp_cmdshell use and recent queries.",
+        "Disable or rename 'sa' where possible, enforce strong passwords and lockout policies, and prefer Windows authentication.",
+        "Document findings and tune the rule for confirmed legitimate external clients."
+      ],
+      "severity_rationale": "Medium fits because a single failed logon is weak evidence, but external attempts against SQL Server are a common precursor to compromise and warrant prompt review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Failed 'sa' logon from a public documentation IP on the default instance",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 18456,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Level": "Information",
+          "Data": "sa, Reason: Password did not match that for the login provided. [CLIENT: 203.0.113.45]"
+        }
+      },
+      {
+        "description": "Failed logon for nonexistent login on a named instance from external IP",
+        "event": {
+          "Provider_Name": "MSSQL$SQLEXPRESS",
+          "EventID": 18456,
+          "Channel": "Application",
+          "Computer": "WS-0142",
+          "Level": "Information",
+          "Data": "admin, Reason: Could not find a login matching the name provided. [CLIENT: 198.51.100.23]"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Failed logon from an internal 10.x client is excluded by the private-range filter",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 18456,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Level": "Information",
+          "Data": "ANDES\\jperez, Reason: Failed to open the explicitly specified database 'Ventas'. [CLIENT: 10.20.4.17]"
+        }
+      },
+      {
+        "description": "Successful logon event (18454) from external IP does not match EventID 18456",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 18454,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Level": "Information",
+          "Data": "appuser [CLIENT: 203.0.113.45]"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

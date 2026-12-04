@@ -1,0 +1,111 @@
+{
+  "rule": {
+    "id": "fb3722e4-1a06-46b6-b772-253e2e7db933",
+    "title": "Function Call From Undocumented COM Interface EditionUpgradeManager",
+    "level": "medium",
+    "status": "test",
+    "author": "oscd.community, Dmitry Uchakin",
+    "path": "windows/process_access/proc_access_win_uac_bypass_editionupgrademanagerobj.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_uac_bypass_editionupgrademanagerobj.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso abrió un handle a otro proceso y editionupgrademanagerobj.dll estaba en la pila de llamadas. Ese módulo aloja la interfaz COM no documentada EditionUpgradeManager, que código público de prueba de concepto usa para evadir UAC.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) cuyo CallTrace contiene editionupgrademanagerobj.dll. Los ejecutables estándar normalmente no llaman a esta interfaz.",
+      "why_it_matters": "EditionUpgradeManager es un objeto COM con autoelevación. Un atacante puede llamarlo para ejecutar un proceso con integridad alta sin aviso de UAC. Esto corresponde a ATT&CK T1548.002, evasión del Control de cuentas de usuario, y le da privilegios de administrador desde un acceso inicial.",
+      "triage_steps": [
+        "Revise SourceImage, TargetImage, GrantedAccess y el CallTrace completo. Identifique qué proceso cargó editionupgrademanagerobj.dll y a qué proceso accedió.",
+        "Valide la ruta, la firma y el hash del proceso de origen. Trate como sospechosos los binarios en carpetas con escritura del usuario (AppData, Temp, Downloads).",
+        "Obtenga la cadena de procesos padre y la línea de comandos de SourceImage en los eventos de creación de procesos. Busque scripts, aplicaciones de Office o loaders desconocidos.",
+        "Busque procesos hijos elevados (por ejemplo Changepk.exe o cmd.exe) y cambios de nivel de integridad en el mismo host en +/- 15 minutos.",
+        "Revise los eventos de registro en busca de cambios en HKCU\\Environment, como windir o SystemRoot, cerca de la alerta. Las evasiones que usan variables de entorno dejan este rastro.",
+        "Revise los inicios de sesión recientes del usuario, las alertas previas del mismo host o usuario y otras detecciones de evasión de UAC."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Las actualizaciones de edición de Windows o los cambios de licencia (Configuración, Changepk.exe, slui.exe) pueden cargar este módulo. Confirme que los binarios sean de Microsoft, estén firmados y se ubiquen en System32.",
+        "Herramientas autorizadas de red team o de pruebas de UAC, como UACMe."
+      ],
+      "response_steps": [
+        "Confirme el uso malicioso: busque un proceso de origen sin firma o inusual, procesos hijos elevados o variables de entorno alteradas.",
+        "Si se confirma, aísle el host con el EDR y suspenda los procesos sospechosos. Antes, preserve la memoria y los binarios.",
+        "Elimine la persistencia y los archivos maliciosos, restaure los valores modificados en HKCU\\Environment y restablezca las credenciales del usuario.",
+        "Busque el mismo hash y el mismo patrón de CallTrace en otros endpoints. Considere configurar UAC en 'Notificar siempre' y quitar los privilegios de administrador local a los usuarios estándar."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el uso legítimo es raro y la técnica lleva a una escalada de privilegios, pero la alerta por sí sola no prueba una ejecución maliciosa."
+    },
+    "en": {
+      "summary": "A process opened a handle to another process, and editionupgrademanagerobj.dll was in the call stack. That module hosts the undocumented EditionUpgradeManager COM interface, which public proof-of-concept code abuses to bypass UAC.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) whose CallTrace contains editionupgrademanagerobj.dll. Standard executables do not normally call this interface.",
+      "why_it_matters": "EditionUpgradeManager is an auto-elevated COM object. Attackers can call it to start a process with high integrity without a UAC prompt. This is ATT&CK T1548.002, Bypass User Account Control, and it gives a foothold administrator rights.",
+      "triage_steps": [
+        "Review SourceImage, TargetImage, GrantedAccess and the full CallTrace. Note which process loaded editionupgrademanagerobj.dll and which process it accessed.",
+        "Check the source process path, signature and hash. Treat binaries in user-writable folders (AppData, Temp, Downloads) as suspicious.",
+        "Get the parent chain and command line of SourceImage from process creation events. Look for scripts, Office apps or unknown loaders.",
+        "Look for elevated child processes (for example Changepk.exe or cmd.exe) and integrity level changes on the same host within +/- 15 minutes.",
+        "Check registry events for changes to HKCU\\Environment values such as windir or SystemRoot near the alert. Bypasses that use environment variables leave this trace.",
+        "Check the user's recent logons, earlier alerts for the same host or user, and other UAC bypass detections."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Windows edition upgrades or license changes (Settings, Changepk.exe, slui.exe) may load this module. Confirm the binaries are signed Microsoft files in System32.",
+        "Authorized red-team or UAC testing tools such as UACMe."
+      ],
+      "response_steps": [
+        "Confirm malicious use by checking for an unsigned or unusual source process, elevated child processes or tampered environment variables.",
+        "If confirmed, isolate the host with EDR and suspend the suspicious processes. Preserve memory and binaries first.",
+        "Remove persistence and malicious files, restore any modified HKCU\\Environment values, and reset the user's credentials.",
+        "Hunt for the same hash and CallTrace pattern on other endpoints. Consider setting UAC to 'Always notify' and removing local admin rights from standard users."
+      ],
+      "severity_rationale": "Medium fits because legitimate use is rare and the technique leads to privilege escalation, but the alert alone does not prove malicious execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in AppData opens a process, and editionupgrademanagerobj.dll appears in the call stack.",
+        "event": {
+          "EventID": 10,
+          "UtcTime": "2024-05-14 13:22:41.118",
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "SourceProcessId": 6612,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetProcessId": 1184,
+          "GrantedAccess": "0x1410",
+          "SourceUser": "ANDES\\jperez",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\System32\\editionupgrademanagerobj.dll+1a2f3|C:\\Windows\\System32\\RPCRT4.dll+7a5e3|C:\\Windows\\System32\\combase.dll+1f3b2"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A normal process access event whose CallTrace contains only common system modules and no EditionUpgradeManager DLL.",
+        "event": {
+          "EventID": 10,
+          "UtcTime": "2024-05-14 13:25:02.540",
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+          "SourceProcessId": 7720,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetProcessId": 1184,
+          "GrantedAccess": "0x1000",
+          "SourceUser": "ANDES\\jperez",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\System32\\combase.dll+1f3b2|C:\\Windows\\System32\\RPCRT4.dll+7a5e3"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

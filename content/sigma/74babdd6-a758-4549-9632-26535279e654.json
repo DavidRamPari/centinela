@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "74babdd6-a758-4549-9632-26535279e654",
+    "title": "Suspicious Executable File Creation",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/file/file_event/file_event_win_susp_executable_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_susp_executable_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1564"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un ejecutable cuyo nombre aprovecha un segmento de ruta sin comillas en la raíz de una unidad (por ejemplo C:\\PerfLogs.exe) o que usa una doble extensión como .bat.exe o .sys.exe. Ambos patrones son raros en software legítimo y suelen indicar escalamiento de privilegios o suplantación.",
+      "what_it_detects": "Eventos de creación de archivo en los que TargetFilename termina en un ejecutable en la raíz de la unidad con el nombre de una carpeta del sistema ($Recycle.Bin, Documents and Settings, MSOCache, PerfLogs, Recovery) o en las dobles extensiones .bat.exe o .sys.exe.",
+      "why_it_matters": "Windows prueba primero estos nombres en la raíz cuando resuelve una ruta sin comillas que contiene espacios, así que dejar uno ahí permite secuestrar la ejecución de un servicio privilegiado (T1574.009). Las dobles extensiones ocultan ejecutables como scripts o drivers (T1564).",
+      "triage_steps": [
+        "Registre TargetFilename, Image (el proceso creador), User y host. Confirme si el archivo sigue en el disco.",
+        "Obtenga el hash, el firmante y el tamaño del archivo. Revise su reputación y los resultados de sandbox.",
+        "Revise Image y su cadena de procesos padre. Marque intérpretes de scripts, aplicaciones de Office, binarios en carpetas temporales o herramientas administrativas inesperadas.",
+        "Para los nombres en la raíz, liste los servicios con ImagePath sin comillas y con espacios (wmic service get name,pathname). Identifique qué servicio ejecutaría el archivo.",
+        "En el mismo host, +/- 15 minutos, busque creación o modificación de servicios, reinicios y tareas programadas nuevas.",
+        "Verifique si el archivo se ejecutó: eventos de proceso cuyo Image sea igual a TargetFilename y conexiones de red originadas por él.",
+        "Busque alertas previas del host y del usuario, y el mismo hash en otros equipos del entorno."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Un instalador mal hecho o software heredado que deja archivos con nombres extraños en C:\\.",
+        "Pruebas de penetración o ejercicios de red team autorizados."
+      ],
+      "response_steps": [
+        "Si confirma que el archivo es malicioso, aísle el host y preserve el archivo y la evidencia volátil.",
+        "Ponga el archivo en cuarentena después de recolectarlo. No lo borre antes de tener el hash y una copia.",
+        "Agregue comillas a las rutas de servicio vulnerables y elimine cualquier persistencia que se haya agregado.",
+        "Si un servicio ejecutó el archivo, trate la cuenta como comprometida: restablezca credenciales y busque el hash en toda la flota."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque estos nombres casi no tienen uso legítimo y suelen indicar un intento de ejecutar código como SYSTEM mediante la ruta de un servicio."
+    },
+    "en": {
+      "summary": "A process created an executable whose name abuses an unquoted path segment at a drive root (for example C:\\PerfLogs.exe) or uses a double extension such as .bat.exe or .sys.exe. Both patterns are rare in legitimate software and usually point to privilege escalation or masquerading.",
+      "what_it_detects": "File creation events where TargetFilename ends with a drive-root executable named after a system folder ($Recycle.Bin, Documents and Settings, MSOCache, PerfLogs, Recovery) or with the double extensions .bat.exe or .sys.exe.",
+      "why_it_matters": "Windows tries these drive-root names first when it resolves an unquoted path that contains spaces, so dropping one can hijack execution as a privileged service (T1574.009). Double extensions hide executables as scripts or drivers (T1564, Hide Artifacts / masquerading).",
+      "triage_steps": [
+        "Record TargetFilename, Image (the creating process), User and host. Confirm whether the file still exists on disk.",
+        "Get the file's hash, signer and size. Check reputation and sandbox results.",
+        "Review Image and its parent chain. Flag script hosts, Office applications, temp-folder binaries or unexpected admin tools.",
+        "For drive-root names, list services with unquoted ImagePath values containing spaces (wmic service get name,pathname). Identify which service would run the file.",
+        "On the same host within +/- 15 minutes, look for service creation or changes, restarts, reboots and new scheduled tasks.",
+        "Check whether the file has run: process creation events whose Image equals TargetFilename, and network connections from it.",
+        "Look for earlier alerts on this host and user, and for the same hash anywhere else in the environment."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "A poorly written installer or legacy software that drops oddly named files at C:\\.",
+        "Authorized penetration tests or red team exercises."
+      ],
+      "response_steps": [
+        "If you confirm the file is malicious, isolate the host and preserve the file and volatile evidence.",
+        "Quarantine the file after collecting it. Do not delete it before you have the hash and a copy.",
+        "Quote the vulnerable service paths and remove any persistence that was added.",
+        "If a service ran the file, treat the account as compromised: reset credentials and hunt for the hash fleet-wide."
+      ],
+      "severity_rationale": "High fits because these filenames have almost no legitimate use and often mean an attempt to run code as SYSTEM through a service path."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell drops C:\\PerfLogs.exe to exploit an unquoted service path",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\PerfLogs.exe",
+          "ProcessId": 4812
+        }
+      },
+      {
+        "description": "Double-extension executable written to the user's Downloads folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Downloads\\update.bat.exe",
+          "ProcessId": 6120
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate log file created inside the PerfLogs folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetFilename": "C:\\PerfLogs\\System\\Diagnostics\\report.etl",
+          "ProcessId": 1044
+        }
+      },
+      {
+        "description": "Normal batch script with a single extension",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\notepad.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Scripts\\backup.bat",
+          "ProcessId": 3388
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "rule": {
+    "id": "2632954e-db1c-49cb-9936-67d1ef1d17d2",
+    "title": "Addition of SID History to Active Directory Object",
+    "level": "medium",
+    "status": "stable",
+    "author": "Thomas Patzke, @atc_project (improvements)",
+    "path": "windows/builtin/security/win_security_susp_add_sid_history.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_add_sid_history.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1134.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró que se agregó SID History a una cuenta de AD (4765), que hubo un intento fallido de agregarlo (4766) o un cambio de usuario (4738) con un SidHistory no vacío. Si no hay una migración de dominio planificada, trátelo como posible escalamiento de privilegios o persistencia.",
+      "what_it_detects": "Eventos de seguridad de Windows 4765 y 4766, y cambios de cuenta 4738 en los que el campo SidHistory tiene un SID real y no '-', '%%1793' ni un valor vacío.",
+      "why_it_matters": "La inyección de SID History (ATT&CK T1134.005) permite que una cuenta lleve SID adicionales, como Domain Admins o Enterprise Admins. Así obtiene esos privilegios sin pertenecer a los grupos, de forma sigilosa y persistente.",
+      "triage_steps": [
+        "Identifique el EventID, el controlador de dominio, la cuenta destino (TargetUserName/TargetSid) y el actor (SubjectUserName, SubjectLogonId).",
+        "Resuelva cada SID de SidHistory o SidList. Escale de inmediato si termina en -500, -512, -518, -519 o -544, o si pertenece al mismo dominio.",
+        "Verifique si hay un proyecto de migración aprobado con ADMT u otra herramienta similar y si el actor es una cuenta de migración autorizada.",
+        "En el mismo DC, busque los eventos 4624 que coincidan con el SubjectLogonId del actor y revise el host y la IP de origen en +/- 15 minutos.",
+        "Busque indicios de DCShadow o de herramientas tipo Mimikatz: registros de DC nuevos, eventos de replicación (4928/4929) o 4662 sobre sIDHistory en el mismo periodo.",
+        "Pivotee sobre la cuenta destino: inicios de sesión, cambios de grupo y accesos a recursos sensibles posteriores al evento.",
+        "Revise alertas previas del actor, de la cuenta destino y del host de origen. Un 4766 fallido también puede indicar un intento."
+      ],
+      "false_positives": [
+        "Migración planificada de cuentas entre dominios o bosques con ADMT u otras herramientas similares.",
+        "Proyectos de consolidación de dominios ejecutados por el equipo de identidad desde cuentas de servicio aprobadas.",
+        "Dominios de laboratorio o de prueba donde los administradores ensayan procedimientos de migración."
+      ],
+      "response_steps": [
+        "Pida al equipo de identidad y a los registros de cambios que confirmen si el cambio es legítimo antes de actuar.",
+        "Si no está autorizado, deshabilite la cuenta destino y restablezca las credenciales del actor.",
+        "Tras la verificación, elimine el valor malicioso de sIDHistory con un procedimiento aprobado, por ejemplo Set-ADUser -Remove @{sIDHistory=...}.",
+        "Investigue el host de origen en busca de herramientas de robo de credenciales y evalúe restablecer KRBTGT si el compromiso del dominio es probable.",
+        "Audite todas las cuentas que tengan sIDHistory con SID privilegiados o del mismo dominio y habilite SID filtering en las relaciones de confianza."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque un abuso real implica escalamiento de privilegios en el dominio, pero las migraciones legítimas generan eventos idénticos."
+    },
+    "en": {
+      "summary": "A domain controller logged that SID History was added to an AD account (4765), that an addition failed (4766), or that a user change (4738) has a non-empty SidHistory value. Outside a planned domain migration, treat this as possible privilege escalation or persistence.",
+      "what_it_detects": "Windows Security events 4765 and 4766, plus 4738 user account changes where the SidHistory field has a real SID rather than '-', '%%1793' or empty.",
+      "why_it_matters": "SID History injection (ATT&CK T1134.005) lets an account carry extra SIDs, such as Domain Admins or Enterprise Admins. The account then gets those rights without being in the groups, which makes it stealthy and persistent.",
+      "triage_steps": [
+        "Identify the EventID, the domain controller, the target account (TargetUserName/TargetSid) and the actor (SubjectUserName, SubjectLogonId).",
+        "Resolve each SID in SidHistory or SidList. Escalate right away if it ends in -500, -512, -518, -519 or -544, or is from the same domain.",
+        "Check whether a migration project with ADMT or similar tooling is approved and whether the actor is an approved migration account.",
+        "On the same DC, look for 4624 logons that match the actor's SubjectLogonId and review their source host and IP within +/- 15 minutes.",
+        "Look for DCShadow or Mimikatz-style activity: new DC registrations, replication events (4928/4929) or 4662 on sIDHistory near the same time.",
+        "Pivot on the target account: logons, group changes and access to sensitive resources after the event.",
+        "Check earlier alerts for the actor, the target account and the source host. A 4766 failure can also mean someone attempted it."
+      ],
+      "false_positives": [
+        "Planned account migration between domains or forests using ADMT or similar tools.",
+        "Domain consolidation projects run by identity teams from approved service accounts.",
+        "Lab or test domains where admins practice migration procedures."
+      ],
+      "response_steps": [
+        "Ask the identity team and the change records to confirm whether the change is legitimate before you act.",
+        "If it is unauthorized, disable the target account and reset the actor's credentials.",
+        "After verification, remove the malicious SID History value with an approved procedure, for example Set-ADUser -Remove @{sIDHistory=...}.",
+        "Investigate the source host for credential theft tools, and consider a KRBTGT reset if domain compromise is likely.",
+        "Audit all accounts for sIDHistory values with privileged or same-domain SIDs, and enable SID filtering on trusts."
+      ],
+      "severity_rationale": "Medium fits because a real abuse means domain privilege escalation, but legitimate migrations produce identical events."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Event 4765: SID History with the Domain Admins SID added to a regular user",
+        "event": {
+          "EventID": 4765,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A1F",
+          "TargetUserName": "mlopez",
+          "TargetDomainName": "ANDES",
+          "TargetSid": "S-1-5-21-1111111111-2222222222-3333333333-1187",
+          "SourceUserName": "mlopez",
+          "SourceSid": "S-1-5-21-1111111111-2222222222-3333333333-1187",
+          "SidList": "S-1-5-21-1111111111-2222222222-3333333333-512"
+        }
+      },
+      {
+        "description": "Event 4738 where the SidHistory field contains an Enterprise Admins SID",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC02.andes.example.com",
+          "SubjectUserName": "svc-backup",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "rgomez",
+          "TargetDomainName": "ANDES",
+          "SidHistory": "S-1-5-21-1111111111-2222222222-3333333333-519",
+          "UserAccountControl": "-"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Routine 4738 password-related change where SidHistory is unchanged (%%1793)",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "helpdesk01",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "SidHistory": "%%1793",
+          "PasswordLastSet": "10/25/2024 2:03:12 PM"
+        }
+      },
+      {
+        "description": "4738 account change with SidHistory set to '-'",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC02.andes.example.com",
+          "SubjectUserName": "admin.ti",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "mlopez",
+          "TargetDomainName": "ANDES",
+          "SidHistory": "-",
+          "UserAccountControl": "%%2080"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

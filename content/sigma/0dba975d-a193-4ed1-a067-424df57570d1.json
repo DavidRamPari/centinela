@@ -1,0 +1,137 @@
+{
+  "rule": {
+    "id": "0dba975d-a193-4ed1-a067-424df57570d1",
+    "title": "Uncommon Network Connection Initiated By Certutil.EXE",
+    "level": "high",
+    "status": "test",
+    "author": "frack113, Florian Roth (Nextron Systems)",
+    "path": "windows/network_connection/net_connection_win_certutil_initiated_connection.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_certutil_initiated_connection.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1105"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "certutil.exe inició una conexión de red saliente a los puertos 80, 135, 443 o 445. Esto suele indicar que se usó certutil para descargar un archivo o contactar un host remoto, un uso poco común y conocido para entregar payloads.",
+      "what_it_detects": "Eventos de conexión de red de Sysmon (Event ID 3) donde Image termina en \\certutil.exe, Initiated es true y DestinationPort es 80, 135, 443 o 445.",
+      "why_it_matters": "Certutil es un binario firmado de Windows. Los atacantes lo abusan para descargar herramientas o payloads con opciones como -urlcache o -verifyctl. Corresponde a ATT&CK T1105 (Ingress Tool Transfer).",
+      "triage_steps": [
+        "Revise DestinationIp, DestinationHostname y DestinationPort. Determine si el destino es un servidor PKI/CRL interno o un host externo o nunca visto.",
+        "Ubique el evento de creación de proceso correspondiente y revise el CommandLine de certutil: -urlcache, -split, -f, -verifyctl, -decode, URLs y rutas de salida.",
+        "Revise ParentImage y la cadena de procesos. Son sospechosos Office, intérpretes de scripts, mshta o un cmd lanzado desde un documento.",
+        "Identifique el User y confirme si esa cuenta suele ejecutar certutil en este equipo.",
+        "Busque archivos escritos por certutil en +/- 15 minutos. Obtenga su hash, consulte su reputación y verifique si se ejecutaron.",
+        "Busque conexiones al mismo IP o dominio desde otros equipos y revise alertas previas del mismo host o usuario."
+      ],
+      "false_positives": [
+        "La regla no lista ninguno, pero administradores o scripts de PKI pueden usar certutil para obtener CRL o certificados de servidores internos en los puertos 80 o 443.",
+        "Inscripción o diagnóstico de certificados por parte de TI contra una CA vía RPC (puerto 135)."
+      ],
+      "response_steps": [
+        "Valide el comando y el destino con el responsable del equipo o con TI antes de actuar.",
+        "Si es malicioso, aísle el endpoint y bloquee el IP o dominio de destino en el proxy y el firewall.",
+        "Ponga en cuarentena los archivos descargados y los procesos hijos, y conserve hashes y muestras para análisis.",
+        "Busque los mismos hashes y destinos en todo el entorno y restablezca credenciales si la cuenta del usuario quedó comprometida."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque certutil casi nunca se conecta a la red en uso normal, y estas conexiones suelen indicar la descarga de un payload."
+    },
+    "en": {
+      "summary": "certutil.exe started an outbound network connection on port 80, 135, 443 or 445. This usually means certutil was used to download a file or reach a remote host. That use is uncommon and a known way to deliver payloads.",
+      "what_it_detects": "Sysmon network connection events (Event ID 3) where Image ends with \\certutil.exe, Initiated is true and DestinationPort is 80, 135, 443 or 445.",
+      "why_it_matters": "Certutil is a signed Windows binary, so attackers abuse it to download tools or payloads with options like -urlcache or -verifyctl. This is ATT&CK T1105, Ingress Tool Transfer.",
+      "triage_steps": [
+        "Check DestinationIp, DestinationHostname and DestinationPort. Is the destination an internal PKI/CRL server or an external or newly seen host?",
+        "Find the matching process creation event and read the certutil CommandLine. Look for -urlcache, -split, -f, -verifyctl, -decode, URLs and output paths.",
+        "Review ParentImage and its parent chain. Office apps, script hosts, mshta or cmd started by a document are suspicious.",
+        "Identify the User and whether that account normally runs certutil on this host.",
+        "Look for files written by certutil within +/- 15 minutes. Hash them, check reputation and check whether they were run.",
+        "Search other hosts for connections to the same destination IP or domain, and look for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "The rule lists none, but administrators or PKI scripts may run certutil to fetch CRLs or certificates from internal servers on port 80 or 443.",
+        "Certificate enrollment or troubleshooting by IT staff that contacts a CA over RPC (port 135)."
+      ],
+      "response_steps": [
+        "Check the command line and destination with the host owner or IT before you take any action.",
+        "If the activity is malicious, isolate the endpoint and block the destination IP or domain at the proxy and firewall.",
+        "Quarantine any downloaded files and their child processes, and keep hashes and samples for analysis.",
+        "Hunt for the same hashes and destinations across the environment, then reset credentials if the user context was compromised."
+      ],
+      "severity_rationale": "High fits because certutil rarely connects to the network in normal use, and a connection like this often means a payload is being downloaded."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "certutil downloads a payload over HTTPS from an external host",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\System32\\certutil.exe",
+          "Initiated": "true",
+          "DestinationPort": 443,
+          "DestinationIp": "203.0.113.45",
+          "DestinationHostname": "cdn.example.com",
+          "SourceIp": "10.10.4.142",
+          "Protocol": "tcp",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.local"
+        }
+      },
+      {
+        "description": "SysWOW64 certutil connects over HTTP on port 80",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\SysWOW64\\CertUtil.exe",
+          "Initiated": "true",
+          "DestinationPort": 80,
+          "DestinationIp": "198.51.100.23",
+          "SourceIp": "10.10.4.77",
+          "Protocol": "tcp",
+          "User": "ANDES\\mrojas",
+          "Computer": "WS-0077.andes.local"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "certutil connection on port 8080, which is not in the rule's port list",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\System32\\certutil.exe",
+          "Initiated": "true",
+          "DestinationPort": 8080,
+          "DestinationIp": "198.51.100.10",
+          "SourceIp": "10.10.4.142",
+          "Protocol": "tcp",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.local"
+        }
+      },
+      {
+        "description": "Browser-initiated HTTPS connection; the image is not certutil",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          "Initiated": "true",
+          "DestinationPort": 443,
+          "DestinationIp": "203.0.113.80",
+          "DestinationHostname": "www.example.org",
+          "SourceIp": "10.10.4.142",
+          "Protocol": "tcp",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.local"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "9b0f8a61-91b2-464f-aceb-0527e0a45020",
+    "title": "Potential COM Object Hijacking Via TreatAs Subkey - Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Kutepov Anton, oscd.community",
+    "path": "windows/registry/registry_set/registry_set_persistence_com_key_linking.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_com_key_linking.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.015"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de svchost.exe escribió una subclave TreatAs en Classes\\CLSID del hive de un usuario. Esto puede redirigir una clase COM legítima hacia un CLSID controlado por un atacante para lograr persistencia o ejecución de código.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene HKU\\, Classes\\CLSID\\ y \\TreatAs, excluyendo las escrituras hechas por C:\\Windows\\System32\\svchost.exe.",
+      "why_it_matters": "TreatAs indica a COM que emule una clase con otra. Si un CLSID de uso frecuente apunta a uno malicioso, el servidor del atacante se carga al instanciar la clase, sin privilegios de administrador (ATT&CK T1546.015, secuestro de COM).",
+      "triage_steps": [
+        "Revise TargetObject: anote el SID del usuario y el CLSID secuestrado; en Details obtenga el CLSID al que ahora apunta.",
+        "Busque ambos CLSID en HKU\\<SID>_Classes\\CLSID y HKLM\\SOFTWARE\\Classes\\CLSID; verifique las rutas InprocServer32/LocalServer32 del CLSID destino.",
+        "Analice Image y su cadena de procesos padre: reg.exe, powershell.exe, scripts o binarios desconocidos en carpetas del usuario son sospechosos.",
+        "Valide la DLL o EXE referenciada: firma, reputación del hash, fecha de creación y ubicación (AppData, Temp, ProgramData).",
+        "Pivote en el mismo host +/- 15 minutos: otras escrituras al mismo CLSID, creación del binario servidor y nuevos procesos.",
+        "Revise alertas previas del mismo usuario y host, y busque el mismo CLSID destino o hash de la DLL en otros equipos."
+      ],
+      "false_positives": [
+        "Utilidades del sistema o heredadas que, en casos raros, crean claves TreatAs por compatibilidad.",
+        "Instaladores de software o registro de componentes COM/Office en contexto de usuario.",
+        "Pruebas autorizadas de red team o de Atomic Red Team para T1546.015."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa validando el binario servidor del CLSID destino y el proceso que escribió la clave.",
+        "Si es maliciosa, aísle el endpoint y exporte las claves de registro y el binario como evidencia.",
+        "Elimine la subclave TreatAs y el registro del CLSID falso; ponga en cuarentena el binario referenciado tras verificarlo.",
+        "Busque el mismo CLSID o hash en toda la flota, restablezca credenciales del usuario si se confirma el compromiso y vigile si reaparece."
+      ],
+      "severity_rationale": "Media es adecuada porque las escrituras TreatAs en hives de usuario son poco comunes y permiten persistencia sigilosa, pero algún software legítimo puede crearlas y se requiere contexto."
+    },
+    "en": {
+      "summary": "A process other than svchost.exe wrote a TreatAs subkey under a user's Classes\\CLSID hive. This can redirect a legitimate COM class to an attacker-controlled CLSID for persistence or code execution.",
+      "what_it_detects": "Registry set events where TargetObject contains HKU\\, Classes\\CLSID\\ and \\TreatAs, excluding writes made by C:\\Windows\\System32\\svchost.exe.",
+      "why_it_matters": "TreatAs tells COM to emulate one class with another. Pointing a frequently used CLSID at a malicious one loads the attacker's server whenever the class is instantiated, without admin rights (ATT&CK T1546.015, Component Object Model Hijacking).",
+      "triage_steps": [
+        "Read TargetObject: note the user SID and the hijacked CLSID, then read Details to get the CLSID it now points to.",
+        "Look up both CLSIDs under HKU\\<SID>_Classes\\CLSID and HKLM\\SOFTWARE\\Classes\\CLSID; check InprocServer32/LocalServer32 paths of the target CLSID.",
+        "Examine Image and its parent chain: reg.exe, powershell.exe, scripts or unknown binaries in user-writable folders are suspicious.",
+        "Check the referenced DLL or EXE: signer, hash reputation, creation time and location (AppData, Temp, ProgramData).",
+        "Pivot on the same host +/- 15 minutes for other registry writes to the same CLSID, file creation of the server binary and process launches.",
+        "Review earlier alerts for the same user and host, and search other hosts for the same target CLSID or DLL hash."
+      ],
+      "false_positives": [
+        "Rare system or legacy utilities that create TreatAs linking keys for backward compatibility.",
+        "Software installers or Office/COM component registration running in user context.",
+        "Authorized red-team or Atomic Red Team T1546.015 tests."
+      ],
+      "response_steps": [
+        "Confirm maliciousness by validating the target CLSID server binary and the writing process.",
+        "If malicious, isolate the endpoint and export the affected registry keys and binary as evidence.",
+        "Remove the TreatAs subkey and the rogue CLSID registration, quarantine the referenced binary after verification.",
+        "Hunt for the same CLSID or hash fleet-wide, reset the user's credentials if compromise is confirmed, and monitor for reappearance."
+      ],
+      "severity_rationale": "Medium fits because TreatAs writes in user hives are uncommon and enable stealthy persistence, but some legitimate software may create them, so context is required."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe adds a TreatAs subkey in the user's Classes hive redirecting a CLSID (Atomic-style COM hijack).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Classes\\CLSID\\{00000001-0000-0000-0000-0000FEEDACDC}\\TreatAs\\(Default)",
+          "Details": "{00000001-0000-0000-0000-0000FEEDACDD}",
+          "ProcessId": 6120
+        }
+      },
+      {
+        "description": "PowerShell writes TreatAs under the user's _Classes hive.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1207_Classes\\CLSID\\{0003000A-0000-0000-C000-000000000046}\\TreatAs\\(Default)",
+          "Details": "{6C1F9A2B-4E3D-4B5A-9C7E-1A2B3C4D5E6F}",
+          "ProcessId": 4488
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "svchost.exe writes the TreatAs key; excluded by filter_main_svchost.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\WINDOWS\\system32\\svchost.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\CLSID\\{0003000A-0000-0000-C000-000000000046}\\TreatAs\\(Default)",
+          "Details": "{00020C01-0000-0000-C000-000000000046}",
+          "ProcessId": 1312
+        }
+      },
+      {
+        "description": "Installer writes TreatAs under HKLM, not a user hive (no HKU\\).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\CLSID\\{00020906-0000-0000-C000-000000000046}\\TreatAs\\(Default)",
+          "Details": "{00020900-0000-0000-C000-000000000046}",
+          "ProcessId": 5032
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

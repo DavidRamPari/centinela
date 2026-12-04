@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "c420410f-c2d8-4010-856b-dffe21866437",
+    "title": "Enable LM Hash Storage",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_system_lsa_nolmhash.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_system_lsa_nolmhash.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso estableció en 0 el valor NoLMHash de LSA, lo que permite que Windows vuelva a almacenar hashes LAN Manager (LM) de contraseñas. Esto debilita el almacenamiento de credenciales y rara vez es legítimo.",
+      "what_it_detects": "Eventos de modificación de registro (por ejemplo, Sysmon Event ID 13) donde TargetObject termina en System\\CurrentControlSet\\Control\\Lsa\\NoLMHash y Details es DWORD (0x00000000).",
+      "why_it_matters": "Los hashes LM son débiles y se crackean con facilidad. Con el valor en 0, Windows puede guardarlos en la SAM local o en Active Directory en el siguiente cambio de contraseña; un volcado posterior entrega hashes fáciles de romper. Corresponde a ATT&CK T1112 (Modify Registry), usado para debilitar defensas.",
+      "triage_steps": [
+        "Confirme TargetObject, que Details sea DWORD (0x00000000), el host y la hora. Verifique si el host es controlador de dominio, porque el impacto sería en todo el dominio.",
+        "Identifique Image, ProcessId y User del proceso que escribió el valor. Determine si fue reg.exe, powershell.exe, regedit.exe o un binario inesperado.",
+        "Revise la creación de procesos en el mismo host en +/- 15 minutos: CommandLine y ParentImage. Busque también la alerta relacionada de process_creation.",
+        "Busque actividad de acceso a credenciales cercana: acceso a LSASS, volcado de SAM o NTDS.dit, otros cambios en la clave Lsa, o servicios y tareas nuevos.",
+        "Consulte gestión de cambios y GPO por una excepción aprobada de compatibilidad, incluidas ediciones de la directiva 'No almacenar valor de hash de LAN Manager'.",
+        "Revise alertas previas del mismo host y usuario, y los cambios de contraseña posteriores a la modificación."
+      ],
+      "false_positives": [
+        "La regla no lista falsos positivos conocidos. Un caso poco frecuente es un cambio aprobado de compatibilidad con sistemas muy antiguos que requieren autenticación LM.",
+        "Pruebas de líneas base de seguridad o scripts de laboratorio que alternan NoLMHash deliberadamente."
+      ],
+      "response_steps": [
+        "Valide con el responsable del sistema o con los registros de cambios. Si no hay aprobación, trátelo como malicioso y escale.",
+        "Restablezca NoLMHash a 1 o aplíquelo por GPO, y confirme el valor en el host.",
+        "Aísle el host si hay otra actividad sospechosa. Investigue el proceso que escribió el valor y la cuenta que lo ejecutó.",
+        "Restablezca las contraseñas cambiadas después de la modificación para eliminar hashes LM almacenados. En controladores de dominio, revise AD.",
+        "Busque el mismo cambio de registro en otros hosts."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el cambio casi no tiene uso legítimo y debilita directamente el almacenamiento de credenciales, a menudo como preparación para robarlas."
+    },
+    "en": {
+      "summary": "A process set the LSA registry value NoLMHash to 0, which lets Windows store LAN Manager (LM) password hashes again. This weakens credential storage and is rarely done for legitimate reasons.",
+      "what_it_detects": "Registry set events (for example Sysmon Event ID 13) where TargetObject ends with System\\CurrentControlSet\\Control\\Lsa\\NoLMHash and Details is DWORD (0x00000000).",
+      "why_it_matters": "LM hashes are weak and easy to crack. Once this value is 0, Windows can store LM hashes in the local SAM or Active Directory the next time a password changes, so attackers who later dump credentials get hashes they can crack quickly. This is ATT&CK T1112 (Modify Registry), used to weaken defenses.",
+      "triage_steps": [
+        "Confirm TargetObject, Details = DWORD (0x00000000), the host, and the timestamp. Check whether the host is a domain controller, because that affects the whole domain.",
+        "Identify Image, ProcessId and User for the writer process. Note whether it was reg.exe, powershell.exe, regedit.exe or an unexpected binary.",
+        "Pivot to process creation on the same host within +/- 15 minutes. Review the CommandLine and ParentImage, and look for the related process_creation rule alert.",
+        "Check for nearby credential-access activity: LSASS access, SAM or NTDS.dit dumping, other Lsa key changes, or new services or tasks.",
+        "Check change management and Group Policy for an approved legacy-compatibility change, and look at GPO edits involving the 'Do not store LAN Manager hash' setting.",
+        "Look for earlier alerts on the same host and user, and for any password changes after the modification."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Rare causes are approved compatibility work for very old systems that need LM authentication.",
+        "Security baseline testing or lab hardening scripts that deliberately toggle NoLMHash."
+      ],
+      "response_steps": [
+        "Verify with the system owner or change records. If there is no approval, treat it as malicious and escalate.",
+        "Set NoLMHash back to 1, or enforce it through GPO, and confirm the value on the host.",
+        "Isolate the host if other suspicious activity is present. Investigate the writer process and the account that ran it.",
+        "Reset passwords for accounts changed after the modification so stored LM hashes are removed. On domain controllers, check for LM hashes in AD.",
+        "Hunt for the same registry change on other hosts."
+      ],
+      "severity_rationale": "High fits because the change has no common legitimate use and directly weakens credential storage, often as preparation for credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets NoLMHash to 0 on a workstation",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 4512,
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\NoLMHash",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "PowerShell sets NoLMHash to 0 on a domain controller",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 7720,
+          "User": "ANDES\\adm_mrojas",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\NoLMHash",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Hardening: Group Policy sets NoLMHash to 1, the secure value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "ProcessId": 1288,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\NoLMHash",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "A different Lsa value is set to 0, not NoLMHash",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 4620,
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\LmCompatibilityLevel",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

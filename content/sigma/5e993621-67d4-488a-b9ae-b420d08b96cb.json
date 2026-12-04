@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "5e993621-67d4-488a-b9ae-b420d08b96cb",
+    "title": "Service Installation in Suspicious Folder",
+    "level": "medium",
+    "status": "test",
+    "author": "pH-T (Nextron Systems)",
+    "path": "windows/builtin/system/service_control_manager/win_system_susp_service_installation_folder.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_susp_service_installation_folder.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1543.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un nuevo servicio de Windows (evento 7045 de System) cuyo binario está en una carpeta AppData de usuario o en una ruta UNC de loopback (\\\\127.0.0.1 o \\\\localhost). Los servicios legítimos casi nunca se ejecutan desde ahí, por lo que puede tratarse de persistencia o escalamiento de privilegios.",
+      "what_it_detects": "Evento 7045 del Service Control Manager donde ImagePath contiene \\AppData\\, \\\\127.0.0.1 o \\\\localhost. Se excluye Zoom Sharing Service (CptService.exe en Common Files\\Zoom).",
+      "why_it_matters": "Los atacantes crean servicios (ATT&CK T1543.003, Windows Service) para lograr persistencia y ejecución como SYSTEM. Binarios en AppData, escribible por el usuario, o en recursos admin vía loopback son típicos de droppers y de herramientas de ejecución remota estilo PsExec o Impacket.",
+      "triage_steps": [
+        "Revise ServiceName, ImagePath, ServiceType, StartType y AccountName del evento 7045; confirme si corre como LocalSystem y con inicio automático.",
+        "Verifique si el binario de ImagePath existe; obtenga hash, firmante, tamaño y fecha de creación, y consúltelo en threat intelligence.",
+        "Identifique a qué perfil de usuario pertenece la ruta AppData y si ese usuario tenía sesión activa al momento de la alerta.",
+        "Para rutas \\\\127.0.0.1 o \\\\localhost, busque accesos a ADMIN$ o C$, logons tipo 3 (4624) y herramientas remotas en el mismo host +/- 15 minutos.",
+        "Ubique el proceso que creó el servicio: sc.exe, New-Service de PowerShell o escrituras en HKLM\\SYSTEM\\CurrentControlSet\\Services; revise su proceso padre y línea de comandos.",
+        "Examine ImagePath en busca de cmd.exe /c, powershell o argumentos codificados que indiquen un comando único y no un servicio real.",
+        "Busque el mismo ServiceName o hash en otros hosts y alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Instaladores o actualizadores por usuario que registran un servicio auxiliar desde AppData (algunas herramientas de videoconferencia, sincronización o navegadores).",
+        "Scripts de administración o despliegue que copian herramientas a un perfil y las instalan como servicio durante soporte técnico.",
+        "Software que se instala mediante rutas UNC de loopback en pruebas o empaquetado."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o con el registro de cambios si el servicio y el binario son esperados.",
+        "Si no hay explicación, aísle el host, detenga y deshabilite el servicio, y preserve el binario y los logs antes de borrar nada.",
+        "Restablezca las credenciales de la cuenta que creó el servicio y de cualquier cuenta usada para acceder remotamente al host.",
+        "Tras recolectar evidencia, elimine el servicio y los archivos maliciosos, busque el hash en toda la flota y agregue exclusiones solo para software legítimo verificado."
+      ],
+      "severity_rationale": "Media es adecuada porque el patrón es una señal fuerte de persistencia, pero algún software por usuario instala servicios legítimamente desde AppData y requiere verificación."
+    },
+    "en": {
+      "summary": "A new Windows service was registered (System event 7045) whose binary path points to a user AppData folder or to a loopback UNC path (\\\\127.0.0.1 or \\\\localhost). Legitimate services rarely run from these locations, so treat it as possible persistence or privilege escalation.",
+      "what_it_detects": "Service Control Manager event ID 7045 where ImagePath contains \\AppData\\, \\\\127.0.0.1 or \\\\localhost. The Zoom Sharing Service (CptService.exe under Common Files\\Zoom) is excluded.",
+      "why_it_matters": "Attackers create services (ATT&CK T1543.003, Windows Service) to get persistence and SYSTEM-level execution. Binaries in user-writable AppData folders and loopback admin-share paths are typical of malware droppers and remote execution tools such as PsExec-style or Impacket-style service creation.",
+      "triage_steps": [
+        "Read ServiceName, ImagePath, ServiceType, StartType and AccountName from the 7045 event; note whether it runs as LocalSystem and starts automatically.",
+        "Check whether the ImagePath binary exists; collect its hash, signer, size and creation time, and look it up in threat intelligence.",
+        "Identify which user profile owns the AppData path and whether that user was logged on at alert time.",
+        "For \\\\127.0.0.1 or \\\\localhost paths, look for ADMIN$ or C$ access, logon type 3 events (4624) and remote tools on the same host within +/- 15 minutes.",
+        "Find the process that created the service: sc.exe, PowerShell New-Service, or registry writes under HKLM\\SYSTEM\\CurrentControlSet\\Services; review its parent process and command line.",
+        "Inspect ImagePath for cmd.exe /c, powershell or encoded arguments that indicate a one-shot command rather than a real service.",
+        "Search for the same ServiceName or hash on other hosts and earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Per-user installers or updaters that register a helper service from AppData (some conferencing, sync or browser tools).",
+        "Admin or deployment scripts that copy tools into a profile folder and install them as a service during troubleshooting.",
+        "Software installing via loopback UNC paths during packaging or testing."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or change records whether the service and binary are expected.",
+        "If unexplained, isolate the host, stop and disable the service, and preserve the binary and event logs before deleting anything.",
+        "Reset credentials of the account that created the service and of any account used in remote access to the host.",
+        "Remove the service and malicious files after evidence capture, hunt for the hash fleet-wide, and add a tuned exclusion only for verified legitimate software."
+      ],
+      "severity_rationale": "Medium fits because the pattern is a strong persistence signal but some per-user software legitimately installs services from AppData, so verification is needed."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Auto-start LocalSystem service pointing to an executable in a user's AppData\\Roaming folder.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "WinUpdSvc",
+          "ImagePath": "C:\\Users\\jperez\\AppData\\Roaming\\WinUpd\\updsvc.exe",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Demand-start service running cmd.exe to launch a batch file from AppData\\Local\\Temp.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "ServiceName": "tmpsvc_4821",
+          "ImagePath": "%COMSPEC% /c C:\\Users\\mgarcia\\AppData\\Local\\Temp\\run.bat",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Zoom Sharing Service whose ImagePath references AppData as an argument; excluded by the Zoom filter.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "Zoom Sharing Service",
+          "ImagePath": "\"C:\\Program Files\\Common Files\\Zoom\\Support\\CptService.exe\" -user_path \"C:\\Users\\jperez\\AppData\\Roaming\\Zoom\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Normal service installed from Program Files; no AppData or loopback path.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleBackupAgent",
+          "ImagePath": "\"C:\\Program Files\\ExampleCorp\\Backup\\agent.exe\"",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

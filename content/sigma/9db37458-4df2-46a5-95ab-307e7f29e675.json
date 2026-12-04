@@ -1,0 +1,103 @@
+{
+  "rule": {
+    "id": "9db37458-4df2-46a5-95ab-307e7f29e675",
+    "title": "Exchange Set OabVirtualDirectory ExternalUrl Property",
+    "level": "high",
+    "status": "test",
+    "author": "Jose Rodriguez @Cyb3rPandaH",
+    "path": "windows/builtin/msexchange/win_exchange_set_oabvirtualdirectory_externalurl.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/msexchange/win_exchange_set_oabvirtualdirectory_externalurl.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1505.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se ejecutó Set-OabVirtualDirectory en Exchange con un valor ExternalUrl que contiene un bloque script con Page_Load. Es un patrón conocido para plantar una webshell ASPX en el directorio virtual OAB.",
+      "what_it_detects": "Entradas del log MSExchange Management donde una sola línea contiene Set-OabVirtualDirectory, ExternalUrl, Page_Load y script, es decir, código del lado del servidor dentro de la URL externa de OAB.",
+      "why_it_matters": "Al exportar la configuración del directorio OAB a un archivo .aspx, el código en ExternalUrl se convierte en una webshell en IIS (T1505.003, Web Shell), lo que da persistencia y ejecución remota de comandos en el servidor Exchange.",
+      "triage_steps": [
+        "Lea el mensaje completo del evento: parámetros de Set-OabVirtualDirectory, valor de ExternalUrl, Identity y el usuario o cuenta que ejecutó el cmdlet.",
+        "Ejecute Get-OabVirtualDirectory | fl Identity,ExternalUrl,InternalUrl para confirmar si el valor malicioso sigue configurado.",
+        "Busque archivos .aspx creados o modificados recientemente en las carpetas OAB, owa/auth y ecp bajo la ruta de instalación de Exchange y en inetpub; calcule el hash.",
+        "Revise los logs de IIS +/- 15 minutos y en días posteriores: POST a rutas .aspx inusuales, IP de origen y user agent.",
+        "Revise procesos hijo de w3wp.exe (cmd.exe, powershell.exe) en el mismo host y alrededor de la hora del evento.",
+        "Verifique otros cmdlets en el mismo log, como Set-*VirtualDirectory, New-MailboxExportRequest o cambios de roles RBAC.",
+        "Busque alertas previas para el mismo servidor, la misma cuenta y las mismas IP de origen; confirme el nivel de parches de Exchange."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Un ExternalUrl legítimo nunca contiene script ni Page_Load.",
+        "Pruebas autorizadas de red team o de validación de detecciones; confírmelas con el responsable antes de cerrar."
+      ],
+      "response_steps": [
+        "Escale como incidente. Aísle el servidor Exchange o restrinja su exposición a Internet tras coordinar con el equipo de mensajería.",
+        "Preserve evidencia: copias del log, archivos .aspx sospechosos con sus hashes, logs de IIS y memoria si es posible.",
+        "Restaure ExternalUrl a su valor legítimo y elimine los archivos de webshell solo después de recolectar la evidencia.",
+        "Restablezca las credenciales de la cuenta que ejecutó el cmdlet y de las cuentas privilegiadas expuestas en el servidor.",
+        "Aplique las actualizaciones de seguridad de Exchange pendientes y busque la misma actividad en otros servidores Exchange."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque código de servidor en ExternalUrl no tiene uso legítimo y suele indicar una webshell activa en un servidor crítico."
+    },
+    "en": {
+      "summary": "Set-OabVirtualDirectory was run on Exchange with an ExternalUrl value containing a script block with Page_Load. This is a known way to plant an ASPX web shell through the OAB virtual directory.",
+      "what_it_detects": "MSExchange Management log entries where one line contains Set-OabVirtualDirectory, ExternalUrl, Page_Load and script, which means server-side code was placed in the OAB external URL.",
+      "why_it_matters": "When the OAB directory configuration is exported to an .aspx file, the code in ExternalUrl becomes an IIS web shell (T1505.003, Web Shell). That gives the attacker persistence and remote command execution on the Exchange server.",
+      "triage_steps": [
+        "Read the full event message: the Set-OabVirtualDirectory parameters, the ExternalUrl value, Identity, and the user or account that ran the cmdlet.",
+        "Run Get-OabVirtualDirectory | fl Identity,ExternalUrl,InternalUrl to see whether the malicious value is still set.",
+        "Look for recently created or modified .aspx files in the OAB, owa/auth and ecp folders under the Exchange install path and inetpub. Hash any you find.",
+        "Review IIS logs from 15 minutes before to 15 minutes after the event, and for the following days: POSTs to unusual .aspx paths, source IPs and user agents.",
+        "Check for w3wp.exe child processes such as cmd.exe or powershell.exe on the same host around the event time.",
+        "Look in the same log for related cmdlets, such as other Set-*VirtualDirectory calls, New-MailboxExportRequest or RBAC role changes.",
+        "Search for earlier alerts on the same server, the same account and the same source IPs. Confirm the Exchange patch level."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. A legitimate ExternalUrl never contains script or Page_Load.",
+        "Authorized red team or detection validation tests. Confirm with the test owner before closing."
+      ],
+      "response_steps": [
+        "Escalate as an incident. Work with the messaging team to isolate the Exchange server or restrict its internet exposure.",
+        "Preserve evidence: log copies, suspicious .aspx files and their hashes, IIS logs and, if possible, memory.",
+        "After collecting evidence, set ExternalUrl back to its legitimate value and remove the web shell files.",
+        "Reset credentials for the account that ran the cmdlet and for privileged accounts exposed on the server.",
+        "Install pending Exchange security updates and check other Exchange servers for the same activity."
+      ],
+      "severity_rationale": "High fits because server-side code in ExternalUrl has no legitimate use and usually means a working web shell on a critical server."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Cmdlet log entry that sets the OAB ExternalUrl to a server-side script block with Page_Load (body redacted).",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet Set-OabVirtualDirectory, parameters -ExternalUrl \"http://f/<script language=\"JScript\" runat=\"server\">function Page_Load(){/* redacted */}</script>\" -Identity \"OAB (Default Web Site)\"."
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate admin change that sets the OAB ExternalUrl to a normal HTTPS address with no script or Page_Load.",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet Set-OabVirtualDirectory, parameters -ExternalUrl \"https://mail.example.com/OAB\" -Identity \"EXCH-01\\OAB (Default Web Site)\"."
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

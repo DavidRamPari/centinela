@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "aa35a627-33fb-4d04-a165-d33b4afca3e8",
+    "title": "Remote LSASS Process Access Through Windows Remote Management",
+    "level": "high",
+    "status": "stable",
+    "author": "Patryk Prauze - ING Tech",
+    "path": "windows/process_access/proc_access_win_lsass_remote_access_trough_winrm.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_remote_access_trough_winrm.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001",
+      "T1021.006",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso de PowerShell remoto vía WinRM (wsmprovhost.exe) abrió un handle a lsass.exe. Esto suele indicar que alguien ejecutó código de volcado de credenciales, como Mimikatz, a través de una sesión remota de PowerShell.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) donde SourceImage termina en \\Windows\\system32\\wsmprovhost.exe y TargetImage termina en \\lsass.exe. Se excluyen los eventos con GrantedAccess 0x80000000.",
+      "why_it_matters": "LSASS guarda material de credenciales, como hashes NTLM, tickets Kerberos y a veces contraseñas en texto claro. Leer su memoria por WinRM combina volcado de credenciales (T1003.001), ejecución de PowerShell (T1059.001) y movimiento lateral por WinRM (T1021.006). Así, el atacante puede reutilizar esas credenciales en todo el dominio.",
+      "triage_steps": [
+        "Registre el host, la hora, el valor de GrantedAccess y el CallTrace. Las máscaras como 0x1010, 0x1410 o 0x1FFFFF, que permiten leer memoria, son las más graves.",
+        "Ubique el proceso wsmprovhost.exe por SourceProcessId e identifique al usuario que lo ejecuta. Busque los eventos de inicio de sesión 4624 (tipo 3) y la IP de origen de la sesión WinRM.",
+        "Revise los logs de PowerShell del host (4103, 4104 script block) desde 15 minutos antes hasta 15 minutos después de la alerta. Busque Mimikatz, Invoke-Mimikatz, MiniDump, comsvcs.dll o carga reflectiva.",
+        "Busque archivos .dmp nuevos u otros archivos creados por wsmprovhost.exe, y procesos hijos como rundll32 o procdump.",
+        "Pivotee por la IP de origen y el usuario. Revise otras sesiones WinRM, alertas en otros hosts y alertas previas de las mismas entidades.",
+        "Verifique si el usuario es un administrador autorizado y si había un cambio aprobado o una tarea de EDR o forense en ese momento."
+      ],
+      "false_positives": [
+        "La regla indica que los falsos positivos son poco probables.",
+        "Un administrador o analista de respuesta a incidentes autorizado que ejecuta un script de recolección de memoria o de diagnóstico mediante PowerShell remoting.",
+        "Herramientas de seguridad o de gestión que consultan LSASS a través de WinRM. Confirme la herramienta con su responsable antes de excluirla."
+      ],
+      "response_steps": [
+        "Confirme la actividad con el usuario y con los registros de cambios. Si no está autorizada, escálela como un incidente de robo de credenciales.",
+        "Aísle el host de destino y el host de origen de la sesión WinRM, y recolecte la memoria y los logs relevantes.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el host. Si se expusieron cuentas privilegiadas o de dominio, evalúe restablecer krbtgt dos veces.",
+        "Restrinja WinRM a los jump hosts administrativos y habilite la protección LSA (RunAsPPL) y Credential Guard."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque es raro que una sesión remota de PowerShell que abre LSASS sea legítima, y la actividad apunta directamente a robo de credenciales y movimiento lateral."
+    },
+    "en": {
+      "summary": "A WinRM remote PowerShell host process (wsmprovhost.exe) opened a handle to lsass.exe. This usually means someone ran credential-dumping code, such as Mimikatz, over a remote PowerShell session.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where SourceImage ends with \\Windows\\system32\\wsmprovhost.exe and TargetImage ends with \\lsass.exe. Events with GrantedAccess 0x80000000 are excluded.",
+      "why_it_matters": "LSASS holds credential material such as NTLM hashes, Kerberos tickets and sometimes cleartext passwords. Reading its memory over WinRM combines OS Credential Dumping (T1003.001), PowerShell execution (T1059.001) and lateral movement through WinRM (T1021.006). The attacker can then reuse those credentials across the domain.",
+      "triage_steps": [
+        "Record the host, the time, the GrantedAccess value and the CallTrace. Masks like 0x1010, 0x1410 or 0x1FFFFF that allow memory reads are the most serious.",
+        "Find the wsmprovhost.exe process by SourceProcessId and identify the user running it. Look up logon events 4624 (type 3) and the source IP of the WinRM session.",
+        "Check PowerShell logs on the host (4103, 4104 script block) from 15 minutes before to 15 minutes after the alert. Look for Mimikatz, Invoke-Mimikatz, MiniDump, comsvcs.dll or reflective loading.",
+        "Look for new .dmp files or other files written by wsmprovhost.exe, and for child processes such as rundll32 or procdump.",
+        "Pivot on the source IP and the user. Check for other WinRM sessions, alerts on other hosts and earlier alerts for the same entities.",
+        "Check whether the user is an authorized administrator and whether there was an approved change or EDR/forensic task at that time."
+      ],
+      "false_positives": [
+        "The rule says false positives are unlikely.",
+        "An authorized administrator or incident responder running a memory-collection or diagnostic script over PowerShell remoting.",
+        "Security or management tooling that queries LSASS through WinRM. Confirm the tool with its owner before excluding it."
+      ],
+      "response_steps": [
+        "Confirm the activity with the user and the change records. If it is unauthorized, escalate it as a credential theft incident.",
+        "Isolate the target host and the source host of the WinRM session, and collect memory and the relevant logs.",
+        "Reset the passwords of accounts that logged on to the host. If privileged or domain accounts were exposed, consider resetting krbtgt twice.",
+        "Restrict WinRM to administrative jump hosts, and enable LSA protection (RunAsPPL) and Credential Guard."
+      ],
+      "severity_rationale": "High fits because a remote PowerShell session opening LSASS is rarely legitimate and points directly to credential theft and lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wsmprovhost.exe opens LSASS with access that allows memory reads, as Invoke-Mimikatz does over WinRM.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 4312,
+          "SourceImage": "C:\\Windows\\system32\\wsmprovhost.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "SourceUser": "ANDES\\jperez",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|UNKNOWN(00007FFB1A2C3F10)"
+        }
+      },
+      {
+        "description": "Full-access handle to LSASS from a WinRM session, with the drive letter in lowercase.",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "SourceImage": "c:\\windows\\system32\\wsmprovhost.exe",
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "SourceUser": "ANDES\\adm.rgomez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "wsmprovhost.exe accesses LSASS with GrantedAccess 0x80000000, which the filter excludes.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\system32\\wsmprovhost.exe",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x80000000",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Local powershell.exe accesses LSASS. The SourceImage is not wsmprovhost.exe, so the rule does not match.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

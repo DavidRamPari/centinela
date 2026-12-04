@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "1de68c67-af5c-4097-9c85-fe5578e09e67",
+    "title": "WCE wceaux.dll Access",
+    "level": "critical",
+    "status": "test",
+    "author": "Thomas Patzke",
+    "path": "windows/builtin/security/win_security_mal_wceaux_dll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_mal_wceaux_dll.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso solicitó acceso o accedió a un archivo llamado wceaux.dll, la biblioteca auxiliar de Windows Credentials Editor (WCE). Esto indica con alta probabilidad que WCE está presente en el equipo y se usa para robar credenciales o hacer pass-the-hash.",
+      "what_it_detects": "Eventos de Seguridad de Windows 4656 (solicitud de handle) o 4663 (acceso a objeto) cuyo ObjectName termina en \\wceaux.dll. Requiere auditoría de sistema de archivos (SACL) habilitada.",
+      "why_it_matters": "WCE (ATT&CK S0005) extrae credenciales de la memoria de LSASS y permite ejecutar comandos con hashes NTLM robados (pass-the-hash), lo que facilita el movimiento lateral y la escalada de privilegios (T1003, volcado de credenciales).",
+      "triage_steps": [
+        "Registre Computer, SubjectUserName, SubjectLogonId, ProcessName, ProcessId, ObjectName y AccessMask del evento.",
+        "Revise ProcessName: ¿es wce.exe, un binario renombrado o un proceso ejecutado desde carpetas temporales, de descargas o del perfil del usuario?",
+        "Correlacione SubjectLogonId con el evento 4624 para obtener el tipo de logon, la IP de origen y el origen de la sesión.",
+        "Revise la creación de procesos (4688 o Sysmon 1) en el host +/- 15 minutos: proceso padre, línea de comandos, procesos hijos y opciones -s o -w.",
+        "Busque logons 4624 con LogonType 9 (NewCredentials) o logons de red desde este host hacia otros equipos después de la alerta.",
+        "Obtenga el hash del archivo en ObjectName y del ProcessName y consúltelos en el EDR y en inteligencia de amenazas.",
+        "Busque alertas previas del mismo usuario, host y hashes, y otros hosts con acceso a wceaux.dll."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Ejercicio autorizado de red team o pentest con WCE; valide contra el alcance y la ventana aprobados.",
+        "Antivirus o herramientas forenses que leen una muestra de WCE en cuarentena o recolectada; confirme que ProcessName sea un producto de seguridad conocido."
+      ],
+      "response_steps": [
+        "Trate la alerta como compromiso confirmado salvo que se verifique una prueba autorizada; escale a respuesta a incidentes.",
+        "Aísle el host mediante el EDR tras preservar datos volátiles, incluida la memoria si es posible.",
+        "Recolecte wce.exe, wceaux.dll y archivos relacionados como evidencia antes de eliminarlos.",
+        "Restablezca las contraseñas de todas las cuentas que iniciaron sesión en el host, priorizando privilegiadas y de servicio; restablezca krbtgt dos veces si se expusieron credenciales de administrador de dominio.",
+        "Determine el alcance del movimiento lateral, elimine la persistencia y reinstale el host antes de devolverlo a producción."
+      ],
+      "severity_rationale": "Es crítica porque wceaux.dll pertenece a una herramienta conocida de robo de credenciales y casi nunca tiene un acceso legítimo."
+    },
+    "en": {
+      "summary": "A process requested or performed access to a file named wceaux.dll, the helper library of Windows Credentials Editor (WCE). This strongly suggests WCE is present and being used for credential theft or pass-the-hash on this host.",
+      "what_it_detects": "Windows Security events 4656 (handle requested) or 4663 (object accessed) where ObjectName ends with \\wceaux.dll. File system auditing (SACL) must be enabled for these events to exist.",
+      "why_it_matters": "WCE (ATT&CK S0005) dumps credentials from LSASS memory and lets an attacker run commands with stolen NTLM hashes (pass-the-hash), enabling lateral movement and privilege escalation under T1003 OS Credential Dumping.",
+      "triage_steps": [
+        "Record Computer, SubjectUserName, SubjectLogonId, ProcessName, ProcessId, ObjectName and AccessMask from the event.",
+        "Check ProcessName: is it wce.exe, a renamed binary, or a process running from a temp, download or user profile folder?",
+        "Pivot on SubjectLogonId to event 4624 to find logon type, source IP and how the session started.",
+        "Review process creation (4688 or Sysmon 1) on the host within +/- 15 minutes for the parent, command line and child processes, including -s or -w hash options.",
+        "Hunt for 4624 logons with LogonType 9 (NewCredentials) or network logons from this host to other systems after the alert.",
+        "Get the hash of the file at ObjectName and of ProcessName and look them up in EDR and threat intel.",
+        "Search earlier alerts for the same user, host and file hashes, plus other hosts showing wceaux.dll access."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Authorized red team or penetration test using WCE; confirm against an approved engagement scope and timeframe.",
+        "Antivirus or forensic tools reading a quarantined or collected WCE sample; check that ProcessName is a known security product."
+      ],
+      "response_steps": [
+        "Treat as a confirmed compromise unless an authorized test is verified; escalate to incident response.",
+        "Isolate the host through EDR after preserving volatile data, including memory if possible.",
+        "Collect wce.exe, wceaux.dll and related files as evidence before removing them.",
+        "Reset passwords for every account that logged on to the host, prioritizing privileged and service accounts; reset krbtgt twice if domain admin credentials were exposed.",
+        "Scope lateral movement from this host, eradicate persistence, and rebuild or reimage the host before returning it to service."
+      ],
+      "severity_rationale": "Critical fits because wceaux.dll belongs to a known credential theft tool and legitimate access to it is almost nonexistent."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Event 4663: wce.exe in a user temp folder accesses wceaux.dll",
+        "event": {
+          "EventID": 4663,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\wceaux.dll",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\wce.exe",
+          "ProcessId": "0x1a2c",
+          "AccessMask": "0x1"
+        }
+      },
+      {
+        "description": "Event 4656: renamed binary requests a handle to wceaux.dll",
+        "event": {
+          "EventID": 4656,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5C11F0",
+          "ObjectType": "File",
+          "ObjectName": "C:\\ProgramData\\upd\\WCEAUX.DLL",
+          "ProcessName": "C:\\ProgramData\\upd\\updater.exe",
+          "ProcessId": "0x0f44",
+          "AccessMask": "0x120089"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Event 4663 accessing a normal system DLL, not wceaux.dll",
+        "event": {
+          "EventID": 4663,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Windows\\System32\\wcmapi.dll",
+          "ProcessName": "C:\\Windows\\explorer.exe",
+          "ProcessId": "0x0b10",
+          "AccessMask": "0x1"
+        }
+      },
+      {
+        "description": "Correct file name but event 4660 (object deleted), which the rule does not include",
+        "event": {
+          "EventID": 4660,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\wceaux.dll",
+          "ProcessName": "C:\\Windows\\explorer.exe",
+          "ProcessId": "0x0b10"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

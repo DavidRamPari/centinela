@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "6a53d871-682d-40b6-83e0-b7c1a6c4e3a5",
+    "title": "PetitPotam Suspicious Kerberos TGT Request",
+    "level": "high",
+    "status": "test",
+    "author": "Mauricio Velazco, Michael Haag",
+    "path": "windows/builtin/security/win_security_petitpotam_susp_tgt_request.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_petitpotam_susp_tgt_request.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1187"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró una solicitud de TGT (evento 4768) para una cuenta de equipo autenticada con certificado (PKINIT) desde una dirección que no es local. Esto puede indicar que se usa un certificado de equipo obtenido con PetitPotam y relay hacia ADCS.",
+      "what_it_detects": "Eventos 4768 en los que TargetUserName termina en '$' (cuenta de equipo), CertThumbprint no está vacío e IpAddress no es '::1'. Esta combinación corresponde a una solicitud de TGT con certificado, como la que hace Rubeus con un certificado robado.",
+      "why_it_matters": "PetitPotam obliga a un equipo, a menudo un controlador de dominio, a autenticarse contra el atacante (T1187, Forced Authentication). Si esa autenticación se reenvía a ADCS, el atacante obtiene un certificado de la máquina y con él un TGT que le permite suplantarla, por ejemplo para hacer DCSync.",
+      "triage_steps": [
+        "Identifique TargetUserName, IpAddress, CertThumbprint, CertIssuerName y PreAuthType (16 = PKINIT). Determine si la cuenta pertenece a un controlador de dominio.",
+        "Compare IpAddress con la IP real del equipo indicado en TargetUserName. Si la solicitud viene de otro host, como una estación o un servidor no administrativo, es muy sospechoso.",
+        "Revise si esa cuenta de equipo ha pedido TGT con certificado antes. Busque el mismo CertThumbprint en otros 4768 de los últimos 30 días.",
+        "En la CA, busque los eventos 4886 y 4887 de las horas previas para la misma cuenta, sobre todo los emitidos mediante Web Enrollment (certsrv) o con la plantilla DomainController/Machine.",
+        "Desde la misma IpAddress, busque en ±15 minutos tráfico SMB/EFSRPC (lsarpc, efsrpc) hacia controladores de dominio y conexiones NTLM entrantes hacia el servidor ADCS.",
+        "Después de emitido el TGT, revise los eventos 4769 de la cuenta y los 4662 con derechos de replicación (DCSync) originados desde IpAddress.",
+        "Revise el host de origen en el EDR: procesos como Rubeus, Certify, ntlmrelayx o PetitPotam, y la línea de comandos de las herramientas Kerberos."
+      ],
+      "false_positives": [
+        "Entornos que usan certificados para autenticar equipos, como PKINIT de máquina o 802.1X integrado con Kerberos. Ajuste la regla filtrando TargetUserName a las cuentas de los controladores de dominio.",
+        "Dispositivos con Windows Hello for Business o confianza de certificados en escenarios híbridos, si se identifican como cuentas de equipo.",
+        "Pruebas de penetración o ejercicios de red team autorizados sobre ADCS."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de identidad que la solicitud no corresponde a una configuración PKINIT conocida y que la IP de origen no es legítima para esa cuenta.",
+        "Aísle el host de origen en el EDR y conserve memoria y artefactos antes de cualquier limpieza.",
+        "Revoque en la CA el certificado identificado por CertThumbprint o por su número de serie y publique la CRL.",
+        "Si hubo DCSync o se comprometió un DC, siga el procedimiento de compromiso de dominio: rote las credenciales afectadas, incluida krbtgt dos veces, de forma coordinada.",
+        "Mitigue el vector: deshabilite NTLM o active EPA en Web Enrollment de ADCS, exija HTTPS y restrinja EFSRPC en los controladores de dominio."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque un TGT con certificado para una cuenta de equipo desde un host externo puede significar la suplantación de un controlador de dominio y el compromiso total del dominio."
+    },
+    "en": {
+      "summary": "A domain controller logged a TGT request (event 4768) for a computer account that authenticated with a certificate (PKINIT) from a non-local address. This may mean a machine certificate obtained through PetitPotam and an ADCS relay is being used.",
+      "what_it_detects": "4768 events where TargetUserName ends in '$' (a computer account), CertThumbprint is not empty and IpAddress is not '::1'. This combination matches a certificate-based TGT request such as one made by Rubeus with a stolen certificate.",
+      "why_it_matters": "PetitPotam forces a machine, often a domain controller, to authenticate to the attacker (T1187, Forced Authentication). If that authentication is relayed to ADCS, the attacker gets a certificate for the machine and then a TGT that lets them impersonate it, for example to run DCSync.",
+      "triage_steps": [
+        "Record TargetUserName, IpAddress, CertThumbprint, CertIssuerName and PreAuthType (16 = PKINIT). Determine whether the account belongs to a domain controller.",
+        "Compare IpAddress with the real IP of the computer named in TargetUserName. A request from another host, such as a workstation or a non-admin server, is highly suspicious.",
+        "Check whether this computer account has requested certificate-based TGTs before. Search for the same CertThumbprint in other 4768 events over the last 30 days.",
+        "On the CA, look for 4886 and 4887 events for the same account in the preceding hours, especially certificates issued through Web Enrollment (certsrv) or from DomainController/Machine templates.",
+        "From the same IpAddress, look within ±15 minutes for SMB/EFSRPC traffic (lsarpc, efsrpc) to domain controllers and for inbound NTLM to the ADCS server.",
+        "After the TGT was issued, review 4769 events for the account and 4662 events with replication rights (DCSync) coming from IpAddress.",
+        "Check the source host in the EDR for processes such as Rubeus, Certify, ntlmrelayx or PetitPotam, and review the command lines of Kerberos tooling."
+      ],
+      "false_positives": [
+        "Environments that authenticate computers with certificates, such as machine PKINIT or 802.1X tied to Kerberos. Tune the rule by filtering TargetUserName to domain controller accounts.",
+        "Devices using Windows Hello for Business or certificate trust in hybrid setups, if they appear as computer accounts.",
+        "Authorized penetration tests or red team exercises against ADCS."
+      ],
+      "response_steps": [
+        "Confirm with the identity team that the request does not match a known PKINIT setup and that the source IP is not legitimate for this account.",
+        "Isolate the source host in the EDR and preserve memory and artifacts before any cleanup.",
+        "On the CA, revoke the certificate identified by CertThumbprint or its serial number, then publish the CRL.",
+        "If DCSync happened or a DC was compromised, follow the domain compromise procedure: rotate the affected credentials, including krbtgt twice, in a coordinated way.",
+        "Mitigate the attack path: disable NTLM or enable EPA on ADCS Web Enrollment, require HTTPS and restrict EFSRPC on domain controllers."
+      ],
+      "severity_rationale": "High is justified because a certificate-based TGT for a computer account requested from a foreign host can mean a domain controller is being impersonated and the whole domain is at risk."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Certificate-based TGT request for the DC01$ account from a workstation IP, consistent with Rubeus using a relayed ADCS certificate.",
+        "event": {
+          "EventID": 4768,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "TargetUserName": "DC01$",
+          "TargetDomainName": "ANDES",
+          "ServiceName": "krbtgt",
+          "IpAddress": "::ffff:192.0.2.45",
+          "IpPort": "50122",
+          "Status": "0x0",
+          "PreAuthType": "16",
+          "CertIssuerName": "ANDES-CA01-CA",
+          "CertSerialNumber": "6100000012a4f3b9c2d1e0000000000012",
+          "CertThumbprint": "3F2A9C7B1E4D5A6B8C9D0E1F2A3B4C5D6E7F8091"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal password-based TGT request for a computer account; CertThumbprint is empty, so filter_thumbprint excludes it.",
+        "event": {
+          "EventID": 4768,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "TargetUserName": "WS-0142$",
+          "TargetDomainName": "ANDES",
+          "ServiceName": "krbtgt",
+          "IpAddress": "::ffff:192.0.2.142",
+          "IpPort": "49811",
+          "Status": "0x0",
+          "PreAuthType": "2",
+          "CertIssuerName": "",
+          "CertSerialNumber": "",
+          "CertThumbprint": ""
+        }
+      },
+      {
+        "description": "Certificate-based TGT request made locally by the domain controller itself (IpAddress ::1), so filter_local excludes it.",
+        "event": {
+          "EventID": 4768,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "TargetUserName": "DC01$",
+          "TargetDomainName": "ANDES",
+          "ServiceName": "krbtgt",
+          "IpAddress": "::1",
+          "IpPort": "0",
+          "Status": "0x0",
+          "PreAuthType": "16",
+          "CertIssuerName": "ANDES-CA01-CA",
+          "CertSerialNumber": "6100000009b7c2a1d4e5f0000000000009",
+          "CertThumbprint": "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

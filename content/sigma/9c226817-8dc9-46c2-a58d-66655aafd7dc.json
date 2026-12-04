@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "9c226817-8dc9-46c2-a58d-66655aafd7dc",
+    "title": "Modify User Shell Folders Startup Value",
+    "level": "high",
+    "status": "test",
+    "author": "frack113, Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_susp_user_shell_folders.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_susp_user_shell_folders.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó el valor Startup o Common Startup de las claves User Shell Folders o Shell Folders para que apunte a una ruta distinta de la carpeta de inicio estándar. Esto puede hacer que Windows ejecute automáticamente contenido de una carpeta controlada por un atacante al iniciar sesión.",
+      "what_it_detects": "Eventos registry_set donde TargetObject contiene ...\\Explorer\\User Shell Folders o ...\\Explorer\\Shell Folders y termina en \\Startup o \\Common Startup, y Details no es nulo ni corresponde a las rutas legítimas de ProgramData o del perfil del usuario (AppData\\Roaming).",
+      "why_it_matters": "Redirigir la carpeta de inicio es una técnica de persistencia (ATT&CK T1547.001, Registry Run Keys / Startup Folder): todo lo que se ubique en la nueva ruta se ejecuta al iniciar sesión. En HKLM afecta a todos los usuarios y puede facilitar la escalada de privilegios.",
+      "triage_steps": [
+        "Revisar TargetObject: identificar si es HKLM (Common Startup, todos los usuarios) o HKU\\<SID> (un usuario), y resolver el SID a la cuenta afectada.",
+        "Analizar Details: anotar la nueva ruta y verificar si es local, una ruta UNC o un directorio escribible por usuarios como Public, Temp o ProgramData.",
+        "Listar el contenido de la ruta indicada en Details; obtener el hash de ejecutables, scripts y accesos directos (.lnk) y consultarlos en inteligencia de amenazas.",
+        "Identificar Image y User del proceso que escribió el valor (reg.exe, powershell.exe, etc.) y revisar su línea de comandos y proceso padre.",
+        "Buscar en el mismo host, +/- 15 minutos, creación de archivos en la nueva ruta, descargas, conexiones de red y otras modificaciones de registro de persistencia.",
+        "Revisar alertas previas del mismo host y del mismo usuario, y buscar el mismo valor de Details en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Redirección de carpetas por GPO o soluciones de perfiles (por ejemplo, carpetas en un recurso de red corporativo); validar con el equipo de TI.",
+        "Herramientas de despliegue o personalización de escritorio que reubican la carpeta de inicio con rutas no estándar."
+      ],
+      "response_steps": [
+        "Confirmar con el usuario o con TI si el cambio fue autorizado antes de actuar.",
+        "Si es malicioso, aislar el endpoint y preservar la clave de registro, el contenido de la ruta y la evidencia del proceso origen.",
+        "Restaurar el valor a la ruta predeterminada y poner en cuarentena los archivos maliciosos tras verificarlos.",
+        "Revisar otros mecanismos de persistencia, restablecer credenciales comprometidas y buscar el mismo indicador en toda la flota."
+      ],
+      "severity_rationale": "Nivel alto porque este valor rara vez cambia legítimamente y la regla ya excluye las rutas predeterminadas, por lo que una ruta distinta sugiere persistencia."
+    },
+    "en": {
+      "summary": "The Startup or Common Startup value under User Shell Folders or Shell Folders was changed to a path other than the standard startup folder. Windows may then automatically run content from an attacker-controlled folder at logon.",
+      "what_it_detects": "registry_set events where TargetObject contains ...\\Explorer\\User Shell Folders or ...\\Explorer\\Shell Folders and ends with \\Startup or \\Common Startup, and Details is not null and not one of the default ProgramData or per-user AppData\\Roaming startup paths.",
+      "why_it_matters": "Redirecting the startup folder is a persistence technique (ATT&CK T1547.001, Registry Run Keys / Startup Folder): anything placed in the new path runs at logon. Under HKLM it affects every user and can aid privilege escalation.",
+      "triage_steps": [
+        "Check TargetObject: HKLM (Common Startup, all users) or HKU\\<SID> (single user); resolve the SID to the affected account.",
+        "Review Details: note the new path and whether it is local, a UNC share, or a user-writable folder such as Public, Temp or ProgramData.",
+        "List the contents of the Details path; hash executables, scripts and .lnk files and check them against threat intelligence.",
+        "Identify the Image and User that wrote the value (reg.exe, powershell.exe, etc.) and review its command line and parent process.",
+        "On the same host within +/- 15 minutes, look for file creation in the new path, downloads, network connections and other persistence registry changes.",
+        "Check earlier alerts for the same host and user, and search for the same Details value on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Folder redirection via GPO or profile management tools (for example, a corporate network share); confirm with IT.",
+        "Deployment or desktop customization tools that relocate the startup folder to a non-default path."
+      ],
+      "response_steps": [
+        "Confirm with the user or IT whether the change was authorized before acting.",
+        "If malicious, isolate the endpoint and preserve the registry key, the folder contents and evidence of the writing process.",
+        "Restore the value to the default path and quarantine malicious files after verification.",
+        "Review other persistence mechanisms, reset compromised credentials and hunt for the same indicator across the fleet."
+      ],
+      "severity_rationale": "High fits because this value rarely changes legitimately and default paths are already filtered out, so a different path strongly suggests persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe redirects HKLM Common Startup to a user-writable Public folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\\Common Startup",
+          "Details": "C:\\Users\\Public\\Downloads\\svc",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell points a user's Shell Folders Startup value to a ProgramData subfolder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders\\Startup",
+          "Details": "C:\\ProgramData\\Updater",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Explorer writes the default per-user startup path (filtered)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\\Startup",
+          "Details": "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+          "Image": "C:\\Windows\\explorer.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Common Startup restored to the default ProgramData path (filtered)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders\\Common Startup",
+          "Details": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

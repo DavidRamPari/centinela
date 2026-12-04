@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "e7a2fd40-3ae1-4a85-bf80-15cf624fb1b1",
+    "title": "System Scripts Autorun Keys Modification",
+    "level": "medium",
+    "status": "test",
+    "author": "Victor Sergeev, Daniil Yugoslavskiy, Gleb Sukhodolskiy, Timur Zinniatullin, oscd.community, Tim Shelton, frack113 (split)",
+    "path": "windows/registry/registry_set/registry_set_asep_reg_keys_modification_system_scripts.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_asep_reg_keys_modification_system_scripts.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor no vacío en la clave de registro de scripts de directiva de grupo (Startup, Shutdown, Logon o Logoff). Esto puede registrar un script que Windows ejecuta automáticamente al arrancar, apagar o iniciar sesión.",
+      "what_it_detects": "Eventos de escritura en el registro (por ejemplo, Sysmon evento 13) donde TargetObject contiene \\Software\\Policies\\Microsoft\\Windows\\System\\Scripts y alguno de \\Startup, \\Shutdown, \\Logon o \\Logoff. Se excluyen las escrituras con Details igual a '(Empty)'.",
+      "why_it_matters": "Un atacante puede registrar aquí un script para que se ejecute en cada arranque o inicio de sesión, con frecuencia como SYSTEM en los scripts de inicio. Es persistencia y posible escalamiento de privilegios mediante ejecución automática (ATT&CK T1547.001).",
+      "triage_steps": [
+        "Revise TargetObject y Details: identifique el hive (HKLM o SID de usuario), el tipo de script y la ruta o parámetros escritos.",
+        "Verifique Image y User: lo esperado es el servicio de directiva de grupo (svchost.exe con gpsvc). reg.exe, powershell.exe, cmd.exe o binarios desconocidos son sospechosos.",
+        "Confirme si una GPO del dominio define este script: compare con gpresult /h o con la carpeta de scripts de la directiva en SYSVOL.",
+        "Analice el archivo referenciado: ubicación (rutas escribibles por usuarios, Temp, Public), hash, firmante, fecha de creación y contenido.",
+        "Revise el árbol de procesos del proceso que escribió y la actividad del mismo host en +/- 15 minutos, incluidos otros cambios de autorun.",
+        "Busque la misma ruta o hash del script en otros hosts y alertas previas del mismo host o usuario."
+      ],
+      "false_positives": [
+        "Instaladores de software que registran scripts de inicio o de inicio de sesión durante la instalación.",
+        "Administradores que configuran a propósito scripts de directiva de grupo locales o de dominio.",
+        "Actualización normal de directivas por el servicio gpsvc al aplicar scripts administrados centralmente."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la GPO o con los registros de cambios si el script está autorizado.",
+        "Si no está autorizado, aísle el host y preserve la clave de registro, el archivo del script y los logs relacionados.",
+        "Elimine los valores de registro y el script maliciosos, y busque otros mecanismos de persistencia.",
+        "Restablezca las credenciales de las cuentas afectadas y vuelva a aplicar la directiva de grupo para restaurar la configuración conocida."
+      ],
+      "severity_rationale": "Nivel medio porque estas claves ofrecen persistencia confiable, pero la directiva de grupo legítima y los instaladores también las escriben con regularidad."
+    },
+    "en": {
+      "summary": "A process wrote a non-empty value under the Group Policy scripts registry key (Startup, Shutdown, Logon or Logoff). This can register a script that Windows runs automatically at boot, shutdown or user logon.",
+      "what_it_detects": "Registry set events (for example Sysmon event 13) where TargetObject contains \\Software\\Policies\\Microsoft\\Windows\\System\\Scripts and one of \\Startup, \\Shutdown, \\Logon or \\Logoff. Writes where Details is '(Empty)' are excluded.",
+      "why_it_matters": "Attackers can register a script here so it runs at every boot or logon, often as SYSTEM for startup scripts. This is persistence and possible privilege escalation through autostart execution (ATT&CK T1547.001).",
+      "triage_steps": [
+        "Read TargetObject and Details: identify the hive (HKLM or user SID), the script type and the script path or parameters that were written.",
+        "Check Image and User: the Group Policy service (svchost.exe hosting gpsvc) is expected. reg.exe, powershell.exe, cmd.exe or unknown binaries are suspicious.",
+        "Confirm whether a domain GPO defines this script: compare with gpresult /h output or the SYSVOL policy scripts folder.",
+        "Inspect the referenced script file: location (user-writable paths, Temp, Public), hash, signer, creation time and contents.",
+        "Review the process tree of the writing process and activity on the same host within +/- 15 minutes, including other registry autorun changes.",
+        "Search for the same script path or hash on other hosts, and for earlier alerts involving the same host or user."
+      ],
+      "false_positives": [
+        "Software installers that register startup or logon scripts during installation.",
+        "Administrators who deliberately configure local or domain Group Policy scripts.",
+        "Normal Group Policy refresh by the gpsvc service applying centrally managed scripts."
+      ],
+      "response_steps": [
+        "Verify with the GPO owner or change records whether the script is authorized.",
+        "If unauthorized, isolate the host and preserve the registry key, the script file and related logs.",
+        "Remove the malicious registry values and script file, then hunt for other persistence mechanisms.",
+        "Reset credentials of affected accounts and redeploy Group Policy to restore known-good settings."
+      ],
+      "severity_rationale": "Medium fits because these keys give reliable persistence, but legitimate Group Policy and installers also write them regularly."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe registers a machine startup script pointing to a batch file in a public folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System\\Scripts\\Startup\\0\\0\\Script",
+          "Details": "C:\\Users\\Public\\update.bat",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell sets a user logon script under the user's policy hive",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Policies\\Microsoft\\Windows\\System\\Scripts\\Logon\\0\\0\\Script",
+          "Details": "C:\\Users\\jperez\\AppData\\Local\\Temp\\sync.ps1",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Group Policy service clears a startup script value (Details is '(Empty)', excluded by the filter)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System\\Scripts\\Startup\\0\\0\\Parameters",
+          "Details": "(Empty)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Policy write under the System key but not under Scripts",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System\\EnableSmartScreen",
+          "Details": "DWORD (0x00000001)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

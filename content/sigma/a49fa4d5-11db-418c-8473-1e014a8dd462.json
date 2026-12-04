@@ -1,0 +1,121 @@
+{
+  "rule": {
+    "id": "a49fa4d5-11db-418c-8473-1e014a8dd462",
+    "title": "Lsass Memory Dump via Comsvcs DLL",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/process_access/proc_access_win_lsass_dump_comsvcs_dll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_dump_comsvcs_dll.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "rundll32.exe abrió un handle a lsass.exe con comsvcs.dll en la pila de llamadas. Es el patrón típico de volcado de memoria de LSASS mediante la exportación MiniDump de comsvcs.dll para robar credenciales.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) donde SourceImage termina en \\rundll32.exe, TargetImage termina en \\lsass.exe y CallTrace contiene comsvcs.dll.",
+      "why_it_matters": "Un volcado de LSASS puede exponer hashes de contraseñas, tickets Kerberos y a veces credenciales en texto claro. Con ellos el atacante puede moverse lateralmente y escalar privilegios (ATT&CK T1003.001, volcado de credenciales desde la memoria de LSASS).",
+      "triage_steps": [
+        "Confirme SourceImage, TargetImage, GrantedAccess y CallTrace. Verifique que rundll32.exe se ejecute desde System32 o SysWOW64 y que comsvcs.dll se cargue desde la ruta esperada.",
+        "Ubique la creación del proceso rundll32 por SourceProcessId. Busque en CommandLine algo como 'comsvcs.dll, MiniDump <PID> <ruta> full' o un ordinal como #24.",
+        "Revise el proceso padre y su ascendencia, por ejemplo cmd, powershell, wmiprvse o un servicio de ejecución remota, además del usuario y la sesión de inicio.",
+        "Busque en el mismo host, dentro de +/- 15 minutos, la creación de archivos .dmp o con nombres inusuales, y verifique si se copiaron, comprimieron o exfiltraron.",
+        "Pivotee por el mismo usuario y host: alertas previas, inicios de sesión nuevos, uso de SeDebugPrivilege y movimiento lateral desde ese equipo.",
+        "Verifique si Credential Guard o la protección LSA (RunAsPPL) están habilitados para estimar qué credenciales pudieron quedar expuestas."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. El uso legítimo es muy raro, pero pueden generarlo ejercicios de red team o pruebas de penetración autorizadas. Confírmelo con el responsable.",
+        "En contadas ocasiones, administradores que recolectan volcados de LSASS con herramientas nativas para diagnóstico. Valide el ticket de cambio."
+      ],
+      "response_steps": [
+        "Trate la alerta como verdadero positivo salvo que se confirme una prueba autorizada y escale a respuesta a incidentes.",
+        "Aísle el host con la contención de red del EDR después de preservar la evidencia volátil y el archivo de volcado.",
+        "Restablezca las credenciales de todas las cuentas con sesión en el host, incluidas las de servicio y privilegiadas. Si se sospecha exposición de administradores de dominio, restablezca krbtgt dos veces.",
+        "Busque el archivo de volcado y sus copias, identifique el vector de acceso inicial y elimine la persistencia."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque este patrón indica con fuerza un robo de credenciales y la regla no prevé falsos positivos conocidos."
+    },
+    "en": {
+      "summary": "rundll32.exe opened a handle to lsass.exe and comsvcs.dll appeared in the call stack. This is the typical pattern of dumping LSASS memory with the comsvcs.dll MiniDump export to steal credentials.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where SourceImage ends with \\rundll32.exe, TargetImage ends with \\lsass.exe and CallTrace contains comsvcs.dll.",
+      "why_it_matters": "An LSASS memory dump can expose password hashes, Kerberos tickets and sometimes cleartext credentials. With those, an attacker can move laterally and escalate privileges (ATT&CK T1003.001, OS Credential Dumping: LSASS Memory).",
+      "triage_steps": [
+        "Confirm SourceImage, TargetImage, GrantedAccess and CallTrace. Check that rundll32.exe runs from System32 or SysWOW64 and that comsvcs.dll loaded from the expected path.",
+        "Find the rundll32 process creation event by SourceProcessId. Look at a CommandLine like 'comsvcs.dll, MiniDump <PID> <path> full' or an ordinal such as #24.",
+        "Review the parent process and its ancestry, for example cmd, powershell, wmiprvse or a remote execution service, plus the user and the logon session.",
+        "Search file creation events on the same host within +/- 15 minutes for new .dmp or unusually named files, then check whether they were copied, compressed or exfiltrated.",
+        "Pivot on the same user and host for earlier alerts, new logons, privilege use (SeDebugPrivilege) and lateral movement from that host.",
+        "Check if Credential Guard or LSA protection (RunAsPPL) is enabled to estimate which credentials may have been exposed."
+      ],
+      "false_positives": [
+        "The rule lists none. Legitimate use is very rare, but sanctioned red team or penetration tests may cause it. Confirm with the test owner.",
+        "Rarely, internal troubleshooting by administrators who collect LSASS dumps with built-in tools. Verify the change ticket."
+      ],
+      "response_steps": [
+        "Treat it as a true positive unless an authorized test is confirmed. Escalate to incident response.",
+        "Isolate the host with EDR network containment after preserving volatile evidence and any dump file.",
+        "Reset credentials of every account logged on to the host, including service and privileged accounts. Reset krbtgt twice if domain admin exposure is suspected.",
+        "Hunt for the dump file and its copies, find the initial access vector and remove any persistence."
+      ],
+      "severity_rationale": "High fits because this pattern strongly indicates credential theft and the rule expects no known false positives."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "rundll32 opens lsass with comsvcs.dll in the call stack (MiniDump)",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Windows\\System32\\rundll32.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9fc24|C:\\Windows\\System32\\KERNELBASE.dll+2a4ce|C:\\Windows\\System32\\comsvcs.dll+3c1b2|C:\\Windows\\System32\\rundll32.exe+3bc4|C:\\Windows\\System32\\KERNEL32.DLL+17034",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "rundll32 accesses lsass but comsvcs.dll is not in the CallTrace",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 5012,
+          "SourceImage": "C:\\Windows\\System32\\rundll32.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9fc24|C:\\Windows\\System32\\KERNELBASE.dll+2a4ce|C:\\Windows\\System32\\shell32.dll+11a20|C:\\Windows\\System32\\rundll32.exe+3bc4",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Windows Defender accesses lsass; source is not rundll32",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 3340,
+          "SourceImage": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.23110.3-0\\MsMpEng.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9fc24|C:\\Windows\\System32\\KERNELBASE.dll+2a4ce|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.23110.3-0\\mpengine.dll+5e1a0",
+          "SourceUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

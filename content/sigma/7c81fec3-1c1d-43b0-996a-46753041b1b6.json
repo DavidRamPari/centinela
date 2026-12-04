@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "7c81fec3-1c1d-43b0-996a-46753041b1b6",
+    "title": "UAC Bypass via Event Viewer",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_uac_bypass_eventvwr.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_uac_bypass_eventvwr.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor de registro en una clave que termina en \\mscfile\\shell\\open\\command. Es el bypass de UAC documentado mediante el Visor de eventos (eventvwr.exe), que secuestra la forma en que se abren los archivos .msc.",
+      "what_it_detects": "Eventos de modificación de registro cuyo TargetObject termina en \\mscfile\\shell\\open\\command, normalmente en el hive del usuario HKCU\\Software\\Classes (HKU\\<SID>_Classes), donde un usuario estándar puede escribir sin elevación.",
+      "why_it_matters": "eventvwr.exe se autoeleva y consulta primero el handler mscfile del usuario. Si ese handler apunta a un comando del atacante, el comando se ejecuta con integridad alta sin mostrar el aviso de UAC (ATT&CK T1548.002, Abuse Elevation Control Mechanism: Bypass User Account Control).",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el hive, el SID del usuario y el comando o binario que se registró como handler.",
+        "Identifique el proceso que escribió el valor (Image, ProcessId, User). Es sospechoso si es reg.exe, powershell.exe o un binario desconocido en una ruta escribible por el usuario.",
+        "En el mismo host, dentro de +/- 15 minutos, busque el inicio de eventvwr.exe y sus procesos hijos, en especial shells con integridad alta o el binario indicado en Details.",
+        "Verifique si el valor se eliminó poco después de escribirse. Los atacantes suelen borrar la clave para limpiar rastros tras el bypass.",
+        "Revise la cadena de procesos padre del proceso que escribió el valor y las alertas previas del mismo usuario y host, como phishing, ejecución de scripts o descargas.",
+        "Obtenga el hash de cualquier payload indicado en Details, consulte su reputación y búsquelo en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Es raro que un software legítimo configure un comando de apertura de mscfile por usuario.",
+        "Ejercicios autorizados de red team o pruebas de penetración, o validaciones de herramientas de seguridad, que reproducen esta técnica."
+      ],
+      "response_steps": [
+        "Confirme si la actividad es maliciosa revisando el comando registrado y cualquier ejecución elevada posterior.",
+        "Si se confirma, aísle el endpoint y suspenda o termine los procesos maliciosos elevados.",
+        "Exporte como evidencia la clave mscfile\\shell\\open\\command maliciosa, elimínela después y recolecte los archivos del payload.",
+        "Restablezca las credenciales del usuario afectado, busque persistencia creada con integridad alta y busque la misma clave o hash en toda la flota.",
+        "Si no puede confirmar la integridad del sistema, restaure el host a un estado confiable. Considere usar cuentas de usuario estándar y configurar UAC en Notificar siempre."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque esta clave casi no tiene usos legítimos y modificarla permite escalar privilegios directamente sin el aviso de UAC."
+    },
+    "en": {
+      "summary": "A process wrote a registry value under a key ending in \\mscfile\\shell\\open\\command. This is the documented Event Viewer (eventvwr.exe) UAC bypass, which hijacks how .msc files are opened.",
+      "what_it_detects": "Registry set events whose TargetObject ends with \\mscfile\\shell\\open\\command, usually in the user's HKCU\\Software\\Classes (HKU\\<SID>_Classes) hive, where a standard user can write without elevation.",
+      "why_it_matters": "eventvwr.exe auto-elevates and checks the per-user mscfile handler first. If that handler points to an attacker command, the command runs with high integrity and bypasses the UAC prompt (ATT&CK T1548.002, Abuse Elevation Control Mechanism: Bypass User Account Control).",
+      "triage_steps": [
+        "Read TargetObject and Details: record the hive, the user SID and the command or binary path written as the handler.",
+        "Identify the writing process (Image, ProcessId, User). reg.exe, powershell.exe or an unknown binary in a user-writable path is suspicious.",
+        "Within +/- 15 minutes on the same host, look for eventvwr.exe starting and any child processes, especially high-integrity shells or the binary named in Details.",
+        "Check whether the value was deleted soon after it was written. Attackers often remove the key to clean up after the bypass.",
+        "Review the parent chain of the writing process and any earlier alerts for the same user and host, such as phishing, script execution or downloads.",
+        "Get the hash of any payload referenced in Details, check its reputation and look for it on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. Legitimate software rarely sets a per-user mscfile open command.",
+        "Authorized red-team or penetration tests, or security tool validation, that reproduce this technique."
+      ],
+      "response_steps": [
+        "Confirm whether the activity is malicious by checking the written command and any elevated execution that followed.",
+        "If it is confirmed, isolate the endpoint and suspend or terminate the elevated malicious processes.",
+        "Remove the malicious mscfile\\shell\\open\\command key after exporting it as evidence, and collect the payload files.",
+        "Reset the affected user's credentials, look for persistence added with high integrity, and search the fleet for the same key or hash.",
+        "Restore the host from a known-good state if system integrity is uncertain, and consider making users standard users with UAC set to Always notify."
+      ],
+      "severity_rationale": "High fits because this key has almost no legitimate use and setting it directly enables privilege escalation without a UAC prompt."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell sets the per-user mscfile open command to launch a payload before eventvwr.exe runs.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\mscfile\\shell\\open\\command",
+          "Details": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "reg.exe writes the mscfile handler under HKCU Software\\Classes and points it to cmd.exe.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0217.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1187\\Software\\Classes\\mscfile\\shell\\open\\command",
+          "Details": "C:\\Windows\\System32\\cmd.exe /c start C:\\ProgramData\\svc.bat",
+          "User": "ANDES\\mlopez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Near miss: a write to the mscfile DefaultIcon key, which is not the shell\\open\\command path.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\mscfile\\DefaultIcon",
+          "Details": "%SystemRoot%\\system32\\mmc.exe,0",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Near miss: a legitimate installer registers an open command for a different file type (htmlfile).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0301.andes.example.com",
+          "Image": "C:\\Program Files\\Example\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\htmlfile\\shell\\open\\command",
+          "Details": "\"C:\\Program Files\\Example\\browser.exe\" \"%1\"",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

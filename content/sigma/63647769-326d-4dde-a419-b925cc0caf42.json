@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "63647769-326d-4dde-a419-b925cc0caf42",
+    "title": "Enable Microsoft Dynamic Data Exchange",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_office_enable_dde.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_office_enable_dde.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1559.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor de registro que vuelve a habilitar Dynamic Data Exchange (DDE) en Microsoft Word o Excel, lo que revierte el hardening del aviso ADV170021. Así, los documentos pueden usar campos DDE para lanzar otros programas.",
+      "what_it_detects": "Escrituras en el registro donde Word\\Security\\AllowDDE queda en DWORD 1 o 2, o donde Excel\\Security\\DisableDDEServerLaunch o DisableDDEServerLookup queda en DWORD 0.",
+      "why_it_matters": "DDE permite que un documento de Office ejecute comandos mediante campos como DDEAUTO, así que puede entregar malware sin macros (ATT&CK T1559.002, comunicación entre procesos mediante Dynamic Data Exchange). Reactivarlo debilita el hardening de Office y suele ocurrir justo antes de abrir un documento malicioso.",
+      "triage_steps": [
+        "Revise TargetObject y Details para confirmar qué aplicación y qué valor cambiaron. Anote la versión de Office y el hive (HKCU o política HKLM).",
+        "Identifique el proceso que hizo el cambio (Image, ProcessId) y su padre. reg.exe, powershell.exe o un script host es más sospechoso que una GPO o el instalador de Office.",
+        "Verifique el usuario y el host. ¿Es una configuración administrada o un cambio aislado en un solo endpoint?",
+        "Pivotee en el mismo host +/- 15 minutos: documentos de Office abiertos o descargados, adjuntos de correo y archivos nuevos en Downloads o en las carpetas temporales de Outlook.",
+        "Busque si WINWORD.EXE o EXCEL.EXE lanzó procesos hijos como cmd.exe, powershell.exe o mshta.exe después del cambio.",
+        "Busque el mismo cambio de registro en otros hosts y alertas previas del usuario o del host."
+      ],
+      "false_positives": [
+        "Administradores o GPO que reactivan DDE para flujos de negocio heredados que dependen de vínculos DDE entre aplicaciones.",
+        "Herramientas de despliegue o configuración de Office que aplican líneas base antiguas.",
+        "Personal de soporte que cambia la configuración mientras resuelve problemas con hojas de cálculo vinculadas."
+      ],
+      "response_steps": [
+        "Confirme con el usuario, con TI y con los registros de cambios si la modificación estaba autorizada.",
+        "Si no estaba autorizada, restaure los valores seguros (AllowDDE=0, DisableDDEServerLaunch/Lookup=1) y aplíquelos por política.",
+        "Si Office lanzó procesos hijos sospechosos, aísle el host, recolecte el documento y su hash, y bloquee el remitente y la URL.",
+        "Busque el mismo documento o cambio de registro en todo el entorno y restablezca credenciales si se ejecutó un payload."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque el cambio debilita un control de seguridad y permite ejecutar código sin macros, pero por sí solo no prueba que algo se haya ejecutado."
+    },
+    "en": {
+      "summary": "A registry value was set that re-enables Dynamic Data Exchange (DDE) in Microsoft Word or Excel, undoing hardening from advisory ADV170021. Documents can then use DDE fields to launch other programs.",
+      "what_it_detects": "Registry writes where Word\\Security\\AllowDDE is set to DWORD 1 or 2, or Excel\\Security\\DisableDDEServerLaunch or DisableDDEServerLookup is set to DWORD 0.",
+      "why_it_matters": "DDE lets Office documents run commands through fields such as DDEAUTO, so it can deliver malware without macros (ATT&CK T1559.002, Inter-Process Communication: Dynamic Data Exchange). Turning it back on weakens Office hardening and often comes right before a malicious document is opened.",
+      "triage_steps": [
+        "Review TargetObject and Details to confirm which Office app and value changed, and note the Office version and the hive (HKCU or HKLM policy).",
+        "Identify the process that made the change (Image, ProcessId) and its parent. reg.exe, powershell.exe or a script host is more suspicious than GPO or Office setup.",
+        "Check the user and host. Is this a managed setting or a one-off change on a single endpoint?",
+        "Pivot on the same host within +/- 15 minutes for Office documents opened or downloaded, email attachments and new files in Downloads or Outlook temp folders.",
+        "Look for WINWORD.EXE or EXCEL.EXE spawning cmd.exe, powershell.exe, mshta.exe or similar child processes after the change.",
+        "Search for the same registry change on other hosts and for earlier alerts for this user or host."
+      ],
+      "false_positives": [
+        "Administrators or GPOs re-enabling DDE for legacy business workflows that depend on DDE links between applications.",
+        "Office deployment or configuration tools that apply older baseline settings.",
+        "Help desk staff changing settings while troubleshooting linked spreadsheets."
+      ],
+      "response_steps": [
+        "Check with the user, IT and change records whether the change was authorized.",
+        "If it was not authorized, restore the hardened values (AllowDDE=0, DisableDDEServerLaunch/Lookup=1) and enforce them through policy.",
+        "If Office spawned suspicious children, isolate the host, collect the document and its hash, and block its sender and URL.",
+        "Hunt for the same document or registry change across the environment and reset credentials if a payload ran."
+      ],
+      "severity_rationale": "Medium fits because the change weakens a security control and enables macro-less code execution, but on its own it does not prove that anything ran."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets Word AllowDDE to 1 in HKCU",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Office\\16.0\\Word\\Security\\AllowDDE",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "PowerShell sets Excel DisableDDEServerLaunch to 0",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Office\\16.0\\Excel\\Security\\DisableDDEServerLaunch",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Hardening sets Word AllowDDE to 0 (DDE disabled)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Office\\16.0\\Word\\Security\\AllowDDE",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "Excel DisableDDEServerLookup set to 1 (protected value)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0200.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1207\\Software\\Microsoft\\Office\\16.0\\Excel\\Security\\DisableDDEServerLookup",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

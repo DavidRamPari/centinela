@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "7d9263bd-dc47-4a58-bc92-5474abab390c",
+    "title": "Change Winevt Channel Access Permission Via Registry",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_change_winevt_channelaccess.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_change_winevt_channelaccess.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó el valor ChannelAccess de un canal de eventos de Windows en el registro, escribiendo un descriptor SDDL con ACE específicas. Esto puede cambiar quién puede leer, escribir o borrar ese registro de eventos.",
+      "what_it_detects": "Escrituras de registro en HKLM\\...\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\<canal>\\ChannelAccess cuyo valor (Details) contiene '(A;;0x1;;;LA)', '(A;;0x1;;;SY)' o '(A;;0x5;;;BA)'. Se excluyen TrustedInstaller.exe y TiWorker.exe en WinSxS, que realizan cambios legítimos durante el servicing de Windows.",
+      "why_it_matters": "Reescribir el SDDL de un canal permite restringir el acceso de herramientas de seguridad o del reenvío de eventos, u ocultar actividad en canales como Sysmon, PowerShell o Security. La regla lo mapea a ATT&CK T1685.001 (debilitamiento de defensas mediante manipulación del registro de eventos).",
+      "triage_steps": [
+        "Identifica el canal afectado a partir de TargetObject (por ejemplo, Microsoft-Windows-Sysmon/Operational) y evalúa su valor para la detección.",
+        "Revisa el SDDL completo en Details y compáralo con el valor por defecto de ese canal en un equipo de referencia.",
+        "Examina Image, el usuario y el proceso padre: reg.exe, powershell.exe o binarios desde rutas temporales o de usuario son sospechosos.",
+        "Busca la línea de comandos del proceso que escribió el valor (creación de procesos) en el mismo host, +/- 15 minutos.",
+        "Verifica si el canal dejó de recibir o reenviar eventos después del cambio (brechas en el SIEM, eventos 1102/104 de borrado).",
+        "Pivota por el mismo usuario y host en busca de alertas previas: ejecución sospechosa, desactivación de servicios o de Defender.",
+        "Confirma con los equipos de TI si hubo un cambio autorizado por GPO o un script de hardening."
+      ],
+      "false_positives": [
+        "Desconocidos según la regla; posibles scripts de hardening o GPO que ajustan permisos de canales de eventos.",
+        "Instaladores de agentes de seguridad o de recolección de logs que modifican ChannelAccess para conceder lectura a su cuenta de servicio."
+      ],
+      "response_steps": [
+        "Valida con el responsable del equipo si el cambio estaba autorizado antes de actuar.",
+        "Si no está autorizado, aísla el endpoint y preserva el hive SOFTWARE, los logs locales y la memoria del proceso.",
+        "Restaura el valor ChannelAccess original del canal y reinicia el servicio EventLog o el equipo tras la recolección de evidencia.",
+        "Investiga y elimina el mecanismo de ejecución y la persistencia del actor; restablece credenciales de las cuentas implicadas.",
+        "Revisa la brecha de telemetría y busca actividad ocultada usando otras fuentes (EDR, red, controladores de dominio)."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque alterar permisos de canales de eventos rara vez es legítimo fuera del servicing de Windows y suele preceder a actividad que el atacante quiere ocultar."
+    },
+    "en": {
+      "summary": "A process changed the ChannelAccess registry value of a Windows event channel, writing an SDDL descriptor with specific ACEs. This can change who may read, write or clear that event log.",
+      "what_it_detects": "Registry writes to HKLM\\...\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\<channel>\\ChannelAccess where Details contains '(A;;0x1;;;LA)', '(A;;0x1;;;SY)' or '(A;;0x5;;;BA)'. TrustedInstaller.exe and TiWorker.exe under WinSxS are excluded as legitimate servicing.",
+      "why_it_matters": "Rewriting a channel's SDDL can lock out security tools or event forwarding, or hide activity in channels such as Sysmon, PowerShell or Security. The rule maps this to ATT&CK T1685.001 (defense impairment through event log tampering).",
+      "triage_steps": [
+        "Identify the affected channel from TargetObject (e.g., Microsoft-Windows-Sysmon/Operational) and judge its detection value.",
+        "Review the full SDDL in Details and compare it with that channel's default value on a reference host.",
+        "Check Image, the user and the parent process; reg.exe, powershell.exe or binaries in temp or user folders are suspicious.",
+        "Find the writing process's command line in process creation events on the same host within +/- 15 minutes.",
+        "Check whether the channel stopped producing or forwarding events after the change (SIEM gaps, log-cleared events 1102/104).",
+        "Pivot on the same user and host for earlier alerts: suspicious execution, service or Defender tampering.",
+        "Confirm with IT whether a GPO or hardening script made an authorized change."
+      ],
+      "false_positives": [
+        "Unknown per the rule; possibly hardening scripts or GPOs that adjust event channel permissions.",
+        "Security or log collection agent installers that edit ChannelAccess to grant their service account read access."
+      ],
+      "response_steps": [
+        "Verify with the host owner whether the change was authorized before acting.",
+        "If unauthorized, isolate the endpoint and preserve the SOFTWARE hive, local logs and process memory.",
+        "Restore the channel's original ChannelAccess value and restart the EventLog service or host after evidence collection.",
+        "Find and remove the attacker's execution and persistence; reset credentials of involved accounts.",
+        "Assess the telemetry gap and hunt for hidden activity using other sources (EDR, network, domain controllers)."
+      ],
+      "severity_rationale": "High fits because changing event channel permissions is rarely legitimate outside Windows servicing and usually precedes activity an attacker wants to hide."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe rewrites the Sysmon Operational channel ACL with restrictive SDDL ACEs",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational\\ChannelAccess",
+          "Details": "O:BAG:SYD:(A;;0x1;;;SY)(A;;0x5;;;BA)(A;;0x1;;;LA)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell changes the PowerShell Operational channel access to SYSTEM-only read",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-PowerShell/Operational\\ChannelAccess",
+          "Details": "O:BAG:SYD:(A;;0x1;;;SY)",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "TrustedInstaller sets the same ACE during Windows servicing (excluded by filter)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\servicing\\TrustedInstaller.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational\\ChannelAccess",
+          "Details": "O:BAG:SYD:(A;;0x1;;;SY)(A;;0x5;;;BA)(A;;0x1;;;LA)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "reg.exe changes the channel's Enabled value, not ChannelAccess",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational\\Enabled",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

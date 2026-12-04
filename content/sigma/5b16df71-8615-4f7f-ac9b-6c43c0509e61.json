@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "5b16df71-8615-4f7f-ac9b-6c43c0509e61",
+    "title": "Hide Schedule Task Via Index Value Tamper",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_hide_scheduled_task_via_index_tamper.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_hide_scheduled_task_via_index_tamper.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cambió a 0 el valor Index de una tarea programada en la clave de registro TaskCache\\Tree. Esto la oculta de herramientas como schtasks /query y el Programador de tareas, aunque puede seguir ejecutándose.",
+      "what_it_detects": "Eventos de escritura en registro donde TargetObject contiene \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\ e 'Index', y Details es exactamente DWORD (0x00000000).",
+      "why_it_matters": "Los atacantes ocultan tareas programadas para mantener persistencia y dificultar su detección. La regla se asocia a debilitamiento de defensas (ATT&CK T1685). Escribir esta clave suele requerir SYSTEM, por lo que el equipo probablemente ya está comprometido por completo.",
+      "triage_steps": [
+        "Obtenga el nombre de la tarea desde la ruta de TargetObject (subclave bajo Tree\\) y anote host, hora e Image que escribió el valor.",
+        "Revise el proceso: reg.exe, powershell.exe, cmd.exe o un binario desconocido ejecutándose como SYSTEM es sospechoso. Revise CommandLine, ParentImage y la cadena de procesos padre (por ejemplo, PsExec -s).",
+        "Lea el GUID en el valor Id de Tree\\<nombre> y revise Actions en TaskCache\\Tasks\\{GUID} y C:\\Windows\\System32\\Tasks\\<nombre> para ver qué ejecuta.",
+        "Calcule el hash del binario o script que ejecuta la tarea; verifique firma, ruta y reputación.",
+        "En el mismo host, +/- 15 minutos, busque creación de tareas (schtasks /create, evento 4698), borrado del valor SD y otros cambios en TaskCache.",
+        "Revise la cuenta, su origen de inicio de sesión y alertas previas del host o usuario; busque el mismo nombre de tarea o cambio de Index en otros endpoints."
+      ],
+      "false_positives": [
+        "Poco probable, según la regla. Posiblemente ejercicios autorizados de red team o investigación de seguridad sobre tareas ocultas.",
+        "Una herramienta interna de administración poco común que edite TaskCache directamente. Confírmelo con el responsable y un registro de cambios."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema y el registro de cambios que no estaba autorizado; conserve una exportación de las claves Tree\\<nombre> y Tasks\\{GUID}.",
+        "Aísle el endpoint si la acción de la tarea es maliciosa o desconocida.",
+        "Tras verificar, deshabilite y elimine la tarea y su payload, y termine los procesos relacionados.",
+        "Restablezca las credenciales usadas en el host, ya que probablemente se obtuvo acceso con nivel SYSTEM.",
+        "Busque en toda la flota el mismo nombre de tarea, hash del payload y cambios de Index a 0; restaure el host desde una línea base confiable si es necesario."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque este cambio casi no tiene uso legítimo, requiere privilegios elevados y sirve para ocultar persistencia."
+    },
+    "en": {
+      "summary": "A process set the Index value of a scheduled task under the TaskCache\\Tree registry key to 0. This hides the task from tools such as schtasks /query and Task Scheduler, while it can still run.",
+      "what_it_detects": "Registry set events where TargetObject contains \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\ and 'Index', and Details is exactly DWORD (0x00000000).",
+      "why_it_matters": "Attackers hide scheduled tasks to keep persistence while making it hard to find. The rule maps to defense impairment (ATT&CK T1685). Writing this key usually requires SYSTEM, so the host is likely already fully compromised.",
+      "triage_steps": [
+        "Get the task name from the TargetObject path (the subkey under Tree\\) and note the host, time and the Image that wrote the value.",
+        "Check the writing process: reg.exe, powershell.exe, cmd.exe or an unknown binary running as SYSTEM is suspicious. Review its CommandLine, ParentImage and parent chain (for example PsExec -s).",
+        "Read the task's Id GUID under Tree\\<name>, then look at TaskCache\\Tasks\\{GUID} Actions and C:\\Windows\\System32\\Tasks\\<name> to see what it runs.",
+        "Hash and review any binary or script the task runs; check signature, path and reputation.",
+        "On the same host within +/- 15 minutes, look for task creation (schtasks /create, event 4698), SD value deletion and other registry changes under TaskCache.",
+        "Check the account, its logon source and earlier alerts for the host or user; search other endpoints for the same task name or Index change."
+      ],
+      "false_positives": [
+        "Unlikely, per the rule. Possibly authorized red team or security research that tests hidden scheduled tasks.",
+        "A rare custom admin or management tool that edits TaskCache directly. Confirm with the owner and a change record."
+      ],
+      "response_steps": [
+        "Verify with the system owner and the change record that the change was not authorized; preserve an export of the Tree\\<name> and Tasks\\{GUID} keys.",
+        "Isolate the endpoint if the task action is malicious or unknown.",
+        "After verification, disable and remove the task and its payload, and kill related processes.",
+        "Reset credentials used on the host, since SYSTEM-level access was likely obtained.",
+        "Hunt across the fleet for the same task name, payload hash and Index=0 changes; restore the host from a known-good baseline if needed."
+      ],
+      "severity_rationale": "High fits because this change has almost no legitimate use, needs elevated privileges and exists to hide persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe running as SYSTEM sets Index to 0 for a task named UpdaterSvc",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\UpdaterSvc\\Index",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "PowerShell hides a task in a subfolder by zeroing its Index value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-03.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\Microsoft\\Windows\\Maintenance\\SyncHelper\\Index",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Task Scheduler service registers a task normally with a non-zero Index",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\GoogleUpdateTaskMachineCore\\Index",
+          "Details": "DWORD (0x00000003)"
+        }
+      },
+      {
+        "description": "Zero DWORD written to the Tree key's Id-related value, not Index",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tasks\\{3F2A1B4C-0000-4D5E-9A8B-0123456789AB}\\Version",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

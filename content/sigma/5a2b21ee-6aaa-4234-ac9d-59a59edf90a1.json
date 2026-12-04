@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "5a2b21ee-6aaa-4234-ac9d-59a59edf90a1",
+    "title": "Persistence Via New SIP Provider",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_sip_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_sip_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1553.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió la ruta de una DLL en una clave de registro de un proveedor SIP (Subject Interface Package) o criptográfico de Windows, y esa DLL no figura entre los proveedores legítimos conocidos. Windows podría cargarla durante la validación de firmas, lo que permite falsear la confianza o lograr persistencia.",
+      "what_it_detects": "Escrituras de valores de registro (registry_set) en las que TargetObject está bajo SOFTWARE\\Microsoft\\Cryptography\\Providers u OID\\EncodingType*, incluido WOW6432Node, y termina en un valor \\Dll o \\$DLL. Se excluyen las escrituras con Details igual a WINTRUST.DLL o mso.dll, y el registro de PsfSip.dll por poqexec.exe.",
+      "why_it_matters": "Los proveedores SIP validan las firmas de los archivos. Si un atacante registra o secuestra uno (ATT&CK T1553.003, secuestro de proveedores SIP y de confianza), el código sin firmar puede pasar como firmado válidamente. Además, cualquier proceso que verifique firmas carga la DLL maliciosa, lo que le da persistencia al atacante.",
+      "triage_steps": [
+        "Lea TargetObject para identificar la función SIP (por ejemplo, CryptSIPDllVerifyIndirectData o CryptSIPDllGetSignedDataMsg) y el GUID. Verifique si ese GUID es un SIP nativo de Windows o uno nuevo.",
+        "Revise Details. ¿La ruta de la DLL está en System32 o en una carpeta de Program Files del proveedor, o en una ruta con permisos de escritura del usuario, como Users, ProgramData o Temp?",
+        "Obtenga el hash, el firmante y la fecha de creación de la DLL. Compare el hash con threat intel y con las listas de permitidos internas.",
+        "Revise Image y su proceso padre. Si la clave la escribe reg.exe, powershell.exe, rundll32.exe o un binario desconocido, es más sospechoso que si lo hace un instalador o msiexec.exe.",
+        "En el mismo host, revise los eventos de proceso, archivo y registro desde 15 minutos antes hasta 15 minutos después de la escritura. Busque la creación de la DLL, otros cambios en claves de Cryptography y las validaciones de firma posteriores.",
+        "Verifique el usuario que hizo la escritura, las alertas previas de este host y usuario, y si el mismo GUID o la misma DLL aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "El sistema operativo, las actualizaciones de Windows o los instaladores de software registran proveedores SIP legítimos, por ejemplo para paquetes de Office, MSIX o App-V.",
+        "Herramientas de seguridad o de firma de código que agregan sus propias DLL de SIP o de proveedor de confianza.",
+        "Reparaciones o reinstalaciones de software que reescriben entradas de proveedores existentes con la DLL firmada del fabricante."
+      ],
+      "response_steps": [
+        "Confirme si la DLL es legítima revisando su firma, el fabricante y los registros de cambios. Si lo es, agregue ese valor de Details al filtro de la regla.",
+        "Si es maliciosa, aísle el endpoint y guarde una copia de la clave de registro y de la DLL como evidencia.",
+        "Restaure el valor original del proveedor o elimine la clave GUID agregada, y luego ponga la DLL en cuarentena. Hágalo solo después de confirmar cuál es el valor original, porque dañar un SIP puede afectar la validación de firmas.",
+        "Busque en toda la flota el mismo GUID, el mismo hash de la DLL y el mismo proceso de escritura. Revise las cuentas utilizadas y restablezca las credenciales si es necesario."
+      ],
+      "severity_rationale": "La severidad media corresponde porque el secuestro de SIP es una técnica potente de persistencia y evasión de la confianza, pero los instaladores y el sistema operativo registran proveedores legítimos, así que cada alerta requiere contexto antes de escalarla."
+    },
+    "en": {
+      "summary": "A process wrote a DLL path into a Windows Subject Interface Package (SIP) or crypto provider registry key, and the DLL is not one of the known legitimate providers. Windows could load that DLL during signature checks, so it can be used to fake trust or to persist.",
+      "what_it_detects": "Registry value writes (registry_set) where TargetObject is under SOFTWARE\\Microsoft\\Cryptography\\Providers or OID\\EncodingType*, including WOW6432Node, and ends in a \\Dll or \\$DLL value. Writes whose Details is WINTRUST.DLL or mso.dll, and poqexec.exe registering PsfSip.dll, are excluded.",
+      "why_it_matters": "SIP providers check file signatures. If an attacker registers or hijacks one (ATT&CK T1553.003, SIP and Trust Provider Hijacking), unsigned code can pass as validly signed. The malicious DLL also gets loaded by any process that checks signatures, which gives the attacker persistence.",
+      "triage_steps": [
+        "Read TargetObject to find the SIP function (for example CryptSIPDllVerifyIndirectData or CryptSIPDllGetSignedDataMsg) and the GUID. Check whether that GUID is a stock Windows SIP or a new one.",
+        "Look at Details. Is the DLL path in System32 or a vendor Program Files folder, or in a user-writable path such as Users, ProgramData or Temp?",
+        "Get the DLL's hash, signer and creation time. Check the hash against threat intel and internal allowlists.",
+        "Look at Image and its parent process. reg.exe, powershell.exe, rundll32.exe or an unknown binary writing this key deserves more suspicion than an installer or msiexec.exe.",
+        "On the same host, review process, file and registry events from 15 minutes before to 15 minutes after the write. Look for the DLL being dropped, other Cryptography key changes and signature checks that follow.",
+        "Check the user who made the write, earlier alerts on this host and user, and whether the same GUID or DLL appears on other endpoints."
+      ],
+      "false_positives": [
+        "The OS, Windows updates or software installers register legitimate SIP providers, for example for Office, MSIX or App-V packages.",
+        "Security or code-signing tools that add their own SIP or trust provider DLLs.",
+        "Software repairs or reinstalls that rewrite existing provider entries with the vendor's signed DLL."
+      ],
+      "response_steps": [
+        "Confirm whether the DLL is legitimate by checking its signature, vendor and change records. If it is, add that Details value to the rule's filter.",
+        "If it is malicious, isolate the endpoint and save a copy of the registry key and the DLL as evidence.",
+        "Restore the original provider value or remove the added GUID key, then quarantine the DLL. Do this only after confirming which value is the original, because breaking a SIP can disrupt signature validation.",
+        "Hunt across the fleet for the same GUID, DLL hash and writing process. Review accounts used and reset credentials if needed."
+      ],
+      "severity_rationale": "Medium fits because SIP hijacking is a strong persistence and trust-bypass technique, but installers and the OS legitimately register providers, so each alert needs context before you escalate it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe registers a DLL in a user-writable path as the CryptSIPDllVerifyIndirectData provider.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Cryptography\\OID\\EncodingType 0\\CryptSIPDllVerifyIndirectData\\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}\\Dll",
+          "Details": "C:\\ProgramData\\Updater\\sipcheck.dll"
+        }
+      },
+      {
+        "description": "PowerShell adds a new WOW6432Node SIP provider for CryptSIPDllGetSignedDataMsg.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "User": "ANDES\\svc_deploy",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Cryptography\\OID\\EncodingType 0\\CryptSIPDllGetSignedDataMsg\\{A1B2C3D4-1111-2222-3333-444455556666}\\Dll",
+          "Details": "C:\\Users\\Public\\Libraries\\msisip32.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A Windows servicing process sets the default WINTRUST.DLL provider, so the filter on Details excludes it.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\WinSxS\\amd64_microsoft-windows-servicingstack\\TiWorker.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Cryptography\\OID\\EncodingType 0\\CryptSIPDllVerifyIndirectData\\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}\\Dll",
+          "Details": "WINTRUST.DLL"
+        }
+      },
+      {
+        "description": "poqexec.exe registers the legitimate PsfSip.dll, which filter_poqexec excludes.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0218.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\poqexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Cryptography\\OID\\EncodingType 0\\CryptSIPDllVerifyIndirectData\\{5598CFF1-68DB-4340-B57F-1CACF88C9A51}\\Dll",
+          "Details": "C:\\Windows\\System32\\PsfSip.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

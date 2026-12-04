@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "94dc4390-6b7c-4784-8ffc-335334404650",
+    "title": "Dump Ntds.dit To Suspicious Location",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/esent/win_esent_ntdsutil_abuse_susp_location.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/esent/win_esent_ntdsutil_abuse_susp_location.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El motor de base de datos ESENT registró la creación de una nueva base ntds.dit en una ubicación inusual, como la raíz de una unidad, Temp, AppData, Desktop, Downloads, PerfLogs o Users\\Public. Esto suele indicar que alguien ejecutó ntdsutil (por ejemplo 'ifm' / 'create full') para copiar la base de Active Directory.",
+      "what_it_detects": "Eventos del registro Application de Windows con Provider ESENT y EventID 325 (nueva base de datos creada) cuyo campo Data contiene 'ntds.dit' y una ruta sospechosa: ':\\ntds.dit', \\AppData\\, \\Desktop\\, \\Downloads\\, \\PerfLogs\\, \\Temp\\ o \\Users\\Public\\.",
+      "why_it_matters": "ntds.dit contiene los hashes de contraseña de todas las cuentas del dominio. Con una copia y el hive SYSTEM, un atacante puede crackear hashes o falsificar tickets offline (OS Credential Dumping: NTDS, T1003.003). La regla está etiquetada como Execution porque la causa probable es el abuso de ntdsutil.",
+      "triage_steps": [
+        "Revise el campo Data: anote la ruta completa del nuevo ntds.dit y el nombre o PID del proceso que registró ESENT. Confirme que el host es un controlador de dominio.",
+        "Busque en los registros de creación de procesos del host, en +/- 15 minutos, ejecuciones de ntdsutil.exe con CommandLine que contenga 'ifm', 'create full' o 'ac i ntds'. Registre el usuario y el ParentImage.",
+        "Busque actividad relacionada en la misma ventana: shadow copies con vssadmin o diskshadow, 'reg save HKLM\\SYSTEM' y copias de ntds.dit con esentutl.",
+        "Verifique si la carpeta de salida todavía existe y si contiene hives SYSTEM o SECURITY.",
+        "Busque señales de exfiltración: creación de archivos comprimidos (7z, rar, zip), copias por SMB o transferencias salientes desde el DC, y logons desde IP de origen inusuales.",
+        "Confirme con los administradores de AD y de respaldos si un ticket de cambio o una tarea planificada de IFM o backup cubre esta actividad.",
+        "Revise alertas previas del mismo usuario y host, incluidos los logons a otros DC."
+      ],
+      "false_positives": [
+        "Operaciones de backup legítimas o creación de shadow copies que escriben ntds.dit en una carpeta temporal.",
+        "Administradores que ejecutan ntdsutil IFM para preparar medios de promoción de un DC o RODC en Temp, Desktop o la raíz de la unidad.",
+        "Pruebas de recuperación o migración de AD realizadas por personal autorizado."
+      ],
+      "response_steps": [
+        "Valide con el responsable de la cuenta y con los registros de cambios antes de actuar. Preserve el evento, la línea de comandos y copias de los archivos generados.",
+        "Si la actividad no está autorizada, aísle el DC afectado con cuidado para evitar cortes del dominio y deshabilite la cuenta involucrada.",
+        "Elimine de forma segura las copias de ntds.dit y de los hives después de recolectar la evidencia forense.",
+        "Trate el dominio como comprometido: restablezca krbtgt dos veces y luego las contraseñas de las cuentas privilegiadas y de servicio. Busque movimiento lateral y uso de Golden Ticket."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el evento indica con fuerza un robo de credenciales, pero las tareas legítimas de IFM o backup generan el mismo registro, por lo que el analista debe revisar el contexto."
+    },
+    "en": {
+      "summary": "The ESENT database engine logged the creation of a new ntds.dit database in an unusual location such as the drive root, Temp, AppData, Desktop, Downloads, PerfLogs or Users\\Public. This often means someone ran ntdsutil (for example 'ifm' / 'create full') to copy the Active Directory database.",
+      "what_it_detects": "Windows Application log events from Provider ESENT with EventID 325 (new database created) where the Data field contains 'ntds.dit' and a suspicious path: ':\\ntds.dit', \\AppData\\, \\Desktop\\, \\Downloads\\, \\PerfLogs\\, \\Temp\\ or \\Users\\Public\\.",
+      "why_it_matters": "ntds.dit holds the password hashes of every domain account. A copy, together with the SYSTEM hive, lets an attacker crack hashes or forge tickets offline (OS Credential Dumping: NTDS, T1003.003). The rule is tagged Execution because ntdsutil abuse is the likely cause.",
+      "triage_steps": [
+        "Read the Data field: note the full path of the new ntds.dit and the process name/PID ESENT recorded. Confirm the host is a domain controller.",
+        "Search process creation logs on the host within +/- 15 minutes for ntdsutil.exe, especially CommandLine containing 'ifm', 'create full' or 'ac i ntds', and record the user and ParentImage.",
+        "Check for related activity in the same window: vssadmin or diskshadow shadow copies, 'reg save HKLM\\SYSTEM', and esentutl copies of ntds.dit.",
+        "Check whether the output folder still exists and whether it contains a SYSTEM or SECURITY registry hive.",
+        "Look for exfiltration: archive creation (7z, rar, zip), SMB copies or outbound transfers from the DC, and logons from unusual source IPs.",
+        "Confirm with AD and backup administrators whether a change ticket or planned IFM or backup job covers this activity.",
+        "Review earlier alerts for the same user and host, including logons to other DCs."
+      ],
+      "false_positives": [
+        "Legitimate backup operations or shadow copy creation that write ntds.dit to a temporary folder.",
+        "Administrators running ntdsutil IFM to stage RODC or DC promotion media in Temp, Desktop or the drive root.",
+        "AD recovery or migration testing performed by authorized staff."
+      ],
+      "response_steps": [
+        "Verify with the account owner and change records before you act. Preserve the event, the command line and copies of the output files.",
+        "If the activity is not authorized, isolate the affected DC carefully to avoid domain outages, and disable the account involved.",
+        "Securely remove the dumped ntds.dit and hive copies after you collect forensic evidence.",
+        "Treat the domain as compromised: reset krbtgt twice, then reset privileged and service account passwords. Hunt for lateral movement and Golden Ticket use."
+      ],
+      "severity_rationale": "Medium fits because the event strongly indicates credential theft but legitimate admin IFM or backup tasks produce the same log, so the analyst must check context."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ntdsutil IFM writes ntds.dit to C:\\Temp on a domain controller",
+        "event": {
+          "Provider_Name": "ESENT",
+          "EventID": 325,
+          "Channel": "Application",
+          "Computer": "DC-01.andes.example.com",
+          "Level": 4,
+          "Data": "NTDS (3184,D,0) The database engine created a new database (1, C:\\Temp\\IFM\\Active Directory\\ntds.dit). (Time=0 seconds)"
+        }
+      },
+      {
+        "description": "ntds.dit created directly in the drive root",
+        "event": {
+          "Provider_Name": "ESENT",
+          "EventID": 325,
+          "Channel": "Application",
+          "Computer": "DC-02.andes.example.com",
+          "Level": 4,
+          "Data": "ntdsutil (5120,D,0) The database engine created a new database (1, C:\\ntds.dit). (Time=0 seconds)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Authorized IFM media written to a dedicated backup folder, which matches no suspicious path",
+        "event": {
+          "Provider_Name": "ESENT",
+          "EventID": 325,
+          "Channel": "Application",
+          "Computer": "DC-01.andes.example.com",
+          "Level": 4,
+          "Data": "NTDS (3184,D,0) The database engine created a new database (1, D:\\Backups\\IFM\\Active Directory\\ntds.dit). (Time=0 seconds)"
+        }
+      },
+      {
+        "description": "ESENT creates a non-AD database in Temp; ntds.dit is not present",
+        "event": {
+          "Provider_Name": "ESENT",
+          "EventID": 325,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Level": 4,
+          "Data": "SearchIndexer (4410,D,0) The database engine created a new database (1, C:\\Users\\jperez\\AppData\\Local\\Temp\\tmp.edb). (Time=0 seconds)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

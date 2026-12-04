@@ -1,0 +1,144 @@
+{
+  "rule": {
+    "id": "c4e92a97-a9ff-4392-9d2d-7a4c642768ca",
+    "title": "Service Installed By Unusual Client - Security",
+    "level": "high",
+    "status": "test",
+    "author": "Tim Rauch (Nextron Systems), Elastic (idea)",
+    "path": "windows/builtin/security/win_security_service_installation_by_unusal_client.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_service_installation_by_unusal_client.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1543"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró la instalación de un servicio (EID 4697) cuyo proceso cliente o su proceso padre tiene PID 0. Esto suele indicar que el servicio se creó mediante llamadas RPC directas al Service Control Manager, evitando las API habituales.",
+      "what_it_detects": "Eventos 4697 del log Security donde ClientProcessId o ParentProcessId es 0, es decir, el SCM no pudo atribuir la creación del servicio a un proceso cliente normal.",
+      "why_it_matters": "Crear o modificar servicios del sistema (ATT&CK T1543) da persistencia y ejecución como SYSTEM. Crear servicios vía RPC directa es una técnica documentada para evadir detecciones basadas en sc.exe o en la API de servicios.",
+      "triage_steps": [
+        "Revise ServiceName, ServiceFileName, ServiceType, ServiceStartType y ServiceAccount; busque binarios en rutas de usuario, Temp, ProgramData, o comandos cmd/powershell incrustados.",
+        "Identifique SubjectUserName y SubjectDomainName: ¿es una cuenta administrativa esperada en ese host o una cuenta inusual?",
+        "Correlacione con logons 4624 en el mismo host +/- 15 minutos, en especial tipo 3 desde otra IP, que sugieran creación remota de servicios.",
+        "Busque el EID 7045 del log System y la ejecución del ServiceFileName (Sysmon EID 1 o EDR), incluyendo procesos hijos y conexiones de red.",
+        "Obtenga el hash del binario del servicio y verifique firma, reputación y fecha de creación del archivo.",
+        "Revise alertas previas del mismo host, usuario e IP de origen, y si el mismo ServiceName aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Herramientas legítimas de administración, despliegue o EDR que crean servicios mediante RPC de bajo nivel; valide con el equipo responsable y la firma del binario."
+      ],
+      "response_steps": [
+        "Confirme con el dueño del sistema o el equipo de TI si la instalación fue autorizada.",
+        "Si no lo fue, aísle el endpoint y preserve el binario, el registro del servicio y los logs relevantes.",
+        "Deshabilite el servicio y, tras recolectar evidencia, elimínelo junto con su binario.",
+        "Restablezca credenciales de la cuenta usada y revise movimiento lateral desde la IP de origen.",
+        "Busque el mismo ServiceName o hash en toda la flota y documente indicadores."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque los clientes con PID 0 son poco comunes en instalaciones legítimas y apuntan a persistencia con privilegios de SYSTEM."
+    },
+    "en": {
+      "summary": "A service was installed (EID 4697) by a client process, or its parent, with PID 0. This usually means the service was created through direct RPC calls to the Service Control Manager rather than normal APIs.",
+      "what_it_detects": "Security log event 4697 where ClientProcessId or ParentProcessId is 0, meaning the SCM could not attribute the service creation to a normal client process.",
+      "why_it_matters": "Creating or modifying system services (ATT&CK T1543) gives persistence and SYSTEM-level execution. Creating services over raw RPC is a documented way to evade detections built around sc.exe or the service API.",
+      "triage_steps": [
+        "Review ServiceName, ServiceFileName, ServiceType, ServiceStartType and ServiceAccount; look for binaries in user, Temp or ProgramData paths, or embedded cmd/powershell commands.",
+        "Identify SubjectUserName and SubjectDomainName: is this an expected admin account on this host or an unusual one?",
+        "Correlate with 4624 logons on the same host +/- 15 minutes, especially type 3 from another IP, suggesting remote service creation.",
+        "Find the matching System EID 7045 and execution of ServiceFileName (Sysmon EID 1 or EDR), including child processes and network connections.",
+        "Hash the service binary and check signature, reputation and file creation time.",
+        "Review earlier alerts for the same host, user and source IP, and whether the same ServiceName appears on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Legitimate admin, deployment or EDR tools that create services via low-level RPC; confirm with the owning team and check the binary signature."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or IT whether the installation was authorized.",
+        "If not, isolate the endpoint and preserve the binary, service registry key and relevant logs.",
+        "Disable the service and, after evidence collection, remove it and its binary.",
+        "Reset credentials for the account used and review lateral movement from the source IP.",
+        "Hunt for the same ServiceName or hash across the fleet and record indicators."
+      ],
+      "severity_rationale": "High fits because PID 0 clients are rare in legitimate installations and point to SYSTEM-level persistence via an evasive method."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed via raw RPC; ClientProcessId is 0",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "WinUpdSvc",
+          "ServiceFileName": "C:\\ProgramData\\upd\\winupd.exe",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem",
+          "ClientProcessId": 0,
+          "ParentProcessId": 0
+        }
+      },
+      {
+        "description": "Client PID is non-zero but parent PID is 0",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "tmpsvc01",
+          "ServiceFileName": "%COMSPEC% /c C:\\Windows\\Temp\\a.bat",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem",
+          "ClientProcessId": 5124,
+          "ParentProcessId": 0
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal service installation by an installer with non-zero client and parent PIDs",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "ExampleAgent",
+          "ServiceFileName": "\"C:\\Program Files\\Example\\agent.exe\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem",
+          "ClientProcessId": 4120,
+          "ParentProcessId": 812
+        }
+      },
+      {
+        "description": "System log 7045 event with PID 0 values is not EID 4697",
+        "event": {
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "WinUpdSvc",
+          "ImagePath": "C:\\ProgramData\\upd\\winupd.exe",
+          "ClientProcessId": 0,
+          "ParentProcessId": 0
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

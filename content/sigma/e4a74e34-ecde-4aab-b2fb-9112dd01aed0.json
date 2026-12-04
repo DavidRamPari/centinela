@@ -1,0 +1,117 @@
+{
+  "rule": {
+    "id": "e4a74e34-ecde-4aab-b2fb-9112dd01aed0",
+    "title": "Dynamic CSharp Compile Artefact",
+    "level": "low",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/file/file_event/file_event_win_csharp_compile_artefact.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_csharp_compile_artefact.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un archivo con extensión .cmdline, lo que ocurre al compilar código C# en tiempo de ejecución mediante csc.exe (por ejemplo con CodeDom o Add-Type de PowerShell). Suele ser legítimo, pero puede indicar que se está construyendo un payload en memoria.",
+      "what_it_detects": "Eventos de creación de archivo cuyo TargetFilename termina en '.cmdline', normalmente archivos con nombre aleatorio en %TEMP% escritos por el proceso que invoca al compilador de C#.",
+      "why_it_matters": "Los atacantes entregan código fuente C# en lugar de binarios y lo compilan en el equipo para desempaquetar o ejecutar payloads evadiendo la detección estática (MITRE ATT&CK T1027.004, Compile After Delivery).",
+      "triage_steps": [
+        "Identifique el Image que escribió el archivo .cmdline y su usuario; PowerShell, Office, wscript, mshta o binarios inusuales merecen más atención que Visual Studio o instaladores conocidos.",
+        "Revise la ruta en TargetFilename; nombres aleatorios en %TEMP% del usuario son normales con Add-Type, así que concéntrese en la cadena de procesos padre.",
+        "Pivote a creación de procesos en el mismo host +/- 15 minutos: busque hijos csc.exe y cvtres.exe y el CommandLine completo del padre, incluido PowerShell codificado.",
+        "Si interviene PowerShell, revise Script Block Logging (evento 4104) en busca de Add-Type, DllImport, VirtualAlloc o código C# embebido.",
+        "Busque la DLL o EXE compilada junto al archivo .cmdline, obtenga su hash y verifique su reputación.",
+        "Revise conexiones de red y alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Módulos y scripts administrativos de PowerShell que usan Add-Type para compilar clases auxiliares.",
+        "Herramientas de desarrollo, Visual Studio, MSBuild o aplicaciones .NET que usan CodeDom o XmlSerializer en tiempo de ejecución.",
+        "Instaladores, agentes de gestión y herramientas de monitoreo que compilan C# dinámicamente."
+      ],
+      "response_steps": [
+        "Verifique el proceso padre y el código compilado; cierre como benigno si corresponde a una herramienta conocida o software firmado.",
+        "Si es sospechoso, recolecte los archivos .cmdline, .cs y el binario compilado, además de la memoria del proceso padre.",
+        "Aísle el endpoint si se confirma código malicioso o actividad de C2.",
+        "Elimine el payload y la persistencia, restablezca credenciales afectadas y agregue exclusiones ajustadas para padres benignos verificados."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque la compilación dinámica de C# es común en software legítimo y requiere contexto del proceso para indicar actividad maliciosa."
+    },
+    "en": {
+      "summary": "A process created a file ending in .cmdline, which happens when C# code is compiled at runtime through csc.exe (for example via CodeDom or PowerShell Add-Type). This is often legitimate but can show an in-memory payload being built.",
+      "what_it_detects": "File creation events where TargetFilename ends with '.cmdline', usually random-named files in %TEMP% written by the process that calls the C# compiler.",
+      "why_it_matters": "Attackers deliver C# source instead of binaries and compile it on the host to unpack or run payloads while evading static detection (MITRE ATT&CK T1027.004, Compile After Delivery).",
+      "triage_steps": [
+        "Identify the Image that wrote the .cmdline file and its user; PowerShell, Office, wscript, mshta or unusual binaries deserve more scrutiny than Visual Studio or known installers.",
+        "Review the TargetFilename path; random names in the user's %TEMP% are normal for Add-Type, so focus on the parent process chain.",
+        "Pivot to process creation on the same host +/- 15 minutes: look for csc.exe and cvtres.exe children and the full parent CommandLine, including encoded PowerShell.",
+        "If PowerShell is involved, check Script Block Logging (Event 4104) for Add-Type, DllImport, VirtualAlloc or embedded C# source.",
+        "Look for the compiled DLL or EXE dropped next to the .cmdline file, get its hash and check reputation.",
+        "Check network connections and earlier alerts for the same host and user."
+      ],
+      "false_positives": [
+        "PowerShell modules and admin scripts using Add-Type to compile helper classes.",
+        "Developer tools, Visual Studio, MSBuild or .NET applications using CodeDom or XmlSerializer at runtime.",
+        "Software installers, management agents and monitoring tools that compile C# dynamically."
+      ],
+      "response_steps": [
+        "Verify the parent process and compiled source; close as benign if it matches a known tool or signed software.",
+        "If suspicious, collect the .cmdline, .cs and compiled output files and memory of the parent process.",
+        "Isolate the endpoint if malicious code or C2 activity is confirmed.",
+        "Remove the payload and persistence, reset affected credentials, and add tuned exclusions for verified benign parents."
+      ],
+      "severity_rationale": "Low fits because runtime C# compilation is common in legitimate software, so the alert needs process context before it indicates malice."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell launched from a Word macro compiles C# via Add-Type, creating a .cmdline file in TEMP",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\x3kq2vab\\x3kq2vab.cmdline",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6420,
+          "CreationUtcTime": "2024-03-12 14:03:12.481"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same PowerShell process writes the C# source file (.cs), not the .cmdline file",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\x3kq2vab\\x3kq2vab.0.cs",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6420,
+          "CreationUtcTime": "2024-03-12 14:03:12.470"
+        }
+      },
+      {
+        "description": "File whose name contains cmdline but does not end with .cmdline",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Notepad++\\notepad++.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\notes.cmdline.txt",
+          "User": "ANDES\\jperez",
+          "ProcessId": 3312,
+          "CreationUtcTime": "2024-03-12 15:10:44.002"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

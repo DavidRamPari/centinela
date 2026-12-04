@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "52a85084-6989-40c3-8f32-091e12e13f09",
+    "title": "smbexec.py Service Installation",
+    "level": "high",
+    "status": "test",
+    "author": "Omer Faruk Celik",
+    "path": "windows/builtin/system/service_control_manager/win_system_hack_smbexec.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_hack_smbexec.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows cuyo nombre o línea de comandos coincide con la herramienta smbexec.py de Impacket. Por lo general, esto indica que alguien ejecutó comandos remotos por SMB con credenciales válidas.",
+      "what_it_detects": "Evento 7045 del Service Control Manager en el log System donde ServiceName es 'BTOBTO' (nombre por defecto en versiones antiguas de smbexec) o ImagePath contiene el patrón de smbexec ('.bat & del ' o '__output 2^>^&1 >').",
+      "why_it_matters": "smbexec.py crea un servicio temporal por cada comando que ejecuta. El servicio corre cmd.exe como SYSTEM, escribe la salida en un recurso compartido y borra el .bat. Es movimiento lateral mediante recursos administrativos SMB (T1021.002) y ejecución mediante servicios (T1569.002).",
+      "triage_steps": [
+        "Lea el ImagePath completo y extraiga el comando ejecutado mediante el .bat (por ejemplo whoami, net, reg save u otras herramientas de credenciales).",
+        "Revise el log System del mismo host en +/- 15 minutos para ver más eventos 7045. smbexec instala un servicio por comando.",
+        "Identifique el origen: busque los eventos 4624 tipo 3 y 4672 del log Security cercanos a la alerta para obtener la cuenta y la IP o el equipo de origen.",
+        "Verifique si esa cuenta administra este host de forma habitual y si el origen es un equipo de administración o jump host conocido.",
+        "Pivotee por la IP de origen y la cuenta para encontrar inicios de sesión en otros hosts y alertas previas.",
+        "Busque artefactos: __output en los recursos C$ o ADMIN$, execute.bat en %SYSTEMROOT%\\TEMP y los eventos 5140/5145 de acceso a recursos compartidos relacionados."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. La causa legítima más probable es un pentest o ejercicio de red team autorizado que use Impacket. Confírmelo con el responsable del ejercicio."
+      ],
+      "response_steps": [
+        "Si no puede verificar que la actividad está autorizada, aísle el host destino y, si es posible, también el host origen mediante el EDR.",
+        "Deshabilite la cuenta usada o restablezca su contraseña. Revise si pertenece a grupos privilegiados y busque indicios de robo de credenciales.",
+        "Elimine los servicios, archivos .bat y archivos de salida que queden solo después de recolectarlos como evidencia.",
+        "Busque el mismo origen y la misma cuenta en todo el entorno. Restablezca el acceso solo cuando el alcance esté claro y las credenciales se hayan rotado."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el nombre del servicio y las cadenas de comando son propios de una herramienta ofensiva e indican ejecución remota como SYSTEM con credenciales válidas."
+    },
+    "en": {
+      "summary": "A Windows service was installed whose name or command line matches the Impacket smbexec.py tool. This usually means someone ran remote commands over SMB with valid credentials.",
+      "what_it_detects": "System log event 7045 from Service Control Manager where ServiceName is 'BTOBTO' (the old smbexec default) or ImagePath contains smbexec's command pattern ('.bat & del ' or '__output 2^>^&1 >').",
+      "why_it_matters": "smbexec.py creates a temporary service for each command it runs. The service runs cmd.exe as SYSTEM, writes output to a share and deletes the batch file. This is lateral movement over SMB admin shares (T1021.002) and execution through a service (T1569.002).",
+      "triage_steps": [
+        "Read ImagePath in full and extract the command run through the batch file (for example whoami, net, reg save or other credential tools).",
+        "Check the System log on the same host within +/- 15 minutes for more 7045 events. smbexec installs one service per command.",
+        "Find the source: look up Security 4624 logon type 3 and 4672 events around the alert time to get the account and the source IP or workstation.",
+        "Check whether that account is expected to administer this host and whether the source is a known admin or jump host.",
+        "Pivot on the source IP and the account for logons to other hosts and for earlier alerts.",
+        "Look for leftovers: __output in the C$ or ADMIN$ shares, execute.bat in %SYSTEMROOT%\\TEMP, and related 5140/5145 share-access events."
+      ],
+      "false_positives": [
+        "The rule lists none as known. A planned penetration test or red-team exercise that uses Impacket is the most likely legitimate cause. Confirm it with the engagement owner."
+      ],
+      "response_steps": [
+        "If you cannot verify the activity as authorized, isolate the target host and, where possible, the source host through EDR.",
+        "Disable or reset the password of the account that was used. Review it for privileged group membership and look for credential theft.",
+        "Delete any leftover services, batch files and output files only after you have collected them as evidence.",
+        "Search the environment for the same source and account. Restore access only after the scope is understood and credentials have been rotated."
+      ],
+      "severity_rationale": "High fits because the service name and command strings are specific to an offensive tool and point to remote SYSTEM-level execution with valid credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "smbexec.py service with a random name whose ImagePath contains the echo/bat/del pattern",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "XkTqPlmB",
+          "ImagePath": "%COMSPEC% /Q /c echo cd ^> \\\\127.0.0.1\\C$\\__output 2^>^&1 > %SYSTEMROOT%\\TEMP\\execute.bat & %COMSPEC% /Q /c %SYSTEMROOT%\\TEMP\\execute.bat & del %SYSTEMROOT%\\TEMP\\execute.bat",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Older smbexec.py version using the default service name BTOBTO",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "ServiceName": "BTOBTO",
+          "ImagePath": "%COMSPEC% /Q /c echo whoami ^> \\\\127.0.0.1\\C$\\__output 2^>^&1 > %TEMP%\\execute.bat",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate service installation by an agent update, no smbexec name or pattern",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ContosoBackupAgent",
+          "ImagePath": "\"C:\\Program Files\\Contoso\\Backup\\agent.exe\" --service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service running a batch file through cmd, without the '& del ' or '__output' redirection pattern",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-APP02.andes.example.com",
+          "ServiceName": "NightlyMaint",
+          "ImagePath": "C:\\Windows\\System32\\cmd.exe /c C:\\Scripts\\maintenance.bat > C:\\Logs\\maint.log",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

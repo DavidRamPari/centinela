@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "ba226dcf-d390-4642-b9af-b534872f1156",
+    "title": "Windows Event Log Access Tampering Via Registry",
+    "level": "high",
+    "status": "experimental",
+    "author": "X__Junior",
+    "path": "windows/registry/registry_set/registry_set_disable_windows_event_log_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_disable_windows_event_log_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1547.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor de permisos de un registro de eventos (CustomSD o ChannelAccess) cuya cadena SDDL incluye una ACE de denegación. Esto puede impedir que usuarios, analistas o herramientas lean o administren ese canal de logs.",
+      "what_it_detects": "Escrituras en HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\<log>\\CustomSD, o en ChannelAccess bajo la clave de políticas de EventLog o WINEVT\\Channels, cuando Details contiene una DACL SDDL con una entrada (D;...) de denegación. Se excluyen TrustedInstaller, TiWorker y los eventos con Image vacío.",
+      "why_it_matters": "Modificar el registro (T1112) para denegar el acceso a un canal debilita el registro de eventos de Windows (T1562.002). Los defensores, el Visor de eventos, Get-EventLog o wevtutil pueden perder acceso a evidencia, lo que oculta la actividad del atacante.",
+      "triage_steps": [
+        "Revise TargetObject para saber qué canal se afectó (Security, System, PowerShell/Operational) y analice en Details la ACE de denegación y su destinatario (WD = Everyone, BA, SY o un SID).",
+        "Identifique Image, el usuario y el proceso padre. Considere sospechosos powershell.exe, reg.exe o binarios desconocidos, sobre todo fuera de ventanas de cambio.",
+        "Obtenga el CommandLine completo del proceso y de su padre en los eventos de creación de procesos del mismo host, +/- 15 minutos.",
+        "Busque otras técnicas de evasión en esa ventana: borrado de logs (eventos 1102/104), servicio EventLog detenido, cambios en la política de auditoría u otras modificaciones del registro.",
+        "Pivotee por usuario y host para encontrar alertas previas, inicios de sesión inusuales y movimiento lateral, y verifique si otros hosts tienen el mismo SDDL.",
+        "Revise los tickets de cambio y las modificaciones de GPO que podrían justificar un endurecimiento legítimo de ChannelAccess."
+      ],
+      "false_positives": [
+        "Endurecimiento administrativo poco frecuente que restringe el acceso a un canal mediante GPO o scripts. Debería constar en un ticket de cambio.",
+        "Herramientas de seguridad o cumplimiento que configuran ACL personalizadas en los canales durante su despliegue."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme con el responsable o en los registros de cambios si la modificación estaba autorizada.",
+        "Si no estaba autorizada, exporte el valor actual, restaure el SDDL predeterminado (wevtutil gl/sl o la línea base documentada) y compruebe que los logs se pueden leer.",
+        "Aísle el endpoint si hay otra actividad maliciosa y restablezca las credenciales utilizadas.",
+        "Recopile los logs enviados al SIEM durante el período afectado y busque el mismo SDDL en otros endpoints."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque las ACE de denegación en canales de eventos rara vez son legítimas y reducen directamente la visibilidad de una intrusión."
+    },
+    "en": {
+      "summary": "A process wrote an event log permission value (CustomSD or ChannelAccess) whose SDDL string contains a Deny ACE. This can stop users, analysts or tools from reading or managing that log channel.",
+      "what_it_detects": "Registry writes to HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\<log>\\CustomSD, or to ChannelAccess under the EventLog policy key or WINEVT\\Channels, where Details holds an SDDL DACL with a (D;...) Deny entry. Writes by TrustedInstaller, TiWorker or with an empty Image are excluded.",
+      "why_it_matters": "Changing the registry (T1112) to deny access to a log channel weakens Windows event logging (T1562.002). Defenders, Event Viewer, Get-EventLog or wevtutil may lose access to evidence, which hides attacker activity.",
+      "triage_steps": [
+        "Read TargetObject to find the affected channel, such as Security, System or PowerShell/Operational, and check Details for the Deny ACE and its trustee (WD = Everyone, BA, SY or a SID).",
+        "Identify Image, the user and the parent process. Treat powershell.exe, reg.exe or unknown binaries as suspicious, especially when they run outside change windows.",
+        "Get the full CommandLine of the writing process and its parent from process creation logs on the same host within +/- 15 minutes.",
+        "Look for other defense evasion on the host within that window: log clearing (event 1102/104), stopped EventLog service, audit policy changes or other registry tampering.",
+        "Pivot on the user and host for earlier alerts, unusual logons and lateral movement, and check whether other hosts got the same SDDL value.",
+        "Check change tickets and GPO changes that could explain a legitimate ChannelAccess hardening."
+      ],
+      "false_positives": [
+        "Rare administrative hardening that restricts access to a log channel through GPO or scripts, which should be documented in a change ticket.",
+        "Security or compliance tools that set custom channel ACLs during deployment."
+      ],
+      "response_steps": [
+        "Confirm with the owner or change records whether the change was authorized before acting.",
+        "If it was unauthorized, export the current value, then restore the default SDDL (wevtutil gl/sl or the documented baseline) and confirm logs are readable.",
+        "Isolate the host if other malicious activity is present, and reset the credentials used.",
+        "Collect the logs forwarded to the SIEM for the affected period, and hunt for the same SDDL on other endpoints."
+      ],
+      "severity_rationale": "High fits because Deny ACEs on event log channels are rarely legitimate and directly reduce visibility into an intrusion."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell sets a CustomSD on the Security log that denies Everyone read access",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Security\\CustomSD",
+          "Details": "O:SYG:SYD:(D;;0x1;;;WD)"
+        }
+      },
+      {
+        "description": "reg.exe sets ChannelAccess on the PowerShell Operational channel with an Allow ACE followed by a Deny ACE",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS-02.andes.example.com",
+          "User": "ANDES\\admin.mrios",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-PowerShell/Operational\\ChannelAccess",
+          "Details": "O:BAG:SYD:(A;;0x2;;;S-1-15-2-1)(D;;0x1;;;WD)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Default-style ChannelAccess value with only Allow ACEs and no Deny entry",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Application\\ChannelAccess",
+          "Details": "O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)"
+        }
+      },
+      {
+        "description": "TrustedInstaller servicing writes a CustomSD with a Deny ACE, which the main filter excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\servicing\\TrustedInstaller.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\System\\CustomSD",
+          "Details": "O:BAG:SYD:(D;;0xf0007;;;AN)(D;;0xf0007;;;BG)(A;;0xf0007;;;SY)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

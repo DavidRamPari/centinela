@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "bd5971a7-626d-46ab-8176-ed643f694f68",
+    "title": "Extracting Information with PowerShell",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_extracting.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_extracting.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1552.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell listó archivos de forma recursiva y los pasó a Select-String con un patrón de búsqueda. Es una técnica común para buscar contraseñas o secretos guardados en texto plano.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) donde ScriptBlockText contiene todos estos valores: 'ls', ' -R', 'select-string ' y '-Pattern ', por ejemplo 'ls -R | select-string -Pattern password'. Como es coincidencia por subcadena, ' -Recurse' también cumple ' -R'.",
+      "why_it_matters": "Corresponde a ATT&CK T1552.001 (Unsecured Credentials: Credentials In Files). Un atacante busca en discos locales y recursos compartidos archivos de configuración, scripts o notas con contraseñas para escalar privilegios o moverse lateralmente.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo: identifique la ruta buscada (disco local, perfil de usuario, recurso UNC) y el valor de -Pattern (password, pwd, secret, key, connectionString).",
+        "Identifique el usuario y el host; verifique si esa cuenta suele ejecutar scripts administrativos o de desarrollo en ese equipo.",
+        "Reconstruya scripts fragmentados con ScriptBlockId y revise otros eventos 4104 del mismo host en +/- 15 minutos.",
+        "Ubique el proceso que lanzó PowerShell (4688/Sysmon 1): ParentImage, CommandLine, comandos codificados o sesiones remotas vía wsmprovhost.exe.",
+        "Verifique si la salida se redirigió a un archivo, se copió, comprimió o envió por red después.",
+        "Revise alertas previas del mismo usuario y host, sobre todo de descubrimiento, acceso a credenciales o inicios de sesión desde orígenes inusuales."
+      ],
+      "false_positives": [
+        "Administradores o desarrolladores que buscan cadenas en logs o código fuente con Get-ChildItem -Recurse y Select-String.",
+        "Scripts de seguridad o cumplimiento que revisan recursos compartidos en busca de secretos en texto plano.",
+        "Búsquedas recursivas donde otra palabra contiene 'ls' por casualidad (por ejemplo 'tools')."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o responsable si la búsqueda estaba autorizada y era esperada.",
+        "Si no lo estaba, aísle el endpoint y deshabilite o restablezca las credenciales de la cuenta involucrada.",
+        "Identifique los archivos que coincidieron con el patrón y rote todas las credenciales que exponen.",
+        "Busque el mismo patrón de script en otros endpoints y cualquier uso de las credenciales expuestas.",
+        "Elimine los secretos en texto plano de los archivos y trasládelos a un gestor de secretos."
+      ],
+      "severity_rationale": "Medium es adecuado porque el patrón es un indicador fuerte de búsqueda de credenciales, pero también aparece en tareas administrativas y de desarrollo habituales."
+    },
+    "en": {
+      "summary": "A PowerShell script block recursively listed files and piped them to Select-String with a search pattern. This is a common way to hunt for passwords or secrets stored in plain text files.",
+      "what_it_detects": "PowerShell Script Block Logging (Event ID 4104) where ScriptBlockText contains all of: 'ls', ' -R', 'select-string ' and '-Pattern ', e.g. 'ls -R | select-string -Pattern password'. Matching is substring-based, so ' -Recurse' also satisfies ' -R'.",
+      "why_it_matters": "Maps to ATT&CK T1552.001 (Unsecured Credentials: Credentials In Files). Attackers search local disks and shares for config files, scripts or notes holding passwords to escalate privileges or move laterally.",
+      "triage_steps": [
+        "Read the full ScriptBlockText: note the search path (local drive, user profile, UNC share) and the -Pattern value (password, pwd, secret, key, connectionString).",
+        "Identify the user and host; check whether this account normally runs admin or developer scripts on this machine.",
+        "Rebuild multi-part scripts using ScriptBlockId and review other 4104 events on the same host within +/- 15 minutes.",
+        "Find the launching process (4688/Sysmon 1): ParentImage of powershell.exe, CommandLine, encoded commands, remote sessions via wsmprovhost.exe.",
+        "Check whether output was redirected to a file, copied, compressed or sent over the network afterwards.",
+        "Review earlier alerts for the same user and host, especially discovery, credential access or new logons from unusual sources."
+      ],
+      "false_positives": [
+        "Administrators or developers searching logs or source trees for strings with Get-ChildItem -Recurse and Select-String.",
+        "Security or compliance scripts that scan file shares for plaintext secrets.",
+        "Any recursive search where an unrelated word happens to contain 'ls' (for example 'tools' or 'Logs\\ls')."
+      ],
+      "response_steps": [
+        "Confirm with the user or owner whether the search was authorized and expected.",
+        "If unauthorized, isolate the host and disable or reset the involved account's credentials.",
+        "Identify files that matched the pattern and rotate every credential they expose.",
+        "Hunt for the same script pattern across other endpoints and for use of the exposed credentials.",
+        "Remove plaintext secrets from files and move them to a secrets vault."
+      ],
+      "severity_rationale": "Medium fits because this search pattern is a strong credential-hunting indicator but is also used in routine admin and developer work."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Recursive listing of the user profile piped to Select-String searching for passwords (Atomic Red Team T1552.001 style).",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "3f9a2c1e-7b4d-4e2a-9c11-0a5b6d7e8f90",
+          "Path": "",
+          "ScriptBlockText": "ls -R C:\\Users\\jperez | select-string -Pattern password"
+        }
+      },
+      {
+        "description": "Recursive search over a UNC share using -Recurse and a secret-related pattern.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "UserID": "ANDES\\mrojas",
+          "ScriptBlockId": "b2c4d6e8-1a3b-4c5d-8e9f-112233445566",
+          "Path": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\s.ps1",
+          "ScriptBlockText": "ls -Recurse \\\\fs01.example.com\\it\\ -Include *.config,*.xml | Select-String -Pattern 'pwd|connectionString' | Out-File C:\\Users\\Public\\o.txt"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Administrator searching a single log file with Select-String; no recursive listing, so ' -R' and 'ls' are absent.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "UserID": "ANDES\\adm_lgomez",
+          "ScriptBlockId": "9d8e7f60-5a4b-4c3d-8e2f-1a0b9c8d7e6f",
+          "Path": "",
+          "ScriptBlockText": "Select-String -Path C:\\App\\app.log -Pattern 'ERROR'"
+        }
+      },
+      {
+        "description": "Recursive file listing without Select-String filtering.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "0c1d2e3f-4a5b-4c6d-9e7f-8a9b0c1d2e3f",
+          "Path": "",
+          "ScriptBlockText": "ls -R C:\\Projects | Measure-Object -Property Length -Sum"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

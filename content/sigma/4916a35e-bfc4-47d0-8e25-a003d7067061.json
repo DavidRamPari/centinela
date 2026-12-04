@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "4916a35e-bfc4-47d0-8e25-a003d7067061",
+    "title": "Sysmon Driver Altitude Change",
+    "level": "high",
+    "status": "test",
+    "author": "B.Talebi",
+    "path": "windows/registry/registry_set/registry_set_change_sysmon_driver_altitude.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_change_sysmon_driver_altitude.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó el valor Altitude de la instancia del minifiltro de Sysmon en el registro. Si la nueva altitud coincide con la de otro driver registrado, Sysmon no cargará en el siguiente arranque y se perderá la telemetría del endpoint.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene '\\Services\\' y termina en '\\Instances\\Sysmon Instance\\Altitude', es decir, cambios en la altitud del minifiltro de Sysmon bajo cualquier servicio, incluso si el driver fue renombrado.",
+      "why_it_matters": "Cambiar la altitud es una forma sigilosa de impedir que Sysmon cargue sin desinstalarlo, dejando ciego al SOC tras un reinicio. Corresponde a ATT&CK de debilitamiento de defensas (T1685): deshabilitar o manipular herramientas de seguridad.",
+      "triage_steps": [
+        "Revise el campo Details: compare la nueva altitud con el valor esperado de Sysmon (385201 por defecto) y con las altitudes de otros filtros según 'fltmc filters'.",
+        "Identifique Image, ProcessId y User que escribieron el valor; reg.exe, PowerShell o un binario desconocido ejecutado por una cuenta no administrativa es muy sospechoso.",
+        "Revise el proceso padre y el CommandLine completo del proceso escritor en el mismo host dentro de +/- 15 minutos.",
+        "Verifique si el host se reinició después y si los eventos de Sysmon se detuvieron o aparecieron eventos ID 4/16 (cambio de estado o configuración).",
+        "Busque otra manipulación en el host: detención del servicio Sysmon, descarga del driver (fltmc unload), borrado de logs o cambios de configuración.",
+        "Confirme con TI si había una instalación, actualización o reconfiguración autorizada de Sysmon para este host.",
+        "Busque alertas previas del mismo usuario y host, y el mismo cambio en otros endpoints."
+      ],
+      "false_positives": [
+        "Instalación, actualización o reinstalación de Sysmon por un administrador o herramienta de despliegue autorizada que escribe el valor de altitud.",
+        "Reconfiguración aprobada de la altitud del driver de Sysmon para resolver un conflicto documentado con otro minifiltro."
+      ],
+      "response_steps": [
+        "Valide el cambio con el responsable del activo y los registros de cambios antes de actuar.",
+        "Si no está autorizado, aísle el endpoint y preserve memoria, hives del registro y el binario que hizo el cambio.",
+        "Restaure el valor de altitud correcto y confirme que Sysmon carga con 'fltmc filters' y 'sc query'.",
+        "Investigue la cuenta utilizada, restablezca credenciales y busque persistencia o movimiento lateral relacionado.",
+        "Cubra el hueco de telemetría con otras fuentes como EDR, log de Security y datos de red."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque escribir en esta clave tiene pocas causas legítimas y deshabilita directamente un sensor de detección clave."
+    },
+    "en": {
+      "summary": "A process changed the Altitude value of the Sysmon minifilter driver instance in the registry. If the new altitude collides with another registered driver, Sysmon fails to load at the next boot and endpoint telemetry goes silent.",
+      "what_it_detects": "Registry set events where TargetObject contains '\\Services\\' and ends with '\\Instances\\Sysmon Instance\\Altitude', meaning a write to the Sysmon driver's minifilter altitude under any service key, including a renamed Sysmon driver.",
+      "why_it_matters": "Changing the altitude is a stealthy way to stop Sysmon from loading without uninstalling it, blinding detection after reboot. This maps to ATT&CK defense impairment (T1685): disabling or tampering with security tools.",
+      "triage_steps": [
+        "Read the Details field: compare the new altitude with Sysmon's expected value (385201 by default) and with altitudes of other filters shown by 'fltmc filters'.",
+        "Identify Image, ProcessId and User that wrote the value; reg.exe, PowerShell or an unknown binary run by a non-admin account is highly suspicious.",
+        "Review the parent process and full CommandLine of the writer on the same host within +/- 15 minutes.",
+        "Check whether the host rebooted afterward and whether Sysmon events stopped or event ID 4/16 (service state or config change) appeared.",
+        "Look for other tampering on the host: Sysmon service stop, driver unload (fltmc unload), log clearing or config changes.",
+        "Confirm with IT whether a Sysmon install, upgrade or sanctioned reconfiguration was scheduled for this host.",
+        "Search earlier alerts for the same user and host, and the same change on other endpoints."
+      ],
+      "false_positives": [
+        "Sysmon installation, upgrade or reinstall by an authorized admin or deployment tool writing the altitude value.",
+        "Approved reconfiguration of the Sysmon driver altitude to resolve a documented conflict with another minifilter."
+      ],
+      "response_steps": [
+        "Verify the change with the asset owner and change records before acting.",
+        "If unauthorized, isolate the endpoint and preserve memory, registry hives and the writing binary.",
+        "Restore the correct altitude value and confirm Sysmon loads with 'fltmc filters' and 'sc query'.",
+        "Investigate the account used, reset credentials and hunt for related persistence or lateral movement.",
+        "Backfill the telemetry gap using other sources such as EDR, Security log and network data."
+      ],
+      "severity_rationale": "High fits because a write to this specific key has few legitimate causes and directly disables a core detection sensor."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets the Sysmon driver altitude to a value used by another minifilter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 6120,
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\SysmonDrv\\Instances\\Sysmon Instance\\Altitude",
+          "Details": "328010"
+        }
+      },
+      {
+        "description": "PowerShell changes the altitude of a renamed Sysmon driver service",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 4388,
+          "User": "ANDES\\svc_backup",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\SysmDrvX\\Instances\\Sysmon Instance\\Altitude",
+          "Details": "321410"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Write to the Sysmon instance Flags value, not Altitude",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\Sysmon64.exe",
+          "ProcessId": 2312,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\SysmonDrv\\Instances\\Sysmon Instance\\Flags",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "Altitude written for a different minifilter instance",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0187",
+          "Image": "C:\\Windows\\System32\\services.exe",
+          "ProcessId": 712,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\WdFilter\\Instances\\WdFilter Instance\\Altitude",
+          "Details": "328010"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

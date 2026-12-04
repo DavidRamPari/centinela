@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "6309645e-122d-4c5b-bb2b-22e4f9c2fa42",
+    "title": "HackTool - Potential CobaltStrike Process Injection",
+    "level": "high",
+    "status": "test",
+    "author": "Olaf Hartong, Florian Roth (Nextron Systems), Aleksey Potapov, oscd.community",
+    "path": "windows/create_remote_thread/create_remote_thread_win_hktl_cobaltstrike.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_hktl_cobaltstrike.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un hilo en otro proceso, y el StartAddress del hilo termina en 0B80, 0C7C o 0C88. Los beacons de Cobalt Strike suelen dejar estos offsets cuando inyectan código.",
+      "what_it_detects": "Eventos de Sysmon CreateRemoteThread (Event ID 8) cuyo StartAddress termina en 0B80, 0C7C o 0C88. La regla solo revisa los últimos cuatro dígitos hexadecimales de la dirección.",
+      "why_it_matters": "La inyección mediante hilos remotos (T1055.001, inyección de DLL) permite a un atacante ejecutar el código del beacon dentro de un proceso confiable. Así evade defensas y puede obtener los privilegios de ese proceso. Suele indicar un implante de comando y control activo.",
+      "triage_steps": [
+        "Registre SourceImage, TargetImage, StartAddress, StartModule y StartFunction. Un StartModule vacío (memoria sin archivo de respaldo) o un proceso de origen que inyecta en rundll32, svchost, explorer o dllhost es muy sospechoso.",
+        "Verifique la ruta, la firma y el hash de SourceImage. Los binarios sin firma o ubicados en carpetas donde el usuario puede escribir, como AppData, Temp o ProgramData, elevan el riesgo.",
+        "Obtenga el ParentImage, la CommandLine y el usuario del proceso de origen en los eventos de creación de procesos, y recorra el árbol de procesos hasta la ejecución inicial.",
+        "Busque conexiones de red de los procesos de origen y destino en +/- 15 minutos. Intervalos de beaconing regulares, named pipes o tráfico SMB hacia otros hosts internos apuntan a Cobalt Strike.",
+        "Haga un escaneo de memoria o capture un volcado del proceso destino con su EDR, y busque la configuración del beacon o artefactos de DLL reflectiva.",
+        "Busque alertas previas y los mismos hashes en este host, para este usuario y en toda la flota."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Aun así, una coincidencia en cuatro dígitos hexadecimales puede ser casual, por ejemplo con productos de seguridad, depuradores o anti-cheat de juegos que crean hilos remotos.",
+        "Actividad autorizada de red team o pruebas de penetración que usa Cobalt Strike."
+      ],
+      "response_steps": [
+        "Confirme que la actividad es maliciosa contrastándola con los calendarios de red team aprobados y con la evidencia de sus revisiones de memoria y red.",
+        "Si se confirma, aísle el endpoint desde su EDR y preserve la evidencia volátil, incluida la memoria de los procesos de origen y destino.",
+        "Bloquee los dominios o IP de comando y control y los hashes que encontró. Restablezca las credenciales de los usuarios que tenían sesión abierta.",
+        "Elimine los mecanismos de persistencia. Reinstale la imagen del host si no puede limpiarlo de forma confiable, y luego vigile si aparece nuevo beaconing."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos offsets son un artefacto conocido de inyección de Cobalt Strike y rara vez provienen de software legítimo, aunque una coincidencia de cuatro dígitos puede ser casual en algunos casos."
+    },
+    "en": {
+      "summary": "A process created a thread in another process, and the thread's StartAddress ends in 0B80, 0C7C or 0C88. Cobalt Strike beacons often leave these offsets when they inject code.",
+      "what_it_detects": "Sysmon CreateRemoteThread events (Event ID 8) whose StartAddress ends in 0B80, 0C7C or 0C88. The rule checks only the last four hex digits of the address.",
+      "why_it_matters": "Remote thread injection (T1055.001, DLL injection) lets an attacker run beacon code inside a trusted process. This helps them avoid defenses and can give them that process's privileges. It often means an active command-and-control implant.",
+      "triage_steps": [
+        "Record SourceImage, TargetImage, StartAddress, StartModule and StartFunction. An empty StartModule (memory not backed by a file) or a source process injecting into rundll32, svchost, explorer or dllhost is highly suspicious.",
+        "Check the SourceImage path, signature and hash. Unsigned binaries or binaries in user-writable folders such as AppData, Temp or ProgramData raise the risk.",
+        "Get the source process's ParentImage, CommandLine and user from process creation events, and walk the process tree back to the initial execution.",
+        "Look for network connections from the source and target processes within +/- 15 minutes. Regular beaconing intervals, named pipes or SMB to other internal hosts point to Cobalt Strike.",
+        "Run a memory scan or capture a memory dump of the target process with your EDR, and look for beacon configuration or reflective DLL artifacts.",
+        "Search for earlier alerts and the same hashes on this host, for this user and across the fleet."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. A match on four hex digits can still be coincidence, for example from security products, debuggers or game anti-cheat tools that create remote threads.",
+        "Authorized red-team or penetration-testing activity that uses Cobalt Strike."
+      ],
+      "response_steps": [
+        "Confirm the activity is malicious by checking it against approved red-team schedules and the evidence from your memory and network checks.",
+        "If confirmed, isolate the endpoint through your EDR and preserve volatile evidence, including memory of the source and target processes.",
+        "Block the command-and-control domains or IPs and the hashes you found. Reset the credentials of users who were logged on.",
+        "Eradicate the persistence mechanisms. Reimage the host if it cannot be cleaned reliably, then watch for new beaconing."
+      ],
+      "severity_rationale": "High fits because these offsets are a known Cobalt Strike injection artifact and rarely come from legitimate software, although a four-digit match can occasionally be coincidence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in AppData creates a remote thread in rundll32 whose StartAddress ends in 0B80, with no backing module.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 4312,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\update.exe",
+          "TargetProcessId": 6120,
+          "TargetImage": "C:\\Windows\\System32\\rundll32.exe",
+          "NewThreadId": 7744,
+          "StartAddress": "0x0000000002A10B80",
+          "StartModule": "",
+          "StartFunction": ""
+        }
+      },
+      {
+        "description": "A remote thread is created in explorer.exe with a StartAddress ending in 0C88 (lowercase hex, which still matches because Sigma matching is case-insensitive).",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0207.andes.example.com",
+          "SourceProcessId": 2988,
+          "SourceImage": "C:\\ProgramData\\svc\\svchost.exe",
+          "TargetProcessId": 3540,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "NewThreadId": 9012,
+          "StartAddress": "0x00000000004e0c88",
+          "StartModule": "",
+          "StartFunction": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate remote thread from csrss to LoadLibraryW in kernel32. The StartAddress ends in 0B70, not one of the three offsets.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 612,
+          "SourceImage": "C:\\Windows\\System32\\csrss.exe",
+          "TargetProcessId": 5120,
+          "TargetImage": "C:\\Program Files\\Example\\app.exe",
+          "NewThreadId": 5520,
+          "StartAddress": "0x00007FFB2A5E0B70",
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "CtrlRoutine"
+        }
+      },
+      {
+        "description": "The StartAddress contains 0C7C but not at the end, so the endswith condition does not match.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0310.andes.example.com",
+          "SourceProcessId": 1440,
+          "SourceImage": "C:\\Program Files\\Example Security\\agent.exe",
+          "TargetProcessId": 2210,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "NewThreadId": 3301,
+          "StartAddress": "0x00007FFB0C7C1A20",
+          "StartModule": "C:\\Program Files\\Example Security\\hook64.dll",
+          "StartFunction": "InitHook"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "a18dd26b-6450-46de-8c91-9659150cf088",
+    "title": "Potentially Suspicious GrantedAccess Flags On LSASS",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth, Roberto Rodriguez, Dimitrios Slamaris, Mark Russinovich, Thomas Patzke, Teymur Kheirkhabarov, Sherif Eldeeb, James Dickenson, Aleksey Potapov, oscd.community",
+    "path": "windows/process_access/proc_access_win_lsass_susp_access_flag.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_susp_access_flag.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado fuera de las carpetas estándar de programas y del sistema abrió un handle a lsass.exe con permisos que permiten leer su memoria. Esto suele anteceder al volcado de credenciales.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) con TargetImage terminado en \\lsass.exe y GrantedAccess con máscaras sospechosas, por ejemplo con PROCESS_VM_READ, 0x1438, 0x1F0FFF–0x1F3FFF, 0x40 o 0x14C2. Se excluyen AV/EDR conocidos, Defender, VMware Tools, Sysinternals y los procesos ubicados en Program Files o System32.",
+      "why_it_matters": "LSASS guarda material de credenciales: hashes NTLM, tickets Kerberos y a veces contraseñas en texto claro. Leer su memoria (ATT&CK T1003.001, LSASS Memory, p. ej. Mimikatz) le permite al atacante reutilizar credenciales y moverse lateralmente.",
+      "triage_steps": [
+        "Revise SourceImage: ruta, firmante, hash y reputación. Considere sospechosas las rutas escribibles por el usuario, como Temp, Downloads, ProgramData o PerfLogs.",
+        "Decodifique GrantedAccess. 0x10 (VM_READ) o máscaras de acceso total como 0x1F3FFF indican con fuerza lectura de memoria.",
+        "Revise CallTrace en busca de módulos desconocidos o marcos UNKNOWN, que indican código inyectado o cargado reflectivamente. Fíjese también en dbghelp.dll o comsvcs.dll, usados para generar minidumps.",
+        "Ubique la creación del proceso SourceProcessId: su CommandLine, ParentImage y usuario. Busque argumentos como sekurlsa, -ma o MiniDump.",
+        "En el mismo host, dentro de ±15 minutos, busque archivos .dmp nuevos, compresión de archivos, transferencias salientes u otras alertas de acceso a credenciales.",
+        "Pivotee por el usuario y por el hash de SourceImage en otros endpoints. Busque inicios de sesión posteriores de esa cuenta en otros equipos."
+      ],
+      "false_positives": [
+        "Agentes de AV/EDR o de respaldo instalados fuera de Program Files que inspeccionan LSASS.",
+        "Herramientas de administración o depuración, como Process Hacker o Sysinternals portable, ejecutadas desde una carpeta del usuario.",
+        "Herramientas de desarrollo o lanzadores de juegos que enumeran procesos con permisos amplios."
+      ],
+      "response_steps": [
+        "Confirme que el binario de origen no está autorizado y que leyó la memoria de LSASS o generó un volcado.",
+        "Si se confirma, aísle el host y preserve la memoria, el binario y los volcados.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el host. Restablezca krbtgt dos veces si hubo exposición de administradores de dominio.",
+        "Elimine la herramienta y cualquier persistencia, y luego busque reutilización de las credenciales robadas.",
+        "Si el binario es legítimo, cree una exclusión acotada a su ruta exacta y su firmante."
+      ],
+      "severity_rationale": "Media es adecuado porque las máscaras de acceso por sí solas son ambiguas y las herramientas de seguridad las generan con frecuencia, pero un acierto confirmado implica robo de credenciales."
+    },
+    "en": {
+      "summary": "A process outside the standard program and system folders opened a handle to lsass.exe with access rights that allow reading its memory. This often comes before credential dumping.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where TargetImage ends with \\lsass.exe and GrantedAccess matches suspicious masks, such as those that include PROCESS_VM_READ, 0x1438, 0x1F0FFF–0x1F3FFF, 0x40 or 0x14C2. Known AV, EDR, Defender, VMware Tools, Sysinternals and processes under Program Files or System32 are excluded.",
+      "why_it_matters": "LSASS holds credential material: NTLM hashes, Kerberos tickets and sometimes cleartext passwords. Reading its memory (ATT&CK T1003.001, LSASS Memory, e.g. Mimikatz) lets an attacker reuse credentials and move laterally.",
+      "triage_steps": [
+        "Check SourceImage: its path, signer, hash and reputation. Treat user-writable locations such as Temp, Downloads, ProgramData or PerfLogs as suspicious.",
+        "Decode GrantedAccess. 0x10 (VM_READ) or full-access masks like 0x1F3FFF strongly suggest memory reading.",
+        "Look at CallTrace for unknown modules or UNKNOWN frames, which point to injected or reflectively loaded code. Also note dbghelp.dll or comsvcs.dll, which are used to write minidumps.",
+        "Find the process creation event for SourceProcessId: its CommandLine, ParentImage and user. Look for flags like sekurlsa, -ma or MiniDump.",
+        "Search the same host within ±15 minutes for new .dmp files, archive creation, outbound transfers or other credential-access alerts.",
+        "Pivot on the user and the SourceImage hash across endpoints. Look for later logons from this account on other hosts."
+      ],
+      "false_positives": [
+        "AV/EDR or backup agents installed outside Program Files that scan LSASS.",
+        "Admin and debugging tools such as Process Hacker or a portable Sysinternals copy run from a user folder.",
+        "Developer tools or game launchers that enumerate processes with broad access rights."
+      ],
+      "response_steps": [
+        "Confirm the source binary is unauthorized and that it read LSASS memory or wrote a dump file.",
+        "If confirmed, isolate the host and preserve memory, the binary and any dump files.",
+        "Reset passwords for accounts that logged on to the host. Reset krbtgt twice if domain admins were exposed.",
+        "Remove the tool and any persistence, then hunt for reuse of the stolen credentials.",
+        "If the binary is legitimate, add a narrow exclusion for its exact path and signer."
+      ],
+      "severity_rationale": "Medium fits because access masks alone are ambiguous and security tools often trigger them, but a confirmed hit means credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in the user's Temp folder opens LSASS with 0x1438 (VM_READ included).",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1438",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe+1a2f3",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Tool run from C:\\PerfLogs requests full access 0x1F3FFF to LSASS.",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SourceProcessId": 4432,
+          "SourceImage": "C:\\PerfLogs\\pd64.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1F3FFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|UNKNOWN(00000000004A1B2C)",
+          "SourceUser": "ANDES\\adm.mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Portable Process Explorer opens LSASS with 0x40, excluded by the Sysinternals filter.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 5200,
+          "SourceImage": "C:\\Users\\jperez\\Downloads\\procexp64.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x40",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Users\\jperez\\Downloads\\procexp64.exe+8c1a0",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Process in a user folder queries LSASS with 0x1000 (limited query only), which does not match any listed mask.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 7788,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\monitor.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

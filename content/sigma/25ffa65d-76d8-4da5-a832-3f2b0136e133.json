@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "25ffa65d-76d8-4da5-a832-3f2b0136e133",
+    "title": "PUA - Sysinternal Tool Execution - Registry",
+    "level": "low",
+    "status": "test",
+    "author": "Markus Neis",
+    "path": "windows/registry/registry_set/registry_set_pua_sysinternals_execution_via_eula.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_pua_sysinternals_execution_via_eula.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1588.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor de registro que termina en \\EulaAccepted. Esto suele ocurrir la primera vez que un usuario ejecuta una herramienta Sysinternals y acepta su EULA, así que probablemente se ejecutó una de estas utilidades en el equipo.",
+      "what_it_detects": "Eventos de modificación del registro donde TargetObject termina en \\EulaAccepted, normalmente HKCU\\Software\\Sysinternals\\<Herramienta>\\EulaAccepted. Se crean al ejecutar la herramienta por primera vez o con -accepteula.",
+      "why_it_matters": "Los atacantes llevan herramientas legítimas como PsExec, ProcDump o PsLoggedOn para ejecutar comandos remotos, volcar LSASS o hacer reconocimiento (T1588.002, obtención de herramientas). La clave revela la ejecución aunque el binario esté renombrado.",
+      "triage_steps": [
+        "Lea TargetObject para identificar la herramienta (p. ej., Sysinternals\\PsExec o ProcDump) y registre el Image que escribió el valor, con su ruta, hash y firma.",
+        "Identifique el usuario y su hive de registro (SID o ruta HKU). Verifique si su rol normalmente necesita herramientas de administración.",
+        "Revise la ubicación del Image. Las carpetas temporales, Downloads, ProgramData o un binario renombrado son más sospechosos que un recurso compartido gestionado.",
+        "Busque los eventos de creación de proceso de ese Image en +/- 15 minutos: el CommandLine (-accepteula, -s, \\\\host remoto, -ma lsass), el proceso padre y los procesos hijos.",
+        "Si se trata de PsExec, busque el servicio PSEXESVC y logons de tipo 3 en los equipos destino. Si es ProcDump, busque archivos .dmp y accesos a lsass.exe.",
+        "Revise si hay alertas previas para el mismo equipo o usuario y si la misma herramienta aparece en otros equipos."
+      ],
+      "false_positives": [
+        "Administradores o personal de mesa de ayuda que usan Sysinternals para resolver problemas.",
+        "Scripts de despliegue de software o de gestión de TI que ejecutan las herramientas con -accepteula.",
+        "Otros programas que escriben un valor de registro con el mismo nombre, EulaAccepted."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o con el equipo de TI si la actividad estaba autorizada y era esperada.",
+        "Si la actividad no estaba autorizada, aísle el endpoint y restablezca las credenciales usadas, sobre todo si hubo PsExec o un volcado de LSASS.",
+        "Elimine los binarios no autorizados y los archivos de volcado solo después de preservarlos como evidencia.",
+        "Busque el mismo hash o la misma clave en otros equipos y luego ajuste las exclusiones para los equipos y cuentas de administración aprobados."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque estas herramientas son comunes en TI, así que la alerta aporta sobre todo contexto y gana relevancia cuando coincide con otra actividad sospechosa."
+    },
+    "en": {
+      "summary": "A process wrote a registry value ending in \\EulaAccepted. This normally happens the first time a user runs a Sysinternals tool and accepts its EULA, so a Sysinternals utility probably ran on this host.",
+      "what_it_detects": "Registry set events where TargetObject ends with \\EulaAccepted, usually HKCU\\Software\\Sysinternals\\<ToolName>\\EulaAccepted, created when a tool runs for the first time or is started with -accepteula.",
+      "why_it_matters": "Attackers bring legitimate tools such as PsExec, ProcDump or PsLoggedOn to run remote commands, dump LSASS or do reconnaissance (T1588.002, obtaining tools). The key shows a tool ran even when the binary has been renamed.",
+      "triage_steps": [
+        "Read TargetObject to find the tool name (e.g. Sysinternals\\PsExec, ProcDump) and note the Image that wrote the value, its path, hash and signature.",
+        "Identify the user and their registry hive (SID or HKU path). Check whether that user's role normally needs admin tools.",
+        "Check Image location: temp folders, Downloads, ProgramData or a renamed binary are more suspicious than a managed tools share.",
+        "Get process creation events for that Image within +/- 15 minutes: the CommandLine (-accepteula, -s, \\\\remote host, -ma lsass), parent process and child processes.",
+        "For PsExec, look for the PSEXESVC service and logons of type 3 on target hosts. For ProcDump, look for .dmp files and access to lsass.exe.",
+        "Look for earlier alerts on the same host or user and for the same tool appearing on other hosts."
+      ],
+      "false_positives": [
+        "Administrators or help desk staff using Sysinternals tools for troubleshooting.",
+        "Software deployment or IT management scripts that run tools with -accepteula.",
+        "Other programs that write a registry value with the same EulaAccepted name."
+      ],
+      "response_steps": [
+        "Confirm with the user or the IT team whether the activity was authorized and expected.",
+        "If the activity was not authorized, isolate the endpoint and reset the credentials used, especially when PsExec or LSASS dumping is involved.",
+        "Remove unauthorized tool binaries and dump files only after collecting them as evidence.",
+        "Hunt for the same tool hash or registry key on other hosts, then tune exclusions for approved admin hosts and accounts."
+      ],
+      "severity_rationale": "Low fits because these tools are common in IT work, so the alert is mostly context that becomes important when other suspicious activity happens alongside it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PsExec started from a temp folder for the first time writes the EulaAccepted value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\PsExec64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Sysinternals\\PsExec\\EulaAccepted",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "ProcDump accepting its EULA",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "Image": "C:\\ProgramData\\pd.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-500\\Software\\Sysinternals\\ProcDump\\EulaAccepted",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\adm.rgomez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A Sysinternals key is written, but the value name is not EulaAccepted",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Tools\\Procmon64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Sysinternals\\Process Monitor\\Theme",
+          "Details": "Light",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "The path contains EulaAccepted but does not end with it",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0200.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleApp\\app.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1210\\Software\\ExampleApp\\EulaAcceptedVersion",
+          "Details": "3.2",
+          "User": "ANDES\\mlopez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

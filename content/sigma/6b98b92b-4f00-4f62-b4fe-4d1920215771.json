@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "6b98b92b-4f00-4f62-b4fe-4d1920215771",
+    "title": "Potential DLL Sideloading Of Non-Existent DLLs From System Folders",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems), SBousseaden",
+    "path": "windows/image_load/image_load_side_load_non_existent_dlls.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_non_existent_dlls.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cargó desde C:\\Windows\\System32 una DLL que normalmente no existe en esa ruta y que no está firmada válidamente como 'Microsoft Windows'. Esto puede indicar phantom DLL hijacking para persistencia, ejecución o escalamiento de privilegios.",
+      "what_it_detects": "Eventos de carga de imagen (Sysmon EventID 7) donde ImageLoaded termina en DLLs fantasma conocidas de System32 (cdpsgshims.dll, WptsExtensions.dll, oci.dll, wow64log.dll, offdmpsvc.dll, etc.) y la firma no es Signed=true, SignatureStatus=Valid, Signature='Microsoft Windows'.",
+      "why_it_matters": "Servicios legítimos de Windows buscan estas DLLs inexistentes y las cargan si aparecen. Un atacante con escritura en System32 coloca una DLL maliciosa con ese nombre y obtiene ejecución, a menudo como SYSTEM (ATT&CK T1574.001, DLL Search Order Hijacking).",
+      "triage_steps": [
+        "Revise Image e ImageLoaded: identifique qué proceso cargó la DLL (por ejemplo svchost.exe para CDPSvc o Schedule, msdtc.exe para oci.dll, wermgr.exe para offdmpsvc.dll).",
+        "Verifique Signed, SignatureStatus, Signature y Hashes; consulte el hash en su inteligencia de amenazas y en el inventario de software.",
+        "Busque el evento de creación del archivo ImageLoaded (Sysmon EventID 11): qué proceso y usuario lo escribió y cuándo.",
+        "Revise en el mismo host +/- 15 minutos la creación de procesos, conexiones de red y cambios de servicios o tareas programadas.",
+        "Inspeccione procesos hijos y conexiones salientes del proceso que cargó la DLL tras la carga.",
+        "Compruebe si la misma DLL o hash aparece en otros endpoints y si hay alertas previas para el host o el usuario que escribió el archivo."
+      ],
+      "false_positives": [
+        "Software de terceros que instala legítimamente una DLL con ese nombre en System32, por ejemplo un cliente Oracle que deja oci.dll.",
+        "DLLs de Microsoft firmadas con un firmante distinto de 'Microsoft Windows' (por ejemplo 'Microsoft Corporation'), no cubiertas por el filtro.",
+        "Pruebas autorizadas de red team o investigación de seguridad sobre DLL hijacking."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si la DLL corresponde a software aprobado antes de actuar.",
+        "Si es sospechosa, aísle el endpoint y preserve una copia de la DLL y el volcado de memoria del proceso.",
+        "Detenga el servicio afectado, ponga en cuarentena la DLL y elimine la persistencia relacionada tras validar el impacto.",
+        "Investigue cómo se obtuvieron permisos de escritura en System32, restablezca credenciales comprometidas y busque el hash en toda la flota."
+      ],
+      "severity_rationale": "El nivel high se justifica porque escribir DLLs no firmadas en System32 requiere privilegios elevados y suele otorgar ejecución persistente como SYSTEM, con pocos usos legítimos."
+    },
+    "en": {
+      "summary": "A process loaded a DLL from C:\\Windows\\System32 that normally does not exist there and is not validly signed as 'Microsoft Windows'. This may indicate phantom DLL hijacking for persistence, execution or privilege escalation.",
+      "what_it_detects": "Image load events (Sysmon EventID 7) where ImageLoaded ends with known phantom System32 DLLs (cdpsgshims.dll, WptsExtensions.dll, oci.dll, wow64log.dll, offdmpsvc.dll, etc.) and the signature is not Signed=true, SignatureStatus=Valid, Signature='Microsoft Windows'.",
+      "why_it_matters": "Legitimate Windows services look for these missing DLLs and load them if present. An attacker with write access to System32 drops a malicious DLL under that name and gains execution, often as SYSTEM (ATT&CK T1574.001, DLL Search Order Hijacking).",
+      "triage_steps": [
+        "Review Image and ImageLoaded: identify which process loaded the DLL (e.g. svchost.exe for CDPSvc or Schedule, msdtc.exe for oci.dll, wermgr.exe for offdmpsvc.dll).",
+        "Check Signed, SignatureStatus, Signature and Hashes; look up the hash in threat intel and your software inventory.",
+        "Find the file creation event for ImageLoaded (Sysmon EventID 11): which process and user wrote it, and when.",
+        "Review the same host +/- 15 minutes for process creation, network connections and service or scheduled task changes.",
+        "Inspect child processes and outbound connections of the loading process after the load.",
+        "Check whether the same DLL or hash exists on other endpoints and for earlier alerts on the host or writing user."
+      ],
+      "false_positives": [
+        "Third-party software legitimately installing a DLL with that name in System32, such as an Oracle client dropping oci.dll.",
+        "Microsoft DLLs signed by a signer other than 'Microsoft Windows' (e.g. 'Microsoft Corporation'), not covered by the filter.",
+        "Authorized red team tests or security research on DLL hijacking."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the DLL belongs to approved software before acting.",
+        "If suspicious, isolate the endpoint and preserve a copy of the DLL and a memory dump of the process.",
+        "Stop the affected service, quarantine the DLL and remove related persistence after validating impact.",
+        "Investigate how System32 write access was obtained, reset compromised credentials and hunt for the hash fleet-wide."
+      ],
+      "severity_rationale": "High fits because writing unsigned DLLs to System32 requires elevated privileges and usually yields persistent SYSTEM execution, with few legitimate uses."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "svchost.exe (CDPSvc) loads an unsigned cdpsgshims.dll from System32",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\cdpsgshims.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "Signature": "",
+          "Hashes": "SHA256=3F1A9C0D2B7E4F56A8B9C0D1E2F3A4B5C6D7E8F9A0B1C2D3E4F5A6B7C8D9E0F1",
+          "User": "NT AUTHORITY\\LOCAL SERVICE"
+        }
+      },
+      {
+        "description": "wermgr.exe loads offdmpsvc.dll signed by a non-Microsoft signer",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-FS01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wermgr.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\offdmpsvc.dll",
+          "Signed": "true",
+          "SignatureStatus": "Valid",
+          "Signature": "Example Tools LLC",
+          "Hashes": "SHA256=9B8A7C6D5E4F3A2B1C0D9E8F7A6B5C4D3E2F1A0B9C8D7E6F5A4B3C2D1E0F9A8B",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "wow64log.dll in System32 validly signed as Microsoft Windows (excluded by filter)",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\SysWOW64\\notepad.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\wow64log.dll",
+          "Signed": "true",
+          "SignatureStatus": "Valid",
+          "Signature": "Microsoft Windows",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "oci.dll loaded from the Oracle client folder, not System32",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\oracle\\client\\bin\\sqlplus.exe",
+          "ImageLoaded": "C:\\oracle\\client\\bin\\oci.dll",
+          "Signed": "true",
+          "SignatureStatus": "Valid",
+          "Signature": "Oracle America, Inc.",
+          "User": "ANDES\\mgomez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

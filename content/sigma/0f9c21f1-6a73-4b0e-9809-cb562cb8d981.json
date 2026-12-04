@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "0f9c21f1-6a73-4b0e-9809-cb562cb8d981",
+    "title": "Potential Privilege Escalation via Service Permissions Weakness",
+    "level": "high",
+    "status": "test",
+    "author": "Teymur Kheirkhabarov",
+    "path": "windows/process_creation/proc_creation_win_registry_privilege_escalation_via_service_key.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_registry_privilege_escalation_via_service_key.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso con integridad Medium (contexto de usuario estándar, sin elevación) se ejecutó con una línea de comandos que hace referencia a los valores ImagePath, FailureCommand o ServiceDll de un servicio en una clave ControlSet\\services. Puede indicar que un usuario sin privilegios abusa de permisos débiles en el registro de servicios para ejecutar código como SYSTEM.",
+      "what_it_detects": "Eventos de creación de procesos con IntegrityLevel Medium (S-1-16-8192) cuyo CommandLine contiene 'ControlSet' y 'services' además de '\\ImagePath', '\\FailureCommand' o '\\ServiceDll'. Comandos tipo 'reg add ... /v ImagePath' (sin barra invertida antes del valor) no coinciden.",
+      "why_it_matters": "Los servicios suelen ejecutarse como LocalSystem. Si un usuario estándar puede escribir en la clave de un servicio, puede apuntar el ejecutable, la acción ante fallo o la DLL del servicio a su payload y obtener privilegios SYSTEM y persistencia (ATT&CK T1574.011).",
+      "triage_steps": [
+        "Revise el CommandLine completo: identifique el servicio, el valor modificado y la nueva ruta o comando, sobre todo si está en carpetas escribibles por usuarios (Users, Public, Temp, ProgramData).",
+        "Verifique el usuario, Image y ParentImage. Una shell de usuario con integridad Medium (cmd, powershell, script host) que modifica servicios es anómala.",
+        "Consulte la configuración actual (sc qc <servicio>, ImagePath/FailureCommand/Parameters\\ServiceDll) y compárela con un equipo o baseline confiable.",
+        "Revise la ACL de la clave del servicio para confirmar si usuarios no administradores o Authenticated Users tienen permiso de escritura.",
+        "Pivote en el mismo host +/- 15 minutos: sc start/stop, reinicios de servicio, eventos 7045/7036/7040, archivos nuevos en la ruta y procesos hijos de services.exe.",
+        "Obtenga el hash del binario o DLL referenciado, consulte su reputación y busque alertas previas del mismo usuario y host."
+      ],
+      "false_positives": [
+        "Desconocidos según la regla; posiblemente instaladores, actualizadores o scripts administrativos ejecutados sin elevación que leen o referencian valores de servicios.",
+        "Herramientas de inventario o hardening que consultan valores de servicios desde un contexto de usuario."
+      ],
+      "response_steps": [
+        "Confirme que el valor realmente cambió y si el servicio se reinició o ejecutó la nueva ruta.",
+        "Si es malicioso, aísle el endpoint y deshabilite la cuenta o restablezca sus credenciales.",
+        "Restaure el valor original desde el baseline, elimine el payload tras preservarlo para análisis y corrija la ACL de la clave.",
+        "Busque el mismo servicio con permisos débiles y el hash del payload en otros equipos."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque un proceso sin elevación que modifica la ejecución de un servicio es una vía directa a SYSTEM con pocas explicaciones legítimas."
+    },
+    "en": {
+      "summary": "A process running at Medium integrity (a standard, non-elevated user context) launched with a command line that references a service's ImagePath, FailureCommand or ServiceDll value under a ControlSet services key. This can mean a non-admin user is abusing weak service registry permissions to run code as SYSTEM.",
+      "what_it_detects": "Process creation events where IntegrityLevel is Medium (S-1-16-8192) and the CommandLine contains 'ControlSet' and 'services' plus '\\ImagePath', '\\FailureCommand' or '\\ServiceDll'. Commands using 'reg add ... /v ImagePath' (no backslash before the value name) do not match.",
+      "why_it_matters": "Services usually run as LocalSystem. If a standard user can write to a service key, they can point the executable, failure action or service DLL to their own payload and gain SYSTEM privileges and persistence (ATT&CK T1574.011, Services Registry Permissions Weakness).",
+      "triage_steps": [
+        "Read the full CommandLine: identify the service name, the value changed and the new path or command, especially if it is in a user-writable folder (Users, Public, Temp, ProgramData).",
+        "Check the user, Image and ParentImage. A Medium-integrity user shell (cmd, powershell, script host) writing service config is abnormal.",
+        "Query the current service config (sc qc <service>, registry ImagePath/FailureCommand/Parameters\\ServiceDll) and compare it with a known-good host or baseline.",
+        "Review the service key ACL to confirm whether non-admin users or Authenticated Users have write access.",
+        "Pivot on the same host +/- 15 minutes: sc start/stop, service restarts, Event IDs 7045/7036/7040, new files in the referenced path, and child processes of services.exe.",
+        "Hash the referenced binary or DLL and check reputation; look for earlier alerts for the same user and host."
+      ],
+      "false_positives": [
+        "Unknown per the rule; possibly installers, updaters or admin scripts run without elevation that read or reference service values.",
+        "Inventory or hardening tools querying service registry values from a user context."
+      ],
+      "response_steps": [
+        "Confirm the value was actually changed and whether the service has restarted or executed the new path.",
+        "If malicious, isolate the endpoint and disable the user account or reset its credentials.",
+        "Restore the original service value from baseline, remove the payload after preserving it for analysis, and fix the key ACL.",
+        "Hunt for the same weak-permission service and payload hash across other hosts."
+      ],
+      "severity_rationale": "High fits because a non-elevated process modifying service execution settings is a direct path to SYSTEM privileges and has few legitimate explanations."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Medium-integrity reg.exe writing a user-writable binary path to a service ImagePath",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "IntegrityLevel": "Medium",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\services\\VulnSvc\\ImagePath\" /ve /t REG_EXPAND_SZ /d \"C:\\Users\\Public\\svc.exe\" /f"
+        }
+      },
+      {
+        "description": "PowerShell with SID integrity level referencing a service FailureCommand",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "IntegrityLevel": "S-1-16-8192",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "CommandLine": "powershell.exe -c \"Set-ItemProperty -Path 'HKLM:\\SYSTEM\\ControlSet001\\Services\\VulnSvc' -Name FailureCommand -Value 'C:\\ProgramData\\x.exe'; Get-Item HKLM:\\SYSTEM\\ControlSet001\\Services\\VulnSvc\\FailureCommand\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same ImagePath modification from an elevated (High integrity) admin session",
+        "event": {
+          "EventID": 1,
+          "Computer": "SRV-APP-01.andes.example.com",
+          "User": "ANDES\\adm_lgomez",
+          "IntegrityLevel": "High",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\services\\AppSvc\\ImagePath\" /ve /t REG_EXPAND_SZ /d \"C:\\Program Files\\App\\appsvc.exe\" /f"
+        }
+      },
+      {
+        "description": "Medium-integrity reg query of ImagePath using /v syntax, so '\\ImagePath' is not present",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "IntegrityLevel": "Medium",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "reg.exe query \"HKLM\\SYSTEM\\CurrentControlSet\\services\\Spooler\" /v ImagePath"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

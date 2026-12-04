@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "2c99737c-585d-4431-b61a-c911d86ff32f",
+    "title": "Powerview Add-DomainObjectAcl DCSync AD Extend Right",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden, Roberto Rodriguez @Cyb3rWard0g, oscd.community, Tim Shelton, Maxence Fossat",
+    "path": "windows/builtin/security/win_security_account_backdoor_dcsync_rights.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_account_backdoor_dcsync_rights.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó el ntSecurityDescriptor de un objeto de Active Directory para agregar ACE con los derechos extendidos de replicación usados por DCSync. Así, una cuenta común podría extraer hashes de contraseñas de cualquier usuario o equipo del dominio.",
+      "what_it_detects": "Eventos 5136 (cambio de objeto de servicio de directorio) donde AttributeLDAPDisplayName es ntSecurityDescriptor y AttributeValue contiene los GUID DS-Replication-Get-Changes, DS-Replication-Get-Changes-All o DS-Replication-Get-Changes-In-Filtered-Set. Se excluyen los objetos DNS (dnsNode, dnsZone, dnsZoneScope). Es el patrón típico de Add-DomainObjectAcl -Rights DCSync de PowerView.",
+      "why_it_matters": "Otorgar derechos DCSync es una puerta trasera de persistencia y escalamiento de privilegios (T1098, manipulación de cuentas): el beneficiario puede pedir la replicación de secretos, incluido el hash de krbtgt, sin ser Domain Admin.",
+      "triage_steps": [
+        "Revise SubjectUserName, SubjectDomainName y SubjectLogonId: ¿quién hizo el cambio y es un administrador autorizado de AD?",
+        "Revise ObjectDN y ObjectClass: los cambios sobre la raíz del dominio (domainDNS) son los más críticos.",
+        "Extraiga del AttributeValue (SDDL) los SID de las ACE con los GUID de replicación y resuélvalos a cuentas.",
+        "Determine si cada SID es un controlador de dominio, Domain Controllers, Enterprise DCs, una cuenta de servicio documentada o un usuario/equipo común.",
+        "Busque el evento 4624 del SubjectLogonId para identificar el host de origen y su IP; en ese host revise PowerShell (4104) por Add-DomainObjectAcl o PowerView en +/- 15 minutos.",
+        "Busque solicitudes de replicación posteriores desde cuentas no-DC (evento 4662 con los mismos GUID) y alertas previas para el usuario y el host."
+      ],
+      "false_positives": [
+        "Promoción de un nuevo controlador de dominio: las ACE apuntan a la cuenta de equipo del DC o a grupos de DCs.",
+        "Herramientas legítimas de sincronización de identidades (por ejemplo, la cuenta de servicio de sincronización de Azure AD Connect) configuradas por administradores.",
+        "Cambios de permisos documentados en ventanas de mantenimiento o restauraciones de ACL desde respaldo."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de AD y el control de cambios si la modificación fue autorizada.",
+        "Si no lo fue, elimine las ACE de replicación agregadas tras documentar el SDDL y deshabilite la cuenta beneficiaria y la que hizo el cambio.",
+        "Aísle el host de origen y recolecte evidencia (PowerShell, memoria, binarios) antes de limpiarlo.",
+        "Si hubo replicación, asuma compromiso de credenciales: restablezca krbtgt dos veces y las contraseñas privilegiadas afectadas.",
+        "Audite otros objetos sensibles (AdminSDHolder, raíz del dominio) en busca de ACE similares."
+      ],
+      "severity_rationale": "Es alta porque la acción entrega acceso a todos los hashes del dominio y rara vez ocurre fuera de la promoción de DCs o de cambios planificados."
+    },
+    "en": {
+      "summary": "An Active Directory object's ntSecurityDescriptor was modified to add ACEs granting the replication extended rights used by DCSync. This lets an ordinary account pull password hashes for any user or computer in the domain.",
+      "what_it_detects": "Event 5136 (directory service object modified) where AttributeLDAPDisplayName is ntSecurityDescriptor and AttributeValue contains the DS-Replication-Get-Changes, DS-Replication-Get-Changes-All or DS-Replication-Get-Changes-In-Filtered-Set GUIDs. DNS objects (dnsNode, dnsZone, dnsZoneScope) are excluded. This is the typical footprint of PowerView Add-DomainObjectAcl -Rights DCSync.",
+      "why_it_matters": "Granting DCSync rights is a persistence and privilege-escalation backdoor (T1098, account manipulation): the grantee can request replication of secrets, including the krbtgt hash, without being a Domain Admin.",
+      "triage_steps": [
+        "Check SubjectUserName, SubjectDomainName and SubjectLogonId: who made the change, and are they an authorized AD administrator?",
+        "Check ObjectDN and ObjectClass; changes on the domain root (domainDNS) are the most critical.",
+        "Parse the AttributeValue SDDL and resolve the SIDs in ACEs carrying the replication GUIDs.",
+        "Decide whether each SID is a domain controller, Domain Controllers, Enterprise DCs, a documented service account or a regular user/computer.",
+        "Find the 4624 logon for SubjectLogonId to get the source host and IP; review PowerShell 4104 there for Add-DomainObjectAcl or PowerView within +/- 15 minutes.",
+        "Look for later replication requests from non-DC accounts (4662 with the same GUIDs) and earlier alerts for the user and host."
+      ],
+      "false_positives": [
+        "Promotion of a new domain controller: ACEs reference the DC computer account or DC groups.",
+        "Legitimate identity sync tools (for example the Azure AD Connect sync service account) configured by administrators.",
+        "Documented permission changes in maintenance windows or ACL restores from backup."
+      ],
+      "response_steps": [
+        "Confirm with the AD team and change management whether the change was authorized.",
+        "If not, record the SDDL, remove the added replication ACEs, and disable the grantee and the modifying account.",
+        "Isolate the source host and collect evidence (PowerShell logs, memory, binaries) before cleanup.",
+        "If replication occurred, assume credential compromise: reset krbtgt twice and affected privileged passwords.",
+        "Audit other sensitive objects (AdminSDHolder, domain root) for similar ACEs."
+      ],
+      "severity_rationale": "High fits because the change gives access to every hash in the domain and rarely happens outside DC promotion or planned changes."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerView Add-DomainObjectAcl grants DS-Replication-Get-Changes and Get-Changes-All on the domain root to a regular user",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A12",
+          "ObjectDN": "DC=andes,DC=example,DC=com",
+          "ObjectClass": "domainDNS",
+          "AttributeLDAPDisplayName": "ntSecurityDescriptor",
+          "OperationType": "%%14674",
+          "AttributeValue": "O:DAG:DAD:AI(OA;;CR;1131f6aa-9c07-11d1-f79f-00c04fc2dcd2;;S-1-5-21-1111111111-2222222222-3333333333-1142)(OA;;CR;1131f6ad-9c07-11d1-f79f-00c04fc2dcd2;;S-1-5-21-1111111111-2222222222-3333333333-1142)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same replication GUID appears in a security descriptor change on a DNS zone object, excluded by the filter",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "DC01$",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "DC=andes.example.com,CN=MicrosoftDNS,DC=DomainDnsZones,DC=andes,DC=example,DC=com",
+          "ObjectClass": "dnsZone",
+          "AttributeLDAPDisplayName": "ntSecurityDescriptor",
+          "OperationType": "%%14674",
+          "AttributeValue": "O:DAG:DAD:AI(OA;;CR;1131f6aa-9c07-11d1-f79f-00c04fc2dcd2;;S-1-5-21-1111111111-2222222222-3333333333-516)"
+        }
+      },
+      {
+        "description": "ACL change on the domain root granting only generic read, no replication GUIDs",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "adm.lgarcia",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "DC=andes,DC=example,DC=com",
+          "ObjectClass": "domainDNS",
+          "AttributeLDAPDisplayName": "ntSecurityDescriptor",
+          "OperationType": "%%14674",
+          "AttributeValue": "O:DAG:DAD:AI(A;;GR;;;S-1-5-21-1111111111-2222222222-3333333333-1142)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

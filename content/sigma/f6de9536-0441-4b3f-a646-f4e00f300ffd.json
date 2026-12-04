@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "f6de9536-0441-4b3f-a646-f4e00f300ffd",
+    "title": "Weak Encryption Enabled and Kerberoast",
+    "level": "high",
+    "status": "test",
+    "author": "@neu5ron",
+    "path": "windows/builtin/security/win_security_alert_enable_weak_encryption.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_alert_enable_weak_encryption.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó una cuenta de usuario de Active Directory (evento 4738) y se habilitó una opción de autenticación débil: claves Kerberos solo DES, sin preautenticación Kerberos o cifrado reversible de contraseña.",
+      "what_it_detects": "Evento de seguridad 4738 donde NewUacValue incorpora un bit de UserAccountControl ausente en OldUacValue: 0x8000 (usar solo clave DES), 0x10000 (no requerir preautenticación Kerberos) o 0x800 (almacenar contraseña con cifrado reversible).",
+      "why_it_matters": "Estas opciones debilitan la cuenta. Sin preautenticación, cualquiera puede solicitar datos AS-REP para crackeo offline; las claves DES se rompen fácilmente; el cifrado reversible permite recuperar la contraseña. Corresponde a debilitamiento de defensas (ATT&CK T1685).",
+      "triage_steps": [
+        "Identifique TargetUserName y SubjectUserName: quién modificó qué cuenta y en qué controlador de dominio (Computer).",
+        "Decodifique OldUacValue y NewUacValue para confirmar el flag agregado: 0x8000 DES, 0x10000 sin preautenticación, 0x800 cifrado reversible.",
+        "Verifique si existe un ticket de cambio aprobado o un requisito de aplicación para esta cuenta; rara vez se necesitan estos flags.",
+        "Valide si SubjectUserName administra cuentas habitualmente; revise sus inicios de sesión 4624 y la IP de origen en +/- 15 minutos.",
+        "Busque eventos 4768 (tipo de preautenticación 0) o 4769 con cifrado RC4/DES para la cuenta afectada después del cambio, indicio de roasting.",
+        "Revise alertas previas y otros 4738 del mismo SubjectUserName que afecten varias cuentas.",
+        "Si la cuenta afectada es privilegiada o de servicio, considere su contraseña expuesta."
+      ],
+      "false_positives": [
+        "Aplicaciones heredadas documentadas o clientes Kerberos no Windows que requieren DES o no usan preautenticación.",
+        "Configuraciones aprobadas que exigen cifrado reversible, como algunos protocolos de autenticación antiguos.",
+        "Scripts de aprovisionamiento masivo o migración que copian flags UAC de plantillas antiguas."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta y gestión de cambios si la modificación estaba autorizada.",
+        "Si no lo estaba, quite el flag agregado y restablezca la contraseña de la cuenta afectada con un valor largo y aleatorio.",
+        "Deshabilite o restablezca la cuenta que hizo el cambio si muestra señales de compromiso y revise su demás actividad.",
+        "Busque actividad de roasting e inicios de sesión nuevos de la cuenta afectada; recupere restaurando la configuración original de UserAccountControl."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un cambio inesperado de este tipo expone credenciales a crackeo offline y casi nunca es necesario legítimamente."
+    },
+    "en": {
+      "summary": "An Active Directory user account was modified (event 4738) so that a weak authentication setting was newly enabled: DES-only Kerberos keys, no Kerberos pre-authentication, or reversible password encryption.",
+      "what_it_detects": "Security event 4738 where NewUacValue gains a UserAccountControl bit that OldUacValue lacked: 0x8000 (use DES key only), 0x10000 (do not require Kerberos pre-authentication) or 0x800 (store password using reversible encryption).",
+      "why_it_matters": "These settings weaken account protection. Without pre-authentication, anyone can request AS-REP data for offline cracking; DES keys are easy to crack; reversible encryption lets the password be recovered. The rule maps to defense impairment (ATT&CK T1685).",
+      "triage_steps": [
+        "Identify TargetUserName and SubjectUserName: who changed which account, and from which domain controller (Computer).",
+        "Decode OldUacValue and NewUacValue to confirm which flag was added: 0x8000 DES, 0x10000 no pre-auth, 0x800 reversible encryption.",
+        "Check for an approved change ticket or application requirement for this account; legacy setups rarely need these flags.",
+        "Check if SubjectUserName normally administers accounts; review its 4624 logons and source IP within +/- 15 minutes.",
+        "Look for events 4768 (pre-auth type 0) or 4769 with RC4/DES encryption for the target account after the change, which point to roasting.",
+        "Search earlier alerts and other 4738 events by the same SubjectUserName for changes to several accounts.",
+        "If the target is privileged or a service account, treat its password as exposed."
+      ],
+      "false_positives": [
+        "Documented legacy applications or non-Windows Kerberos clients that need DES or no pre-authentication.",
+        "Approved configurations that require reversible encryption, such as some older authentication protocols.",
+        "Bulk account provisioning or migration scripts that copy UAC flags from old templates."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and change management whether the modification was authorized.",
+        "If not authorized, remove the added flag and reset the target account's password to a long random value.",
+        "Disable or reset the account that made the change if it shows signs of compromise, and review its other activity.",
+        "Hunt for roasting activity and new logons by the target account; recover by restoring the original UserAccountControl configuration."
+      ],
+      "severity_rationale": "High fits because an unexpected change of this kind exposes credentials to offline cracking and is seldom needed for legitimate work."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "DES-only Kerberos flag (0x8000) newly added to a user account",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "svc_reportes",
+          "TargetDomainName": "ANDES",
+          "OldUacValue": "0x10",
+          "NewUacValue": "0x8010",
+          "UserAccountControl": "%%2095"
+        }
+      },
+      {
+        "description": "Kerberos pre-authentication disabled (0x10000 added)",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC-02.andes.example.com",
+          "SubjectUserName": "mgomez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "lrodriguez",
+          "TargetDomainName": "ANDES",
+          "OldUacValue": "0x10",
+          "NewUacValue": "0x10010",
+          "UserAccountControl": "%%2096"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Account change where the DES flag was already present before and after (e.g. password reset), so nothing new was enabled",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "svc_legacy",
+          "TargetDomainName": "ANDES",
+          "OldUacValue": "0x8010",
+          "NewUacValue": "0x8010",
+          "UserAccountControl": "-"
+        }
+      },
+      {
+        "description": "Hardening change that removes the DES-only flag",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC-02.andes.example.com",
+          "SubjectUserName": "mgomez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "svc_legacy",
+          "TargetDomainName": "ANDES",
+          "OldUacValue": "0x8010",
+          "NewUacValue": "0x10",
+          "UserAccountControl": "%%2095"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "rule": {
+    "id": "32e19d25-4aed-4860-a55a-be99cb0bf7ed",
+    "title": "Possible DC Shadow Attack",
+    "level": "medium",
+    "status": "test",
+    "author": "Ilyas Ochkov, oscd.community, Chakib Gzenayi (@Chak092), Hosni Mribah",
+    "path": "windows/builtin/security/win_security_possible_dc_shadow.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_possible_dc_shadow.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1207"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se agregó un Service Principal Name que comienza con 'GC/' (Global Catalog) a una cuenta de equipo. Esto puede indicar que alguien registra un controlador de dominio falso para un ataque DCShadow.",
+      "what_it_detects": "Eventos 4742 (cambio en una cuenta de equipo) en los que ServicePrincipalNames contiene 'GC/', y eventos 5136 (modificación de objeto de directorio) en los que se escribe servicePrincipalName con un AttributeValue que comienza con 'GC/'.",
+      "why_it_matters": "DCShadow (T1207, Rogue Domain Controller) registra temporalmente un equipo como DC, por ejemplo con mimikatz lsadump::dcshadow. Así replica cambios maliciosos en Active Directory, como permisos, SIDHistory o contraseñas, y elude buena parte de la auditoría habitual. Para hacerlo necesita privilegios de Domain Admin o equivalentes.",
+      "triage_steps": [
+        "Identifique la cuenta de equipo modificada (TargetUserName en 4742 u ObjectDN en 5136) y confirme si es un controlador de dominio legítimo y conocido.",
+        "Revise SubjectUserName y SubjectLogonId: ¿quién hizo el cambio? Valide si la cuenta tiene privilegios de Domain Admin y si había un cambio aprobado.",
+        "Busque en el mismo objeto, dentro de +/- 15 minutos, SPN con el GUID E3514235-4B06-11D1-AB04-00C04FC2DCD2/ (DRS) y la eliminación posterior de ambos SPN.",
+        "Busque en CN=Sites,CN=Configuration objetos nTDSDSA o server creados y eliminados (eventos 5137/5141) en la misma ventana de tiempo.",
+        "En el equipo de origen, revise procesos como mimikatz, servicios nuevos o ejecución como SYSTEM, y alertas previas de robo de credenciales para el mismo host o usuario.",
+        "Revise los metadatos de replicación (repadmin /showobjmeta) para identificar objetos modificados desde un DSA desconocido."
+      ],
+      "false_positives": [
+        "Promoción legítima de un nuevo controlador de dominio o habilitación del Global Catalog en un DC existente.",
+        "Cambio de nombre o reconstrucción de un DC conocido que vuelve a registrar sus SPN; excluya los DC documentados."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de Active Directory si existió un cambio planificado antes de escalar.",
+        "Si no está autorizado, aísle el equipo de origen y deshabilite o restablezca la cuenta que hizo el cambio.",
+        "Elimine los SPN y los objetos de servidor falsos del sitio, y revierta los cambios replicados según los metadatos de replicación.",
+        "Trate el caso como un compromiso del dominio: rote las credenciales privilegiadas, incluida la contraseña de KRBTGT dos veces, y busque persistencia en AD."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la señal es fuerte fuera de los DC, pero las promociones legítimas de DC generan el mismo evento y deben descartarse."
+    },
+    "en": {
+      "summary": "A Service Principal Name starting with 'GC/' (Global Catalog) was added to a computer account. This can mean someone is registering a rogue domain controller for a DCShadow attack.",
+      "what_it_detects": "Event 4742 (computer account changed) where ServicePrincipalNames contains 'GC/', and event 5136 (directory object modified) where servicePrincipalName is written with an AttributeValue starting with 'GC/'.",
+      "why_it_matters": "DCShadow (T1207, Rogue Domain Controller) briefly registers a machine as a DC, for example with mimikatz lsadump::dcshadow. It then replicates malicious changes into Active Directory, such as permissions, SIDHistory or passwords, and bypasses much of the normal auditing. It needs Domain Admin or equivalent rights.",
+      "triage_steps": [
+        "Identify the modified computer account (TargetUserName in 4742, ObjectDN in 5136) and confirm whether it is a known, legitimate domain controller.",
+        "Check SubjectUserName and SubjectLogonId to see who made the change. Verify whether the account holds Domain Admin rights and whether an approved change existed.",
+        "Within +/- 15 minutes on the same object, look for SPNs with GUID E3514235-4B06-11D1-AB04-00C04FC2DCD2/ (DRS), then removal of both SPNs.",
+        "In the same time window, look for nTDSDSA or server objects created and deleted under CN=Sites,CN=Configuration (events 5137/5141).",
+        "On the source host, review processes such as mimikatz, new services or SYSTEM execution, plus earlier credential-theft alerts for the same host or user.",
+        "Check replication metadata (repadmin /showobjmeta) for objects changed by an unknown DSA."
+      ],
+      "false_positives": [
+        "Legitimate promotion of a new domain controller, or enabling Global Catalog on an existing DC.",
+        "Rename or rebuild of a known DC that re-registers its SPNs; exclude documented DCs."
+      ],
+      "response_steps": [
+        "Confirm with the Active Directory team whether a planned change existed before escalating.",
+        "If it was not authorized, isolate the source host and disable or reset the account that made the change.",
+        "Remove rogue SPNs and server objects from the site, then revert the replicated changes found in the replication metadata.",
+        "Treat this as a domain compromise: rotate privileged credentials, including the KRBTGT password twice, and hunt for AD persistence."
+      ],
+      "severity_rationale": "Medium fits because the signal is strong on non-DC hosts, but legitimate DC promotions produce the same event and must be ruled out."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "4742 on workstation WS-0142 whose new SPNs include GC/ and the DRS GUID, as DCShadow adds them",
+        "event": {
+          "EventID": 4742,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A1F",
+          "TargetUserName": "WS-0142$",
+          "TargetDomainName": "ANDES",
+          "ServicePrincipalNames": "HOST/WS-0142.andes.example.com\n\t\tGC/WS-0142.andes.example.com/andes.example.com\n\t\tE3514235-4B06-11D1-AB04-00C04FC2DCD2/6f2a1c3e-0b7d-4c1e-9a55-2d3f8e7b1a90/andes.example.com"
+        }
+      },
+      {
+        "description": "5136 recording a GC/ value added to servicePrincipalName on a workstation computer object",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=WS-0142,CN=Computers,DC=andes,DC=example,DC=com",
+          "ObjectClass": "computer",
+          "AttributeLDAPDisplayName": "servicePrincipalName",
+          "AttributeValue": "GC/WS-0142.andes.example.com/andes.example.com",
+          "OperationType": "%%14674"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "5136 that adds a normal HOST/ SPN to the same computer object, without GC/",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "svc-deploy",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=WS-0142,CN=Computers,DC=andes,DC=example,DC=com",
+          "ObjectClass": "computer",
+          "AttributeLDAPDisplayName": "servicePrincipalName",
+          "AttributeValue": "HOST/WS-0142.andes.example.com",
+          "OperationType": "%%14674"
+        }
+      },
+      {
+        "description": "4742 for a routine computer account change where no SPN was modified",
+        "event": {
+          "EventID": 4742,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "DC01$",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "WS-0142$",
+          "TargetDomainName": "ANDES",
+          "ServicePrincipalNames": "-",
+          "PasswordLastSet": "10/25/2024 14:03:12"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

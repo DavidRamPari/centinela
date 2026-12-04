@@ -1,0 +1,124 @@
+{
+  "rule": {
+    "id": "c39f0c81-7348-4965-ab27-2fde35a1b641",
+    "title": "DCOM InternetExplorer.Application Iertutil DLL Hijack - Security",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g, Open Threat Research (OTR)",
+    "path": "windows/builtin/security/win_security_dcom_iertutil_dll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_dcom_iertutil_dll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1021.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta de usuario (no de equipo) accedió por un recurso compartido SMB a un archivo iertutil.dll en la carpeta Internet Explorer de este host. Es un paso típico para preparar un DLL hijack que se ejecuta por DCOM con InternetExplorer.Application.",
+      "what_it_detects": "Eventos 5145 (acceso detallado a recurso compartido) cuyo RelativeTargetName termina en \\Internet Explorer\\iertutil.dll, excluyendo cuentas de equipo (SubjectUserName terminado en $).",
+      "why_it_matters": "Un atacante copia una iertutil.dll maliciosa por SMB (T1021.002) y luego instancia InternetExplorer.Application de forma remota por DCOM (T1021.003). Así iexplore.exe carga la DLL y ejecuta código en el host remoto: movimiento lateral.",
+      "triage_steps": [
+        "Revise SubjectUserName, SubjectDomainName, IpAddress, ShareName (normalmente C$) y AccessMask para confirmar si hubo escritura (WriteData o AddFile).",
+        "Identifique el host de origen a partir de IpAddress y verifique si es una estación de administración o un endpoint de usuario común.",
+        "En el destino, obtenga el hash, la firma y la fecha de C:\\Program Files\\Internet Explorer\\iertutil.dll. La DLL legítima está en System32, no en esa carpeta.",
+        "Busque en el destino, dentro de +/- 15 minutos, procesos iexplore.exe creados por svchost.exe (DcomLaunch) y conexiones RPC/DCOM entrantes desde la misma IP.",
+        "Revise inicios de sesión de tipo 3 (4624) del mismo usuario y la misma IP, y otros eventos 5145 hacia más hosts.",
+        "Consulte alertas previas para el usuario, el host de origen y el de destino."
+      ],
+      "false_positives": [
+        "No se conocen falsos positivos según la regla.",
+        "Posible herramienta de despliegue o inventario que recorre C$ con una cuenta de servicio; confirme que solo leyó el archivo."
+      ],
+      "response_steps": [
+        "Si se confirma escritura no autorizada, aísle el host de destino y el de origen.",
+        "Conserve la DLL para análisis forense antes de eliminarla y bloquee su hash.",
+        "Deshabilite o restablezca la cuenta usada y revise sus sesiones activas.",
+        "Termine los procesos iexplore.exe sospechosos y busque persistencia o actividad adicional en ambos hosts.",
+        "Restrinja el acceso remoto a recursos administrativos y DCOM a equipos de administración autorizados."
+      ],
+      "severity_rationale": "Nivel alto: escribir iertutil.dll en la carpeta de Internet Explorer por la red no tiene un uso legítimo conocido y precede a la ejecución remota de código."
+    },
+    "en": {
+      "summary": "A user (not computer) account accessed a file named iertutil.dll in this host's Internet Explorer folder over an SMB share. This is a typical step in staging a DLL hijack that runs through DCOM InternetExplorer.Application.",
+      "what_it_detects": "Event 5145 (detailed file share access) where RelativeTargetName ends with \\Internet Explorer\\iertutil.dll. Computer accounts (SubjectUserName ending in $) are excluded.",
+      "why_it_matters": "An attacker copies a malicious iertutil.dll over SMB (T1021.002), then remotely starts InternetExplorer.Application through DCOM (T1021.003). iexplore.exe loads the DLL and runs the attacker's code on the remote host. This is lateral movement.",
+      "triage_steps": [
+        "Review SubjectUserName, SubjectDomainName, IpAddress, ShareName (often C$) and AccessMask to check whether the file was written (WriteData or AddFile).",
+        "Use IpAddress to identify the source host. Check whether it is an admin workstation or an ordinary user endpoint.",
+        "On the target, collect the hash, signature and timestamps of C:\\Program Files\\Internet Explorer\\iertutil.dll. The legitimate DLL is in System32, not this folder.",
+        "On the target, within +/- 15 minutes, look for iexplore.exe started by svchost.exe (DcomLaunch) and inbound RPC/DCOM connections from the same IP.",
+        "Pivot on type 3 logons (4624) for the same user and IP, and on other 5145 events reaching more hosts.",
+        "Check earlier alerts for the user, the source host and the target host."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "A deployment or inventory tool might crawl C$ with a service account. Confirm that it only read the file."
+      ],
+      "response_steps": [
+        "If an unauthorized write is confirmed, isolate both the target and source hosts.",
+        "Preserve the DLL for forensics before you remove it, and block its hash.",
+        "Disable the account or reset its password, and review its active sessions.",
+        "Kill suspicious iexplore.exe processes and hunt for persistence and other activity on both hosts.",
+        "Restrict remote access to admin shares and DCOM to authorized admin systems."
+      ],
+      "severity_rationale": "High fits because writing iertutil.dll into the Internet Explorer folder over the network has no known legitimate use and comes right before remote code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "User account writes iertutil.dll to the Internet Explorer folder via the C$ admin share",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Program Files\\Internet Explorer\\iertutil.dll",
+          "AccessMask": "0x2",
+          "AccessList": "%%4417"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Computer account accesses the same path; excluded by the filter",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "SRV-DEPLOY01$",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.10",
+          "ShareName": "\\\\*\\C$",
+          "RelativeTargetName": "Program Files\\Internet Explorer\\iertutil.dll",
+          "AccessMask": "0x1"
+        }
+      },
+      {
+        "description": "User reads the legitimate iertutil.dll in System32; path does not match",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "ShareName": "\\\\*\\C$",
+          "RelativeTargetName": "Windows\\System32\\iertutil.dll",
+          "AccessMask": "0x1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

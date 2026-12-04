@@ -1,0 +1,149 @@
+{
+  "rule": {
+    "id": "50e54b8d-ad73-43f8-96a1-5191685b17a4",
+    "title": "Silenttrinity Stager Msbuild Activity",
+    "level": "high",
+    "status": "test",
+    "author": "Kiran kumar s, oscd.community",
+    "path": "windows/network_connection/net_connection_win_silenttrinity_stager_msbuild_activity.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_silenttrinity_stager_msbuild_activity.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1127.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "MSBuild.exe inició una conexión de red saliente a los puertos 80 o 443. Esto puede indicar un stager de SILENTTRINITY u otro payload ejecutado mediante MSBuild que se comunica con su servidor C2.",
+      "what_it_detects": "Eventos de conexión de red de Windows, como Sysmon ID 3, en los que Image termina en \\msbuild.exe, Initiated es true y DestinationPort es 80 o 443. Es decir, MSBuild abrió una conexión HTTP o HTTPS saliente.",
+      "why_it_matters": "Los atacantes usan MSBuild, un binario firmado por Microsoft, para compilar y ejecutar código desde archivos de proyecto con inline tasks (T1127.001). Así evaden el control de aplicaciones. SILENTTRINITY, un framework de post-explotación en .NET, usa este método para que su stager descargue código y mantenga el canal C2.",
+      "triage_steps": [
+        "Revise Image, User, DestinationIp, DestinationHostname y DestinationPort. Confirme si el host es un servidor de compilación o una estación de desarrollo conocida.",
+        "Revise la creación del proceso msbuild.exe: CommandLine, ParentImage y ruta del archivo .xml, .csproj o .proj. Una ruta en Temp, Downloads o AppData resulta sospechosa.",
+        "Determine si el destino es legítimo, como api.nuget.org o un feed interno, o si es una IP o un dominio sin reputación o recién registrado.",
+        "Busque en el mismo host, dentro de +/- 15 minutos, el padre del proceso (Office, wmiprvse, cmd o powershell) y los procesos hijos de msbuild.exe.",
+        "Revise si msbuild.exe mantiene conexiones periódicas al mismo destino, lo que indicaría beaconing, y si otros hosts contactan esa IP.",
+        "Consulte alertas anteriores del mismo usuario y host. Si el archivo de proyecto existe, obtenga su hash y revíselo en busca de UsingTask o código embebido."
+      ],
+      "false_positives": [
+        "Agentes de CI/CD o servidores de compilación que restauran paquetes NuGet por HTTPS durante un build.",
+        "Desarrolladores que compilan desde Visual Studio o dotnet build y descargan dependencias o SDK.",
+        "Tareas de compilación legítimas que consultan servidores de símbolos, de licencias o de firma de código por HTTP o HTTPS."
+      ],
+      "response_steps": [
+        "Valide con el dueño del equipo o el equipo de desarrollo si la compilación era esperada y si el destino es legítimo.",
+        "Si no hay justificación, aísle el endpoint y bloquee la IP o el dominio de destino en el proxy y el firewall.",
+        "Conserve el archivo de proyecto, la memoria del proceso y los logs antes de terminar msbuild.exe. Después termine el proceso y elimine los artefactos de persistencia identificados.",
+        "Restablezca las credenciales del usuario afectado y busque el mismo IOC en otros hosts.",
+        "Restrinja MSBuild con WDAC o AppLocker en equipos que no lo necesitan."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque MSBuild rara vez inicia conexiones HTTP/HTTPS fuera de entornos de desarrollo, y este comportamiento coincide con stagers de C2 conocidos."
+    },
+    "en": {
+      "summary": "MSBuild.exe opened an outbound network connection to port 80 or 443. This may be a SILENTTRINITY stager or another MSBuild-executed payload contacting its C2 server.",
+      "what_it_detects": "Windows network connection events, such as Sysmon Event ID 3, where Image ends with \\msbuild.exe, Initiated is true and DestinationPort is 80 or 443. In other words, MSBuild started an outbound HTTP or HTTPS connection.",
+      "why_it_matters": "Attackers use MSBuild, a Microsoft-signed binary, to compile and run code from project files with inline tasks (T1127.001). This bypasses application control. SILENTTRINITY, a .NET post-exploitation framework, uses this method so its stager can fetch code and keep a C2 channel open.",
+      "triage_steps": [
+        "Review Image, User, DestinationIp, DestinationHostname and DestinationPort. Confirm whether the host is a known build server or developer workstation.",
+        "Find the msbuild.exe process creation event and check CommandLine, ParentImage and the path of the .xml, .csproj or .proj file. Paths in Temp, Downloads or AppData are suspicious.",
+        "Check whether the destination is legitimate, such as api.nuget.org or an internal feed, or whether it is an IP or a newly registered or low-reputation domain.",
+        "On the same host within +/- 15 minutes, review the process's parent (Office, wmiprvse, cmd or powershell) and any child processes of msbuild.exe.",
+        "Check whether msbuild.exe makes periodic connections to the same destination, which would indicate beaconing, and whether other hosts contact that IP.",
+        "Review earlier alerts for the same user and host. If the project file still exists, get its hash and check it for UsingTask or embedded code."
+      ],
+      "false_positives": [
+        "CI/CD agents or build servers restoring NuGet packages over HTTPS during a build.",
+        "Developers building from Visual Studio or with dotnet build and downloading dependencies or SDKs.",
+        "Legitimate build tasks that contact symbol, licensing or code-signing servers over HTTP or HTTPS."
+      ],
+      "response_steps": [
+        "Ask the device owner or the development team whether the build was expected and whether the destination is legitimate.",
+        "If there is no valid reason for the activity, isolate the endpoint and block the destination IP or domain at the proxy and firewall.",
+        "Preserve the project file, process memory and logs before killing msbuild.exe. Then kill the process and remove any persistence artifacts you found.",
+        "Reset the affected user's credentials and search other hosts for the same IOC.",
+        "Restrict MSBuild with WDAC or AppLocker on hosts that do not need it."
+      ],
+      "severity_rationale": "High fits because MSBuild rarely starts HTTP/HTTPS connections outside development environments, and this behavior matches known C2 stagers."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "MSBuild launched from a user's Temp folder initiates an HTTPS connection to an external IP.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\MSBuild.exe",
+          "ProcessId": 6120,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.4.42",
+          "SourcePort": 51544,
+          "DestinationIp": "203.0.113.57",
+          "DestinationHostname": "cdn-update.example.org",
+          "DestinationPort": 443
+        }
+      },
+      {
+        "description": "MSBuild initiates a plain HTTP connection on port 80.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\msbuild.exe",
+          "ProcessId": 4388,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.6.15",
+          "SourcePort": 50211,
+          "DestinationIp": "198.51.100.23",
+          "DestinationPort": 80
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "MSBuild connects to an internal build feed on port 8080, which is neither 80 nor 443.",
+        "event": {
+          "EventID": 3,
+          "Computer": "BUILD-01.andes.example.com",
+          "User": "ANDES\\svc_build",
+          "Image": "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\MSBuild\\Current\\Bin\\MSBuild.exe",
+          "ProcessId": 2290,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.1.5",
+          "SourcePort": 49822,
+          "DestinationIp": "10.10.1.20",
+          "DestinationPort": 8080
+        }
+      },
+      {
+        "description": "A browser, not MSBuild, opens an HTTPS connection.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          "ProcessId": 7012,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.4.42",
+          "SourcePort": 51600,
+          "DestinationIp": "203.0.113.10",
+          "DestinationHostname": "www.example.com",
+          "DestinationPort": 443
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

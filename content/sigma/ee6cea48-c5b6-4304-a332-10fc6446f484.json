@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "ee6cea48-c5b6-4304-a332-10fc6446f484",
+    "title": "Potential appverifUI.DLL Sideloading",
+    "level": "high",
+    "status": "test",
+    "author": "X__Junior (Nextron Systems)",
+    "path": "windows/image_load/image_load_side_load_appverifui.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_appverifui.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cargó una DLL llamada appverifUI.dll, y la carga no corresponde al Application Verifier legítimo (appverif.exe) de System32 o SysWOW64 con la DLL en una carpeta de sistema. Esto puede indicar DLL sideloading.",
+      "what_it_detects": "Eventos de carga de imagen (Sysmon Event ID 7) donde ImageLoaded termina en \\appverifUI.dll. Solo se excluye el caso en que Image es C:\\Windows\\System32\\appverif.exe o C:\\Windows\\SysWOW64\\appverif.exe y la DLL se carga desde System32, SysWOW64 o WinSxS.",
+      "why_it_matters": "Un atacante puede copiar el appverif.exe firmado a una carpeta con permisos de escritura y colocar a su lado un appverifUI.dll malicioso. Así el binario de confianza ejecuta su código. Esta técnica es el secuestro del orden de búsqueda de DLL (T1574.001) y sirve para ejecutar código sin llamar la atención, persistir y, a veces, escalar privilegios.",
+      "triage_steps": [
+        "Revise Image e ImageLoaded: identifique la carpeta de cada uno (perfil de usuario, ProgramData, Temp, Public) y si están en el mismo directorio.",
+        "Verifique la firma y el hash de appverifUI.dll. Si no tiene firma, la firma no es de Microsoft o el hash es desconocido, hay un fuerte indicio de uso malicioso.",
+        "Identifique el proceso padre y la línea de comandos del proceso de Image, además del usuario y la sesión que lo iniciaron.",
+        "En el mismo host, busque eventos de creación de archivos para appverif.exe y appverifUI.dll en esa carpeta. Determine qué proceso los escribió y cuándo.",
+        "Pivotee en el host en una ventana de +/- 15 minutos: procesos hijos, conexiones de red, claves Run o tareas programadas creadas por el proceso.",
+        "Busque el mismo hash o la misma ruta en otros endpoints y revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "La regla indica que los falsos positivos son poco probables.",
+        "Un desarrollador o tester que ejecuta una copia portable de Application Verifier desde una carpeta no estándar, como un directorio de SDK o de compilación. Valide con el responsable y confirme que la firma sea de Microsoft."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme el hallazgo: firma de la DLL, reputación del hash y proceso que escribió los archivos.",
+        "Si es malicioso, aísle el endpoint y finalice el proceso que cargó la DLL.",
+        "Ponga en cuarentena appverifUI.dll y la copia de appverif.exe, y elimine cualquier mecanismo de persistencia asociado.",
+        "Restablezca las credenciales del usuario afectado si hubo ejecución de código en su sesión. Busque el hash en todo el entorno.",
+        "Si es necesario, restaure el host a un estado confiable y monitoree que el problema no se repita."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque cargar appverifUI.dll fuera de la ruta legítima del sistema casi nunca tiene una causa benigna y suele indicar que un binario de confianza está ejecutando código del atacante."
+    },
+    "en": {
+      "summary": "A process loaded a DLL named appverifUI.dll, and the load did not come from the legitimate Application Verifier (appverif.exe) in System32 or SysWOW64 with the DLL in a Windows system folder. This may mean DLL sideloading.",
+      "what_it_detects": "Image load events (Sysmon Event ID 7) where ImageLoaded ends with \\appverifUI.dll. The only exclusion is when Image is C:\\Windows\\System32\\appverif.exe or C:\\Windows\\SysWOW64\\appverif.exe and the DLL loads from System32, SysWOW64 or WinSxS.",
+      "why_it_matters": "Attackers copy the signed appverif.exe to a writable folder and place a malicious appverifUI.dll next to it. The trusted binary then loads their code. This is DLL search order hijacking (T1574.001), used for stealthy execution, persistence and sometimes privilege escalation.",
+      "triage_steps": [
+        "Review Image and ImageLoaded: note the folder each one is in, for example a user profile, ProgramData, Temp or Public, and whether they share a directory.",
+        "Check the signature and hash of the loaded appverifUI.dll. A missing or non-Microsoft signature, or an unknown hash, points strongly to malicious use.",
+        "Look up the parent process and command line of the Image process, plus the user and logon session that started it.",
+        "Search file creation events on the host for appverif.exe and appverifUI.dll in that folder. Find out what process wrote them and when.",
+        "Pivot on the host for +/- 15 minutes. Look for child processes, network connections, registry Run keys or scheduled tasks created by the loading process.",
+        "Search other endpoints for the same DLL hash or folder path, and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "The rule lists false positives as unlikely.",
+        "A developer or tester running a copied or portable Application Verifier from a non-standard folder, such as an SDK or build directory. Confirm with the owner and check that the DLL is Microsoft-signed."
+      ],
+      "response_steps": [
+        "Confirm the finding: check the DLL signature, hash reputation and the process that wrote the file before acting.",
+        "If it is malicious, isolate the endpoint and kill the process that loaded the DLL.",
+        "Quarantine appverifUI.dll and the copied appverif.exe, and remove any persistence they set up.",
+        "Reset credentials for the affected user if there was code execution in their session. Hunt for the hash across the environment.",
+        "Restore the host from a known-good state if needed, then watch it for recurrence."
+      ],
+      "severity_rationale": "High fits because loading appverifUI.dll outside the legitimate system path rarely happens for benign reasons and usually means a trusted binary is running attacker code."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "appverif.exe copied to C:\\Users\\Public loads an unsigned appverifUI.dll from the same folder",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6412,
+          "Image": "C:\\Users\\Public\\appverif.exe",
+          "ImageLoaded": "C:\\Users\\Public\\appverifUI.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "Hashes": "SHA256=3F1A9C0D5B7E2A4C6D8E0F1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E"
+        }
+      },
+      {
+        "description": "Legitimate System32 appverif.exe loads appverifUI.dll from ProgramData, outside the trusted system folders",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "ProcessId": 5120,
+          "Image": "C:\\Windows\\System32\\appverif.exe",
+          "ImageLoaded": "C:\\ProgramData\\Updater\\appverifUI.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Application Verifier in System32 loads its own Microsoft-signed appverifUI.dll from System32",
+        "event": {
+          "EventID": 7,
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "ProcessId": 4388,
+          "Image": "C:\\Windows\\System32\\appverif.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\appverifUI.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      },
+      {
+        "description": "32-bit appverif.exe loads a similarly named but different DLL (appverifUI.dll.mui-like name does not end with appverifUI.dll)",
+        "event": {
+          "EventID": 7,
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "ProcessId": 4502,
+          "Image": "C:\\Users\\lgomez\\Tools\\appverif.exe",
+          "ImageLoaded": "C:\\Users\\lgomez\\Tools\\vrfcore.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

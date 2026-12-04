@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "e4d22291-f3d5-4b78-9a0c-a1fbaf32a6a4",
+    "title": "Potentially Suspicious ODBC Driver Registered",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_odbc_driver_registered_susp.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_odbc_driver_registered_susp.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un driver ODBC cuyo valor Driver o Setup apunta a una DLL en una ruta sospechosa, como Temp, ProgramData, Users\\Public o AppData. Puede indicar carga de una DLL maliciosa mediante odbcconf.exe u otro proceso que use ODBC.",
+      "what_it_detects": "Escrituras de registro en claves bajo \\SOFTWARE\\ODBC\\ODBCINST.INI\\ que terminan en \\Driver o \\Setup, cuando el campo Details contiene rutas comúnmente usadas para preparar archivos, escribibles por usuarios o poco habituales.",
+      "why_it_matters": "Registrar un driver ODBC falso permite que procesos legítimos, como odbcconf.exe, carguen una DLL del atacante. Esto da persistencia y ejecución sigilosa, y la regla lo asocia con robo de credenciales (T1003).",
+      "triage_steps": [
+        "Revise TargetObject para identificar el nombre del driver registrado y Details para obtener la ruta exacta de la DLL.",
+        "Identifique el proceso que escribió la clave (Image, User). Si es odbcconf.exe, regsvr32.exe, rundll32.exe, powershell.exe o cmd.exe, la sospecha aumenta.",
+        "Obtenga el hash, la firma, la fecha de creación y el origen de la DLL. Consulte su reputación sin subir archivos sensibles.",
+        "Busque procesos padre e hijos, y el uso de odbcconf.exe con /a {INSTALLDRIVER o REGSVR} en el mismo host dentro de +/- 15 minutos.",
+        "Revise cargas de imagen (ImageLoaded) de esa DLL y conexiones de red posteriores desde los procesos que la cargaron.",
+        "Busque alertas previas del mismo host y usuario, y otros drivers ODBC registrados con rutas similares en el entorno."
+      ],
+      "false_positives": [
+        "Es poco probable, según la regla.",
+        "Instaladores de software de bases de datos que dejan temporalmente drivers en ProgramData o AppData. Confirme la firma del proveedor y el ticket de cambio."
+      ],
+      "response_steps": [
+        "Valide con el dueño del equipo y con TI si se instaló software ODBC legítimo.",
+        "Si es malicioso, aísle el endpoint y preserve la DLL y la exportación de la clave de registro como evidencia.",
+        "Elimine el registro del driver y la DLL solo después de tener la evidencia. Busque otros mecanismos de persistencia.",
+        "Si hubo ejecución, restablezca las credenciales expuestas en el host y revise el acceso a LSASS.",
+        "Agregue el hash y la ruta a las listas de bloqueo, y busque el mismo indicador en toda la flota."
+      ],
+      "severity_rationale": "Es alta porque los drivers ODBC legítimos casi nunca residen en esas rutas, y el hallazgo indica ejecución de código o persistencia probables."
+    },
+    "en": {
+      "summary": "An ODBC driver was registered whose Driver or Setup value points to a DLL in a suspicious path such as Temp, ProgramData, Users\\Public or AppData. This may mean a malicious DLL is being loaded through odbcconf.exe or another process that uses ODBC.",
+      "what_it_detects": "Registry writes to keys under \\SOFTWARE\\ODBC\\ODBCINST.INI\\ ending in \\Driver or \\Setup, where Details contains a path that is user-writable, commonly used for staging files, or otherwise unusual.",
+      "why_it_matters": "Registering a fake ODBC driver lets legitimate processes such as odbcconf.exe load an attacker DLL. This gives stealthy execution and persistence, and the rule maps it to credential dumping (T1003).",
+      "triage_steps": [
+        "Read TargetObject to find the registered driver name, and Details to find the exact DLL path.",
+        "Identify the process that wrote the key (Image, User). Suspicion increases if it is odbcconf.exe, regsvr32.exe, rundll32.exe, powershell.exe or cmd.exe.",
+        "Collect the DLL's hash, signature, creation time and origin. Check its reputation without uploading sensitive files.",
+        "Pivot to parent and child processes, and to odbcconf.exe runs with /a {INSTALLDRIVER or REGSVR} on the same host within +/- 15 minutes.",
+        "Check image loads (ImageLoaded) of that DLL and any later network connections from the processes that loaded it.",
+        "Look for earlier alerts on the same host or user, and for other ODBC drivers registered with similar paths across the environment."
+      ],
+      "false_positives": [
+        "Unlikely, according to the rule.",
+        "Database software installers that temporarily stage drivers in ProgramData or AppData. Confirm the vendor signature and a change ticket."
+      ],
+      "response_steps": [
+        "Check with the asset owner and IT whether legitimate ODBC software was installed.",
+        "If malicious, isolate the endpoint and preserve the DLL and an export of the registry key as evidence.",
+        "Remove the driver registration and the DLL only after the evidence is preserved. Hunt for other persistence.",
+        "If the DLL ran, reset the credentials exposed on the host and review LSASS access.",
+        "Block the hash and path, and hunt for the same indicator across the fleet."
+      ],
+      "severity_rationale": "High fits because legitimate ODBC drivers almost never live in these paths, so the finding signals likely code execution or persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "odbcconf.exe registers a driver whose DLL is in Users\\Public",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\odbcconf.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\ODBC\\ODBCINST.INI\\Fake Driver\\Driver",
+          "Details": "C:\\Users\\Public\\odbcdrv.dll"
+        }
+      },
+      {
+        "description": "reg.exe sets an ODBC driver's Setup value to a DLL under the user's AppData\\Roaming folder.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\ODBC\\ODBCINST.INI\\Report Connector\\Setup",
+          "Details": "C:\\Users\\jperez\\AppData\\Roaming\\conn\\setup32.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate SQL Server ODBC driver in System32",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\ODBC\\ODBCINST.INI\\ODBC Driver 17 for SQL Server\\Driver",
+          "Details": "C:\\Windows\\system32\\msodbcsql17.dll"
+        }
+      },
+      {
+        "description": "A suspicious path, but the value written is UsageCount, not Driver or Setup",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\odbcconf.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\ODBC\\ODBCINST.INI\\Fake Driver\\UsageCount",
+          "Details": "C:\\ProgramData\\odbc\\note.txt"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7.",
+    "repairs": [
+      {
+        "tool": "content-pack/1",
+        "model": "claude-opus-5-5",
+        "at": "2026-12-02T19:41:26+00:00",
+        "fixtures": [
+          "positive/1"
+        ]
+      }
+    ]
+  }
+}

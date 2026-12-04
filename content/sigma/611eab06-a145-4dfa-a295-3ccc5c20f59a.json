@@ -1,0 +1,146 @@
+{
+  "rule": {
+    "id": "611eab06-a145-4dfa-a295-3ccc5c20f59a",
+    "title": "Suspicious Machine Account Replication - DcSync Indicator",
+    "level": "medium",
+    "status": "test",
+    "author": "Benjamin Delpy, Florian Roth (Nextron Systems), Scott Dermett, Sorina Ionescu",
+    "path": "windows/builtin/security/win_security_ad_replication_machine_account.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_ad_replication_machine_account.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta de equipo (nombre terminado en '$') solicitó derechos de replicación de Active Directory sobre un objeto del dominio, y la solicitud no se originó en el contexto SYSTEM local. Puede indicar un DCSync desde una cuenta de equipo que no es un Domain Controller real.",
+      "what_it_detects": "Evento 4662 donde Properties contiene un GUID de replicación (DS-Replication-Get-Changes, -Get-Changes-All, -Synchronize o -In-Filtered-Set), SubjectUserName termina en '$' y SubjectUserSid no empieza con S-1-5-18.",
+      "why_it_matters": "DCSync (ATT&CK T1003.006) suplanta a un Domain Controller para extraer hashes de contraseñas, incluido krbtgt, lo que permite comprometer todo el dominio. La descripción de la regla menciona abuso de cuentas de equipo con certificados PKINIT y cita CVE-2026-54121.",
+      "triage_steps": [
+        "Revise SubjectUserName y SubjectUserSid; confirme si la cuenta pertenece al grupo Domain Controllers o a la OU Domain Controllers.",
+        "Verifique si Properties incluye 1131f6ad (Get-Changes-All); ese derecho junto con una cuenta que no es DC es la señal más fuerte de DCSync.",
+        "Ubique el inicio de sesión (4624) en el DC usando SubjectLogonId; anote la IP de origen y el equipo, y compárelos con las direcciones de los DC.",
+        "Revise la fecha de creación y el creador de la cuenta (4741) y cambios recientes (4742), como dNSHostName o SPN nuevos; las cuentas recién creadas son muy sospechosas.",
+        "Busque solicitudes de certificados en la CA (4886/4887) y TGT Kerberos con PKINIT (4768 con datos de certificado) para esta cuenta en +/- 15 minutos.",
+        "Pivotee por la IP de origen y la cuenta buscando alertas previas y otros eventos 4662 en todos los DC."
+      ],
+      "false_positives": [
+        "Replicación legítima entre DC donde el sujeto es la cuenta de equipo de un Domain Controller real que el filtro de SID SYSTEM no excluye.",
+        "Domain Controllers nuevos o recién promovidos, o RODC, durante la sincronización inicial.",
+        "Appliances de identidad o respaldo aprobados que usan una cuenta de equipo con derechos de replicación; confírmelos y documéntelos."
+      ],
+      "response_steps": [
+        "Confirme con los administradores de AD si la cuenta es un DC real o recién promovido antes de actuar.",
+        "Si no es legítima, aísle el host de origen, deshabilite la cuenta de equipo y revoque los certificados emitidos a ella.",
+        "Asuma que hubo volcado de credenciales: restablezca krbtgt dos veces (esperando la replicación entre ambos) y rote contraseñas privilegiadas y de servicio.",
+        "Corrija o endurezca la CA, elimine cuentas de equipo ilegítimas y reduzca MachineAccountQuota si no se necesita.",
+        "Agregue las fuentes legítimas documentadas a una exclusión ajustada y siga monitoreando actividad repetida."
+      ],
+      "severity_rationale": "Medium es adecuado porque la replicación legítima entre DC puede activar la regla, pero cualquier origen confirmado que no sea DC implica compromiso de credenciales de todo el dominio y debe escalarse de inmediato."
+    },
+    "en": {
+      "summary": "A machine account (name ending in '$') requested Active Directory replication rights on a domain object, and the request did not come from the local SYSTEM context. This can mean DCSync from a computer account that is not a real Domain Controller.",
+      "what_it_detects": "Event 4662 where Properties contains a replication GUID (DS-Replication-Get-Changes, -Get-Changes-All, -Synchronize or -In-Filtered-Set), SubjectUserName ends in '$' and SubjectUserSid does not start with S-1-5-18.",
+      "why_it_matters": "DCSync (ATT&CK T1003.006) impersonates a Domain Controller to pull password hashes, including krbtgt, giving full domain compromise. The rule's description mentions abuse of machine accounts with PKINIT certificates, citing CVE-2026-54121.",
+      "triage_steps": [
+        "Read SubjectUserName and SubjectUserSid; confirm whether that account belongs to the Domain Controllers group or the Domain Controllers OU.",
+        "Check Properties for 1131f6ad (Get-Changes-All); that right together with a non-DC account is the strongest DCSync signal.",
+        "Find the matching logon (4624) on the DC using SubjectLogonId; note the source IP and workstation, and compare them with known DC addresses.",
+        "Review the account's creation date and creator (4741) and recent changes (4742), such as new dNSHostName or SPN values; recently created machine accounts are highly suspicious.",
+        "Search CA and DC logs for certificate requests (4886/4887) and Kerberos PKINIT TGTs (4768 with certificate info) for this account within +/- 15 minutes.",
+        "Pivot on the source IP and account for earlier alerts and other 4662 events across all DCs."
+      ],
+      "false_positives": [
+        "Legitimate DC-to-DC replication where the subject is a genuine Domain Controller computer account not excluded by the SYSTEM SID filter.",
+        "New or recently promoted Domain Controllers, or read-only DCs, during initial sync.",
+        "Approved identity or backup appliances running under a computer account with replication rights; confirm and document them."
+      ],
+      "response_steps": [
+        "Verify with AD administrators whether the account is a real or newly promoted DC before taking action.",
+        "If not legitimate, isolate the source host, then disable the machine account and revoke any certificates issued to it.",
+        "Assume credentials were dumped: reset krbtgt twice (with replication time between resets) and rotate privileged and service account passwords.",
+        "Patch or harden the certificate authority, remove rogue machine accounts, and reduce MachineAccountQuota if it is not needed.",
+        "Add documented legitimate sources to a tuned exclusion and keep monitoring for repeat activity."
+      ],
+      "severity_rationale": "Medium fits because genuine DC replication can trigger the rule, but any confirmed non-DC source means domain-wide credential compromise and should be escalated immediately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Recently created machine account TEMP-PC01$ requests DS-Replication-Get-Changes-All on the domain root from a non-DC host.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "TEMP-PC01$",
+          "SubjectDomainName": "ANDES",
+          "SubjectUserSid": "S-1-5-21-3623811015-3361044348-30300820-1137",
+          "SubjectLogonId": "0x5A3F21",
+          "ObjectServer": "DS",
+          "ObjectType": "%{19195a5b-6da0-11d0-afd3-00c04fd930c9}",
+          "ObjectName": "%{6a1b2c3d-1111-2222-3333-444455556666}",
+          "OperationType": "Object Access",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      },
+      {
+        "description": "Workstation account WS-0142$ requests DS-Replication-Get-Changes on the domain root.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC02.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectUserSid": "S-1-5-21-3623811015-3361044348-30300820-2201",
+          "SubjectLogonId": "0x7B10C4",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Replication request from the DC's local SYSTEM context, excluded by the S-1-5-18 filter.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "DC01$",
+          "SubjectDomainName": "ANDES",
+          "SubjectUserSid": "S-1-5-18",
+          "SubjectLogonId": "0x3E7",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      },
+      {
+        "description": "Replication right used by a user account (no trailing '$'); covered by a different rule, not this one.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectUserSid": "S-1-5-21-3623811015-3361044348-30300820-1450",
+          "SubjectLogonId": "0x6C22AA",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

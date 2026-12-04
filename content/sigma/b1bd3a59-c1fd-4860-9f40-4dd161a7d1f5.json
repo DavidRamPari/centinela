@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "b1bd3a59-c1fd-4860-9f40-4dd161a7d1f5",
+    "title": "HackTool - HandleKatz Duplicating LSASS Handle",
+    "level": "high",
+    "status": "test",
+    "author": "Bhabesh Raj (rule), @thefLinkk",
+    "path": "windows/process_access/proc_access_win_hktl_handlekatz_lsass_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_hktl_handlekatz_lsass_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001",
+      "T1106"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso abrió LSASS solo con permisos de duplicación de handles y consulta (0x1440), y la pila de llamadas muestra memoria sin respaldo en disco. Esto coincide con HandleKatz preparándose para volcar las credenciales de LSASS mediante un handle duplicado.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) en los que TargetImage termina en \\lsass.exe, GrantedAccess es exactamente 0x1440 (PROCESS_DUP_HANDLE más permisos de consulta) y CallTrace empieza en ntdll.dll y termina en un frame UNKNOWN(...), es decir, código que se ejecuta desde memoria sin un archivo en disco detrás.",
+      "why_it_matters": "HandleKatz duplica un handle de LSASS que ya existe para leer su memoria sin abrir uno nuevo que resulte sospechoso. Si lo logra, expone el material de credenciales de LSASS (T1003.001). Además, la herramienta llama a APIs nativas directamente (T1106) desde código inyectado o cargado de forma reflectiva.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId, SourceUser y el host. Verifique si el binario de origen está firmado, es esperado y está en una ruta normal.",
+        "Revise CallTrace: el frame UNKNOWN justo después de ntdll.dll indica shellcode o un PE cargado de forma reflectiva en el proceso de origen.",
+        "Obtenga los eventos de creación del proceso de origen: proceso padre, CommandLine, hashes y usuario que lo lanzó.",
+        "Busque archivos escritos en el mismo host dentro de +/- 15 minutos, sobre todo archivos .dmp o volcados ofuscados en carpetas temporales o de usuario.",
+        "Revise otros accesos a lsass.exe desde el mismo SourceProcessId y duplicaciones de handles hacia otros procesos que tengan handles de LSASS.",
+        "Consulte alertas anteriores del host y del usuario: acceso inicial, escalamiento de privilegios, inyección u otro robo de credenciales.",
+        "Revise los inicios de sesión posteriores, desde otros sistemas, de las cuentas activas en el host; pueden mostrar la reutilización de credenciales robadas."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Algunas herramientas legítimas de EDR, respaldo o depuración podrían usar esta máscara de acceso con frames JIT o sin respaldo en disco.",
+        "Herramientas de seguridad o software con código compilado JIT que inspeccionan los handles del host. Confirme el binario, el firmante y que esté desplegado de forma autorizada."
+      ],
+      "response_steps": [
+        "Confirme que el proceso de origen no sea una herramienta de seguridad o diagnóstico aprobada y luego aísle el host mediante el EDR.",
+        "Capture la memoria del proceso de origen y los archivos de volcado antes de terminar el proceso o borrar los archivos.",
+        "Termine el proceso malicioso y elimine su persistencia y los artefactos de volcado.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el host y rote las credenciales privilegiadas y de servicio. Si se expusieron administradores de dominio, evalúe restablecer krbtgt.",
+        "Busque en todo el entorno el mismo hash, el mismo patrón de CallTrace y accesos 0x1440 a LSASS."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque esta máscara de acceso específica, junto con un frame sin respaldo en disco sobre LSASS, indica con fuerza un volcado de credenciales, y los falsos positivos son poco frecuentes."
+    },
+    "en": {
+      "summary": "A process opened LSASS with only handle-duplication and query rights (0x1440), and the call stack shows unbacked memory. This matches HandleKatz preparing to dump LSASS credentials through a duplicated handle.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where TargetImage ends with \\lsass.exe, GrantedAccess is exactly 0x1440 (PROCESS_DUP_HANDLE plus query rights), and CallTrace starts in ntdll.dll and ends in an UNKNOWN(...) frame, meaning code running from memory not backed by a file on disk.",
+      "why_it_matters": "HandleKatz duplicates an existing LSASS handle to read its memory without opening a new, suspicious one. Success exposes credential material in LSASS (T1003.001), and the tool calls native APIs directly (T1106) from injected or reflectively loaded code.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId, SourceUser and the host; check whether the source binary is signed, expected and stored in a normal path.",
+        "Review CallTrace: the UNKNOWN frame directly after ntdll.dll points to shellcode or a reflectively loaded PE in the source process.",
+        "Pull process creation events for the source process: parent, CommandLine, hashes and launching user.",
+        "Look for files written within +/- 15 minutes on the same host, especially .dmp or obfuscated dump files in temp or user folders.",
+        "Check other process access events to lsass.exe from the same SourceProcessId, and handle duplication to other processes holding LSASS handles.",
+        "Look up earlier alerts for the host and user: initial access, privilege escalation, injection or other credential theft.",
+        "Review logons by accounts active on the host afterward from other systems, which can show stolen credentials being reused."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; a few legitimate EDR, backup or debugging tools might use this access mask with JIT or unbacked code frames.",
+        "Security tools or software with JIT-compiled code that inspect handles on the host; confirm the binary, signer and deployment."
+      ],
+      "response_steps": [
+        "Confirm the source process is not an approved security or diagnostic tool, then isolate the host through EDR.",
+        "Capture memory of the source process and any dump files before you terminate it or delete them.",
+        "Terminate the malicious process, remove its persistence and the dump artifacts.",
+        "Reset passwords for accounts that logged on to the host and rotate privileged and service credentials; consider resetting krbtgt if domain admins were exposed.",
+        "Hunt across the environment for the same hash, CallTrace pattern and 0x1440 access to LSASS."
+      ],
+      "severity_rationale": "High fits because this specific access mask plus an unbacked call frame on LSASS strongly suggests credential dumping, and false positives are rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon event 10: an unsigned binary in a user temp folder opens LSASS with 0x1440, and the call trace ends in an unbacked UNKNOWN frame, as HandleKatz does.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchelper.exe",
+          "SourceProcessId": 6612,
+          "SourceUser": "ANDES\\jperez",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1440",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|UNKNOWN(00000000001C119B)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Defender opens LSASS with 0x1440, but the call trace resolves fully to file-backed modules, with no UNKNOWN frame and no closing parenthesis at the end.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.23110.3-0\\MsMpEng.exe",
+          "SourceProcessId": 3120,
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1440",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.23110.3-0\\mpengine.dll+5a1f20"
+        }
+      },
+      {
+        "description": "Task Manager queries LSASS with access mask 0x1000 (query limited information only), not 0x1440.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\system32\\taskmgr.exe",
+          "SourceProcessId": 8840,
+          "SourceUser": "ANDES\\jperez",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\system32\\taskmgr.exe+3f1a2"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "496a0e47-0a33-4dca-b009-9e6ca3591f39",
+    "title": "Suspicious Kerberos RC4 Ticket Encryption",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/builtin/security/win_security_susp_rc4_kerberos.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_rc4_kerberos.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio emitió un ticket de servicio Kerberos (TGS) con cifrado RC4 (0x17) y opciones 0x40810000 para una cuenta de servicio que no es de equipo. Puede indicar Kerberoasting.",
+      "what_it_detects": "Eventos 4769 del registro Security con TicketEncryptionType 0x17 (RC4-HMAC) y TicketOptions 0x40810000, excluyendo ServiceName que termina en '$' (cuentas de equipo).",
+      "why_it_matters": "En Kerberoasting (T1558.003) un atacante solicita tickets de servicio con cifrado RC4 para descifrar offline la contraseña de la cuenta de servicio. Si la contraseña es débil, obtiene credenciales a menudo privilegiadas.",
+      "triage_steps": [
+        "Identifique ServiceName, TargetUserName (solicitante), IpAddress y el controlador de dominio que registró el evento.",
+        "Verifique si la cuenta de servicio tiene un SPN asociado y si msDS-SupportedEncryptionTypes permite solo RC4, lo cual explicaría solicitudes legítimas.",
+        "Cuente los 4769 RC4 del mismo usuario o IP en +/- 15 minutos; muchas cuentas de servicio distintas en poco tiempo sugieren Kerberoasting.",
+        "Compare con la línea base: ¿este usuario o host suele solicitar ese servicio?",
+        "Revise el endpoint de IpAddress: procesos como Rubeus, Impacket GetUserSPNs, PowerShell con consultas LDAP de SPN, y su proceso padre.",
+        "Busque alertas previas del mismo usuario o host y posteriores inicios de sesión (4624) con la cuenta de servicio desde orígenes inusuales."
+      ],
+      "false_positives": [
+        "Cuentas de servicio usadas por sistemas heredados que solo soportan RC4 (por ejemplo NetApp).",
+        "Dominios con nivel funcional 2003 o aplicaciones antiguas sin soporte AES.",
+        "Cuentas de servicio configuradas explícitamente para RC4 en msDS-SupportedEncryptionTypes."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del servicio si la solicitud es esperada antes de actuar.",
+        "Si se confirma actividad maliciosa, aísle el endpoint de origen y deshabilite o restablezca la sesión del usuario solicitante.",
+        "Restablezca la contraseña de las cuentas de servicio afectadas con un valor largo y aleatorio, o migre a gMSA.",
+        "Habilite AES en las cuentas de servicio y reduzca el uso de RC4 en el dominio.",
+        "Monitoree el uso de las cuentas de servicio afectadas durante los días siguientes."
+      ],
+      "severity_rationale": "Medium es adecuado porque RC4 sigue siendo común en entornos heredados, pero un volumen anómalo indica robo de credenciales."
+    },
+    "en": {
+      "summary": "A domain controller issued a Kerberos service ticket (TGS) encrypted with RC4 (0x17) and options 0x40810000 for a non-computer service account. This can indicate Kerberoasting.",
+      "what_it_detects": "Security log event 4769 with TicketEncryptionType 0x17 (RC4-HMAC) and TicketOptions 0x40810000, excluding ServiceName values ending in '$' (computer accounts).",
+      "why_it_matters": "In Kerberoasting (T1558.003) an attacker requests RC4-encrypted service tickets to crack the service account password offline. Weak passwords yield credentials that are often privileged.",
+      "triage_steps": [
+        "Identify ServiceName, TargetUserName (requester), IpAddress and the reporting domain controller.",
+        "Check whether the service account has an SPN and whether msDS-SupportedEncryptionTypes allows only RC4, which would explain legitimate requests.",
+        "Count RC4 4769 events from the same user or IP within +/- 15 minutes; many distinct service accounts quickly suggests Kerberoasting.",
+        "Compare against baseline: does this user or host normally request this service?",
+        "Inspect the IpAddress endpoint for Rubeus, Impacket GetUserSPNs, or PowerShell SPN LDAP queries, and their parent processes.",
+        "Look for earlier alerts on the same user or host and later logons (4624) by the service account from unusual sources."
+      ],
+      "false_positives": [
+        "Service accounts used by legacy systems that only support RC4 (e.g. NetApp).",
+        "Domains at 2003 functional level or old applications without AES support.",
+        "Service accounts explicitly configured for RC4 in msDS-SupportedEncryptionTypes."
+      ],
+      "response_steps": [
+        "Confirm with the service owner whether the request is expected before acting.",
+        "If malicious, isolate the source endpoint and disable or reset the requesting user's sessions.",
+        "Reset affected service account passwords to long random values, or migrate to gMSA.",
+        "Enable AES on service accounts and reduce RC4 usage across the domain.",
+        "Monitor the affected service accounts closely over the following days."
+      ],
+      "severity_rationale": "Medium fits because RC4 remains common in legacy environments, yet anomalous volume indicates credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "RC4 service ticket requested for a user-based service account",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "TargetUserName": "jperez@ANDES.EXAMPLE.COM",
+          "ServiceName": "svc_sql",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x17",
+          "IpAddress": "::ffff:192.0.2.45",
+          "Status": "0x0"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "RC4 ticket for a computer account, excluded by the reduction",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "TargetUserName": "WS-0142$@ANDES.EXAMPLE.COM",
+          "ServiceName": "FS-02$",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x17",
+          "IpAddress": "::ffff:192.0.2.60",
+          "Status": "0x0"
+        }
+      },
+      {
+        "description": "Service ticket for the same account using AES256",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "TargetUserName": "jperez@ANDES.EXAMPLE.COM",
+          "ServiceName": "svc_sql",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x12",
+          "IpAddress": "::ffff:192.0.2.45",
+          "Status": "0x0"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

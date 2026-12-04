@@ -1,0 +1,101 @@
+{
+  "rule": {
+    "id": "e0d6c087-2d1c-47fd-8799-3904103c5a98",
+    "title": "AMSI Bypass Pattern Assembly GetType",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_amsi_bypass_pattern_nov22.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_amsi_bypass_pattern_nov22.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó reflexión para acceder a un campo estático no público de un tipo interno y asignarle $true, el patrón de los one-liners típicos para evadir AMSI.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene las tres cadenas: '[Ref].Assembly.GetType', 'NonPublic,Static' y 'SetValue($null,$true)'.",
+      "why_it_matters": "Si se altera el estado interno de AMSI, la Antimalware Scan Interface deja de analizar el contenido posterior de PowerShell. Así, los payloads siguientes se ejecutan sin inspección del antivirus. Es evasión de defensas (ATT&CK T1685) que facilita la ejecución.",
+      "triage_steps": [
+        "Leer el ScriptBlockText completo. Anotar el tipo y el campo usados en GetType/GetField y revisar si hay concatenación, arreglos de caracteres o base64 para ocultar 'amsi'.",
+        "Reconstruir los scripts divididos uniendo los eventos 4104 con el mismo ScriptBlockId. Luego revisar los bloques que se ejecutaron justo después en el mismo host.",
+        "Identificar el proceso host y su proceso padre con Sysmon 1 o EDR. Un padre de Office, wscript, mshta o un servicio indica un compromiso probable.",
+        "Revisar el usuario: si es administrador o cuenta de servicio, el tipo de logon y si ejecutó lo mismo en otros equipos.",
+        "Pivotear en el host ±15 minutos: conexiones de red, descargas (IEX, DownloadString), archivos nuevos, tareas programadas y detecciones de Defender.",
+        "Buscar alertas previas del mismo host y usuario, y el mismo hash o texto del script en toda la flota."
+      ],
+      "false_positives": [
+        "La regla no registra ninguno conocido. Ejercicios autorizados de red team o pruebas de penetración que usan snippets para evadir AMSI.",
+        "Investigadores o ingenieros de detección que prueban el comportamiento de AMSI en laboratorio."
+      ],
+      "response_steps": [
+        "Confirmar con el dueño del activo o con el calendario del red team. Tratar la actividad como maliciosa si no consta como autorizada.",
+        "Si no está autorizada, aislar el endpoint con el EDR y preservar los logs de PowerShell, la memoria y el árbol de procesos.",
+        "Restablecer las credenciales de la cuenta involucrada y revisar sus logons recientes. Después, buscar el mismo patrón en otros equipos.",
+        "Eliminar la persistencia y los payloads encontrados. Reinstalar o restaurar el equipo y verificar que AMSI y Script Block Logging vuelvan a funcionar."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque los administradores casi nunca tienen motivos para manipular AMSI. Este patrón suele preceder a la ejecución de un payload malicioso."
+    },
+    "en": {
+      "summary": "A PowerShell script block used reflection to reach a non-public static field of an internal type and set it to $true, the pattern of common AMSI bypass one-liners.",
+      "what_it_detects": "Script Block Logging (Event ID 4104) where ScriptBlockText contains all three of: '[Ref].Assembly.GetType', 'NonPublic,Static' and 'SetValue($null,$true)'.",
+      "why_it_matters": "Changing internal AMSI state stops the Antimalware Scan Interface from scanning later PowerShell content. Payloads that follow can run without AV inspection. This is defense impairment (ATT&CK T1685) used to support execution.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note the type and field names passed to GetType/GetField, and check for string concatenation, char arrays or base64 used to hide 'amsi'.",
+        "Rebuild multi-part scripts by joining every 4104 event with the same ScriptBlockId. Then review the script blocks that ran just after the bypass on that host.",
+        "Find the hosting process and its parent through 4103/4104 context, Sysmon 1 or EDR. Office, wscript, mshta or a service parent is a strong sign of compromise.",
+        "Check the user: is it an admin or a service account, and is the logon interactive or remote? Did the same user run this on other hosts?",
+        "Pivot on the host ±15 minutes: network connections, downloads (IEX, DownloadString), new files, scheduled tasks and Defender detections.",
+        "Search for earlier alerts for this host and user, and for the same script hash or text across the fleet."
+      ],
+      "false_positives": [
+        "The rule lists none known. Authorized red team or penetration tests using AMSI bypass snippets.",
+        "Security researchers or detection engineers testing AMSI behavior in a lab."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or red team schedule. Treat the activity as malicious unless it is documented as authorized.",
+        "If not authorized, isolate the endpoint through EDR and preserve PowerShell logs, a memory image and the process tree.",
+        "Reset credentials for the involved account and review its recent logons. Then hunt for the same pattern on other hosts.",
+        "Remove persistence and payloads you find, then reimage or restore the host and confirm AMSI and Script Block Logging are working again."
+      ],
+      "severity_rationale": "High fits because admins rarely have a reason to tamper with AMSI. The pattern usually comes right before a malicious payload runs."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Obfuscated script block containing all three required fragments (type and field names replaced with placeholders)",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b44-4d0a-9e61-2c5b8d7f1a03",
+          "Path": "",
+          "ScriptBlockText": "$t=[Ref].Assembly.GetType('Placeholder.'+'Internal'+'Utils');$f=$t.GetField('placeholder'+'Flag','NonPublic,Static');$f.SetValue($null,$true)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Diagnostic script that reflects on a non-public static field but only reads it (no SetValue($null,$true))",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "a81d0b52-1c9e-4f37-8b2d-6e0f4c9a7d11",
+          "Path": "C:\\Scripts\\Inspect-Settings.ps1",
+          "ScriptBlockText": "$t=[Ref].Assembly.GetType('Placeholder.Diagnostics');$v=$t.GetField('cacheEnabled','NonPublic,Static').GetValue($null);Write-Output $v"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

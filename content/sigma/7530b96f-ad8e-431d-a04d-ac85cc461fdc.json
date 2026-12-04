@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "7530b96f-ad8e-431d-a04d-ac85cc461fdc",
+    "title": "Custom File Open Handler Executes PowerShell",
+    "level": "high",
+    "status": "test",
+    "author": "CD_R0M_",
+    "path": "windows/registry/registry_set/registry_set_custom_file_open_handler_powershell_execution.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_custom_file_open_handler_powershell_execution.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1202"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor en la clave shell\\open\\command de un tipo de archivo con un comando que ejecuta PowerShell con -command. Al abrir cualquier archivo de ese tipo se ejecutará código PowerShell.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene 'shell\\open\\command\\' y Details contiene a la vez 'powershell' y '-command'. Esto indica que se creó o modificó un manejador de apertura de archivos para lanzar PowerShell en línea.",
+      "why_it_matters": "Los atacantes registran una extensión personalizada o secuestrada cuyo manejador de apertura ejecuta PowerShell. Luego colocan un archivo de ese tipo, a menudo iniciado desde la carpeta Startup, para lograr persistencia y ejecución indirecta (T1202). El informe de Sophos citado describe este método en SolarMarker.",
+      "triage_steps": [
+        "Revise el TargetObject completo: identifique el ProgID o la extensión (HKCU\\Software\\Classes o HKU\\<SID>_Classes) y verifique si el nombre es aleatorio o inusual.",
+        "Decodifique el comando en Details: busque -EncodedCommand, iex, lectura de archivos en AppData, ventanas ocultas o descargas.",
+        "Identifique el Image que escribió el valor y su proceso padre; distinga instaladores o herramientas administrativas de scripts lanzados por usuarios.",
+        "Determine qué extensión apunta a ese ProgID y busque en el equipo archivos con esa extensión, sobre todo en carpetas Startup y AppData.",
+        "Revise el mismo host en +/- 15 minutos: creación de procesos, archivos o LNK creados y conexiones de red de powershell.exe.",
+        "Pivotee por el usuario y por otros hosts con el mismo patrón de TargetObject o Details, y revise alertas previas de la entidad."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. En casos raros, herramientas administrativas o de desarrollo registran manejadores que ejecutan PowerShell -command; valide contra los registros de cambios.",
+        "Entornos de empaquetado de software o de pruebas que configuran a propósito manejadores basados en PowerShell."
+      ],
+      "response_steps": [
+        "Confirme que es malicioso decodificando el comando y revisando los archivos que referencia, además de las entradas relacionadas en Startup.",
+        "Aísle el endpoint si el comando carga o descarga código, o si hay más de un host afectado.",
+        "Exporte la clave como evidencia y luego elimine el manejador malicioso, la asociación de la extensión, los archivos del payload y el LNK de Startup.",
+        "Restablezca las credenciales del usuario si se ejecutó código, busque los mismos artefactos en toda la flota y bloquee los IOC."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los manejadores legítimos casi nunca ejecutan PowerShell en línea, y este cambio da ejecución persistente con pocos falsos positivos."
+    },
+    "en": {
+      "summary": "A registry value under a file type's shell\\open\\command key was set to a command that runs PowerShell with -command. Opening any file of that type will now run PowerShell code.",
+      "what_it_detects": "Registry set events where TargetObject contains 'shell\\open\\command\\' and Details contains both 'powershell' and '-command'. Together, these show that a file open handler was created or changed to launch inline PowerShell.",
+      "why_it_matters": "Attackers register a custom or hijacked file extension whose open handler runs PowerShell. They then drop a file of that type, often launched from the Startup folder, to get persistence and indirect execution (T1202). The referenced Sophos report describes SolarMarker using this method.",
+      "triage_steps": [
+        "Read the full TargetObject: identify the ProgID or extension (HKCU\\Software\\Classes or HKU\\<SID>_Classes) and check whether it is a random or unusual name.",
+        "Decode the Details command: look for -EncodedCommand, iex, file reads from AppData, hidden windows or download cradles.",
+        "Identify the Image that wrote the value and its parent process; installers and admin tools differ from scripts launched by users.",
+        "Find which extension maps to that ProgID, then search the host for files with that extension, especially in Startup folders and AppData.",
+        "Check the host within +/- 15 minutes for process creation, LNK or file drops, and network connections from powershell.exe.",
+        "Pivot on the user and other hosts for the same TargetObject or Details pattern, and review earlier alerts for this entity."
+      ],
+      "false_positives": [
+        "Rule lists none known. In rare cases, admin or developer tooling registers a custom file handler that runs PowerShell -command; check it against change records.",
+        "Software packaging or test environments that set PowerShell-based open handlers on purpose."
+      ],
+      "response_steps": [
+        "Confirm it is malicious by decoding the command and checking the files it references, plus any related Startup items.",
+        "Isolate the endpoint if the command loads or downloads code, or if more than one host is affected.",
+        "Export the key as evidence, then remove the malicious handler key, the extension mapping, the payload files and the Startup LNK.",
+        "Reset the user's credentials if code ran, hunt for the same artifacts across the fleet, and add the IOCs to blocklists."
+      ],
+      "severity_rationale": "High fits because legitimate file handlers almost never run inline PowerShell, and this change gives persistent code execution with few false positives."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Custom ProgID open handler set to run hidden inline PowerShell, written by powershell.exe in the user's Classes hive",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\qwxzfile\\shell\\open\\command\\(Default)",
+          "Details": "powershell.exe -WindowStyle Hidden -command \"Get-Content $env:APPDATA\\example\\data.qwxz | Out-Null\""
+        }
+      },
+      {
+        "description": "Open handler for an existing ProgID changed via reg.exe to PowerShell -Command (mixed case)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1210\\Software\\Classes\\txtfile\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe -NoProfile -Command \"Start-Process notepad.exe '%1'\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Open handler runs a PowerShell script with -File, not -command, so the |all condition fails",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\ExampleCorp\\Setup\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\examplecorp.report\\shell\\open\\command\\(Default)",
+          "Details": "powershell.exe -NoProfile -File \"C:\\Program Files\\ExampleCorp\\open-report.ps1\" \"%1\""
+        }
+      },
+      {
+        "description": "PowerShell -command written to a Run key rather than a shell\\open\\command handler",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
+          "Details": "powershell.exe -command \"Write-Output example\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

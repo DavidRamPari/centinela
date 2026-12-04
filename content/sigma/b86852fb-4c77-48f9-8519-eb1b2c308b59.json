@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "b86852fb-4c77-48f9-8519-eb1b2c308b59",
+    "title": "Potential Persistence Via AppCompat RegisterAppRestart Layer",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_app_cpmpat_layer_registerapprestart.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_app_cpmpat_layer_registerapprestart.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se configuró la capa de compatibilidad REGISTERAPPRESTART para un ejecutable en AppCompatFlags\\Layers. Esto puede hacer que Windows reinicie esa aplicación automáticamente, y un atacante puede abusarlo para mantener persistencia.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\ y Details contiene REGISTERAPPRESTART. El nombre del valor es la ruta del ejecutable al que se aplica la capa.",
+      "why_it_matters": "El shim REGISTERAPPRESTART hace que una aplicación se registre para reinicio mediante la API RegisterApplicationRestart, de modo que pueda volver a ejecutarse tras un reinicio o una actualización. Ofrece persistencia discreta mediante application shimming (ATT&CK T1546.011).",
+      "triage_steps": [
+        "Revise TargetObject para obtener la ruta del ejecutable afectado y determine si la clave está en HKLM o en un hive de usuario (HKU\\<SID>).",
+        "Verifique la ubicación, la firma y el hash del ejecutable. Rutas como AppData, Temp, ProgramData o Public son sospechosas.",
+        "Identifique el proceso que escribió el valor (Image, User). reg.exe, powershell.exe o un binario desconocido es más sospechoso que un instalador.",
+        "Revise la creación de procesos en el mismo host en +/- 15 minutos, incluido el proceso padre del escritor y su línea de comandos.",
+        "Compruebe si el ejecutable se inició tras un reinicio o un logon y si generó conexiones de red.",
+        "Busque alertas previas del mismo host y usuario, y el mismo valor de Layers en otros endpoints."
+      ],
+      "false_positives": [
+        "Aplicaciones legítimas o sus instaladores que configuran esta capa por motivos de compatibilidad.",
+        "Administradores o herramientas de despliegue de software que aplican ajustes de compatibilidad de forma intencional."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la aplicación o con los registros de cambios si la capa se configuró de forma intencional.",
+        "Si es maliciosa, aísle el host y recolecte el ejecutable afectado y el proceso que escribió el valor para analizarlos.",
+        "Después de verificarlo, elimine el valor malicioso de Layers y ponga en cuarentena el binario al que apunta.",
+        "Busque el mismo hash o valor de Layers en todo el entorno y restablezca las credenciales si la cuenta del usuario fue comprometida."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque es una técnica de persistencia real pero poco común, y existe un uso legítimo de compatibilidad, así que hay que revisar el proceso escritor y el ejecutable."
+    },
+    "en": {
+      "summary": "A registry value under AppCompatFlags\\Layers was set with the REGISTERAPPRESTART compatibility layer for an executable. This can make Windows restart that application automatically, which an attacker can abuse for persistence.",
+      "what_it_detects": "Registry set events where TargetObject contains \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\ and Details contains REGISTERAPPRESTART. The value name is the path of the executable the layer applies to.",
+      "why_it_matters": "The REGISTERAPPRESTART shim makes an application register for restart through the RegisterApplicationRestart API, so it can be relaunched after a reboot or update. That gives an attacker a quiet way to persist through application shimming (ATT&CK T1546.011).",
+      "triage_steps": [
+        "Read TargetObject to get the executable path the layer targets, and note whether the key is under HKLM or a user hive (HKU\\<SID>).",
+        "Check the target executable's location, signer and hash. Paths like AppData, Temp, ProgramData or Public are suspicious.",
+        "Identify the process that wrote the value (Image, User). reg.exe, powershell.exe or an unknown binary is more suspicious than an installer.",
+        "Review process creation on the same host within +/- 15 minutes, including the writer's parent process and command line.",
+        "Check if the target executable ran after a reboot or logon and whether it made network connections.",
+        "Look for earlier alerts on the same host and user, and for the same Layers value on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate applications or their installers that set this layer for compatibility reasons.",
+        "Administrators or software deployment tools that apply compatibility settings on purpose."
+      ],
+      "response_steps": [
+        "Confirm with the application owner or change records whether the layer was set on purpose.",
+        "If it is malicious, isolate the host and collect the target executable and the writing process for analysis.",
+        "After verification, remove the malicious Layers value and quarantine the binary it points to.",
+        "Hunt for the same hash or Layers value across the environment, and reset credentials if the user account was compromised."
+      ],
+      "severity_rationale": "Medium fits because this is a real persistence technique but is uncommon, and legitimate compatibility use exists, so the writer and the target must be checked."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets REGISTERAPPRESTART layer on a binary in the user's AppData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\C:\\Users\\jperez\\AppData\\Roaming\\updater\\svchelper.exe",
+          "Details": "~ REGISTERAPPRESTART"
+        }
+      },
+      {
+        "description": "PowerShell sets the layer in HKLM for an executable in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\C:\\ProgramData\\sync\\agent.exe",
+          "Details": "~ RUNASADMIN REGISTERAPPRESTART"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Ordinary compatibility layer (Windows 7 mode, high DPI) without REGISTERAPPRESTART",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\C:\\Program Files\\LegacyApp\\legacy.exe",
+          "Details": "~ WIN7RTM HIGHDPIAWARE"
+        }
+      },
+      {
+        "description": "REGISTERAPPRESTART string written outside the AppCompatFlags Layers key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Program Files\\Vendor\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Vendor\\App\\Settings\\RestartMode",
+          "Details": "REGISTERAPPRESTART"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

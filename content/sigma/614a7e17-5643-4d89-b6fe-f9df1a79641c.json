@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "614a7e17-5643-4d89-b6fe-f9df1a79641c",
+    "title": "Wmiprvse Wbemcomn DLL Hijack - File",
+    "level": "critical",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/file/file_event/file_event_win_wmiprvse_wbemcomn_dll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_wmiprvse_wbemcomn_dll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1047"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso System (escrituras SMB entrantes) creó un archivo wbemcomn.dll en el directorio \\wbem\\. Indica probable movimiento lateral para secuestrar la carga de DLL de WmiPrvSE.exe.",
+      "what_it_detects": "Eventos de creación de archivos donde Image es System y TargetFilename termina en \\wbem\\wbemcomn.dll, es decir, un archivo escrito por la red (por ejemplo vía ADMIN$ o C$) en la carpeta de WMI.",
+      "why_it_matters": "La wbemcomn.dll legítima vive en System32, no en System32\\wbem. WmiPrvSE.exe busca primero en su propio directorio, por lo que una DLL plantada ahí se ejecuta como SYSTEM al invocar WMI remotamente (T1047, T1021.002).",
+      "triage_steps": [
+        "Confirme TargetFilename, hora y host; obtenga el hash del archivo y verifique su firma digital comparándolo con C:\\Windows\\System32\\wbemcomn.dll.",
+        "Busque eventos 5140/5145 de acceso a recursos compartidos (ADMIN$, C$) en el host +/- 15 minutos para identificar IP de origen y cuenta.",
+        "Correlacione inicios de sesión 4624 tipo 3 de esa cuenta e IP; valide si es un administrador o sistema de gestión autorizado.",
+        "Revise cargas de imagen (Sysmon 7) de wbemcomn.dll por WmiPrvSE.exe desde la ruta \\wbem\\.",
+        "Analice procesos hijos y conexiones de red de WmiPrvSE.exe tras la escritura del archivo.",
+        "En el host de origen, busque actividad WMI remota, copias SMB y alertas previas para la misma cuenta o IP."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos; Windows no instala wbemcomn.dll en \\wbem\\.",
+        "Herramientas de despliegue o pruebas de red team autorizadas que copian archivos por SMB; confirme con el responsable del cambio."
+      ],
+      "response_steps": [
+        "Verifique el hash y la firma; si no es el binario legítimo de Microsoft, trate el incidente como confirmado.",
+        "Aísle el host afectado y, si aplica, el host de origen; deshabilite o restablezca la cuenta usada.",
+        "Preserve el archivo y la evidencia, luego elimine la DLL de \\wbem\\ y termine instancias de WmiPrvSE.exe que la cargaron.",
+        "Busque el mismo hash y patrón en otros endpoints y revise persistencia adicional antes de restaurar el servicio."
+      ],
+      "severity_rationale": "Es crítica porque no hay usos legítimos esperados y una DLL plantada así otorga ejecución remota como SYSTEM."
+    },
+    "en": {
+      "summary": "The System process (inbound SMB writes) created a wbemcomn.dll file in the \\wbem\\ directory. This likely indicates lateral movement to hijack DLL loading by WmiPrvSE.exe.",
+      "what_it_detects": "File creation events where Image is System and TargetFilename ends with \\wbem\\wbemcomn.dll, meaning a file written over the network (for example via ADMIN$ or C$) into the WMI folder.",
+      "why_it_matters": "The legitimate wbemcomn.dll lives in System32, not System32\\wbem. WmiPrvSE.exe searches its own directory first, so a planted DLL runs as SYSTEM when WMI is invoked remotely (T1047, T1021.002).",
+      "triage_steps": [
+        "Confirm TargetFilename, time and host; hash the file and check its signature against C:\\Windows\\System32\\wbemcomn.dll.",
+        "Search share access events 5140/5145 (ADMIN$, C$) on the host within +/- 15 minutes to find source IP and account.",
+        "Correlate 4624 logon type 3 for that account and IP; check whether it is an authorized admin or management system.",
+        "Review image loads (Sysmon 7) of wbemcomn.dll by WmiPrvSE.exe from the \\wbem\\ path.",
+        "Inspect child processes and network connections of WmiPrvSE.exe after the file write.",
+        "On the source host, look for remote WMI activity, SMB copies and earlier alerts for the same account or IP."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; Windows does not ship wbemcomn.dll in \\wbem\\.",
+        "Authorized deployment tools or red team exercises copying files over SMB; confirm with the change owner."
+      ],
+      "response_steps": [
+        "Verify hash and signature; if it is not the genuine Microsoft binary, treat the incident as confirmed.",
+        "Isolate the affected host and, if relevant, the source host; disable or reset the account used.",
+        "Preserve the file and evidence, then remove the DLL from \\wbem\\ and stop WmiPrvSE.exe instances that loaded it.",
+        "Hunt for the same hash and pattern on other endpoints and check for further persistence before restoring service."
+      ],
+      "severity_rationale": "Critical because no legitimate use is expected and a DLL planted this way grants remote code execution as SYSTEM."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Inbound SMB write by System of wbemcomn.dll into System32\\wbem",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-05-14 13:22:07.481",
+          "ProcessId": 4,
+          "Image": "System",
+          "TargetFilename": "C:\\Windows\\System32\\wbem\\wbemcomn.dll",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Same hijack written into SysWOW64\\wbem (case differences still match)",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "UtcTime": "2024-05-14 13:25:41.002",
+          "ProcessId": 4,
+          "Image": "system",
+          "TargetFilename": "C:\\Windows\\SysWOW64\\WBEM\\WbemComn.dll",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate servicing: TrustedInstaller writes wbemcomn.dll in System32 (not wbem, not System)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-05-10 02:11:15.330",
+          "ProcessId": 5120,
+          "Image": "C:\\Windows\\servicing\\TrustedInstaller.exe",
+          "TargetFilename": "C:\\Windows\\System32\\wbemcomn.dll",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "System writes a different DLL into the wbem folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-05-14 13:30:02.118",
+          "ProcessId": 4,
+          "Image": "System",
+          "TargetFilename": "C:\\Windows\\System32\\wbem\\wbemcomn.dll.bak",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

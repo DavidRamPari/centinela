@@ -1,0 +1,132 @@
+{
+  "rule": {
+    "id": "d6ce7ebd-260b-4323-9768-a9631c8d4db2",
+    "title": "RestrictedAdminMode Registry Value Tampering",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_lsa_disablerestrictedadmin.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_lsa_disablerestrictedadmin.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió el valor de registro DisableRestrictedAdmin bajo HKLM\\System\\CurrentControlSet\\Control\\Lsa. Esto activa o desactiva el modo RestrictedAdmin de RDP en el host.",
+      "what_it_detects": "Eventos registry_set cuyo TargetObject termina en System\\CurrentControlSet\\Control\\Lsa\\DisableRestrictedAdmin, con cualquier valor escrito y por cualquier proceso.",
+      "why_it_matters": "Modificar el registro (T1112) para habilitar RestrictedAdmin (valor 0) permite iniciar sesión por RDP con solo un hash NTLM (pass-the-hash), lo que facilita el movimiento lateral. Poner el valor en 1 lo deshabilita.",
+      "triage_steps": [
+        "Revise Details: 0x00000000 habilita RestrictedAdmin (posible preparación para pass-the-hash por RDP); 0x00000001 lo deshabilita.",
+        "Identifique Image y el usuario del evento; reg.exe, powershell.exe o cmd.exe interactivos son más sospechosos que GPO o herramientas de gestión.",
+        "Revise la línea de comandos y el proceso padre en process creation para el mismo ProcessGuid; busque 'reg add ... DisableRestrictedAdmin'.",
+        "Confirme si existe un cambio aprobado o una GPO que configure este valor en el equipo.",
+        "Busque en el mismo host +/- 15 minutos otros cambios en Lsa, volcado de LSASS o herramientas de credenciales.",
+        "Revise inicios de sesión RDP entrantes (evento 4624, tipo de inicio 10, o 4624 con RestrictedAdminMode=Yes) hacia este host después del cambio.",
+        "Consulte alertas previas para el mismo host y usuario."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Administradores que habilitan RestrictedAdmin a propósito como medida de hardening, mediante GPO o scripts de configuración.",
+        "Pruebas de seguridad autorizadas, por ejemplo Atomic Red Team T1112."
+      ],
+      "response_steps": [
+        "Verifique con el responsable del host o con el equipo de cambios si la modificación fue autorizada.",
+        "Si no fue autorizada, restaure el valor esperado y aísle el endpoint en caso de que haya indicios de robo de credenciales.",
+        "Restablezca las credenciales de las cuentas usadas en el host y revise los inicios de sesión RDP desde y hacia él.",
+        "Busque el mismo cambio en otros equipos y documente los IOC (hash, línea de comandos, usuario)."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este valor rara vez cambia de forma legítima y habilitarlo permite pass-the-hash por RDP."
+    },
+    "en": {
+      "summary": "The DisableRestrictedAdmin registry value under HKLM\\System\\CurrentControlSet\\Control\\Lsa was written. This turns RDP RestrictedAdmin mode on or off for the host.",
+      "what_it_detects": "registry_set events whose TargetObject ends with System\\CurrentControlSet\\Control\\Lsa\\DisableRestrictedAdmin, whatever the value written and whatever process wrote it.",
+      "why_it_matters": "Modifying the registry (T1112) to enable RestrictedAdmin (value 0) lets someone log on over RDP with only an NTLM hash (pass-the-hash), which helps lateral movement. Setting the value to 1 disables it.",
+      "triage_steps": [
+        "Check Details: 0x00000000 enables RestrictedAdmin, which may be setup for RDP pass-the-hash; 0x00000001 disables it.",
+        "Identify Image and the user on the event. Interactive reg.exe, powershell.exe or cmd.exe is more suspicious than GPO or management tooling.",
+        "Pull the command line and parent process from process creation for the same ProcessGuid. Look for 'reg add ... DisableRestrictedAdmin'.",
+        "Confirm whether an approved change or a GPO sets this value on this host.",
+        "Search the same host within +/- 15 minutes for other Lsa key changes, LSASS dumping or credential tools.",
+        "Review inbound RDP logons to this host after the change (4624 logon type 10, or RestrictedAdminMode=Yes).",
+        "Check earlier alerts for the same host and user."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Admins deliberately enabling RestrictedAdmin for hardening, through GPO or configuration scripts.",
+        "Authorized security testing, such as Atomic Red Team T1112."
+      ],
+      "response_steps": [
+        "Check with the host owner or the change team whether the change was authorized.",
+        "If it was not, restore the expected value. Isolate the endpoint if there are signs of credential theft.",
+        "Reset credentials for accounts used on the host and review RDP logons to and from it.",
+        "Hunt for the same change on other hosts and record the IOCs (hash, command line, user)."
+      ],
+      "severity_rationale": "High fits because this value rarely changes for legitimate reasons, and enabling it allows pass-the-hash over RDP."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe enables RestrictedAdmin mode by setting DisableRestrictedAdmin to 0",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DisableRestrictedAdmin",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\jperez",
+          "ProcessId": 4312
+        }
+      },
+      {
+        "description": "PowerShell sets DisableRestrictedAdmin to 1 (case differs in the path)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\DisableRestrictedAdmin",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\mrodriguez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Related but different value, DisableRestrictedAdminOutboundCreds, so endswith does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DisableRestrictedAdminOutboundCreds",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Another Lsa value (RunAsPPL) written by Group Policy",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\RunAsPPL",
+          "Details": "DWORD (0x00000001)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "092bc4b9-3d1d-43b4-a6b4-8c8acd83522f",
+    "title": "PowerShell Core DLL Loaded By Non PowerShell Process",
+    "level": "medium",
+    "status": "test",
+    "author": "Tom Kern, oscd.community, Natalia Shornikova, Tim Shelton, Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/image_load/image_load_dll_system_management_automation_susp_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_dll_system_management_automation_susp_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que no es un host de PowerShell conocido cargó la DLL del motor de PowerShell (System.Management.Automation). Esto puede indicar que PowerShell se está ejecutando dentro de otro proceso, por ejemplo con PowerShdll o con la extensión \"load powershell\" de Meterpreter.",
+      "what_it_detects": "Eventos de carga de imagen donde ImageLoaded termina en System.Management.Automation.dll o .ni.dll, o donde Description u OriginalFileName identifican esa DLL. Se excluyen powershell.exe, pwsh.exe, ISE, hosts de WinRM, mscorsvw y algunas herramientas administrativas conocidas.",
+      "why_it_matters": "Un atacante puede ejecutar PowerShell sin powershell.exe cargando el motor en rundll32, en un loader propio o en un proceso inyectado. Así evade los controles que solo vigilan powershell.exe (ATT&CK T1059.001, PowerShell).",
+      "triage_steps": [
+        "Revise Image: ruta, firmante y hash. Verifique si es un LOLBin (rundll32, regsvr32, msbuild, installutil) o un binario sin firma en una carpeta con permisos de escritura para el usuario.",
+        "Confirme que ImageLoaded corresponda a la ruta legítima del GAC o de la imagen nativa. Una copia de la DLL en otra ubicación es más sospechosa.",
+        "Obtenga la creación del proceso con el mismo ProcessId: CommandLine, ParentImage, usuario e integridad. Busque argumentos al estilo PowerShdll, como una exportación de DLL más un script.",
+        "Revise los logs de Script Block (4104) y de Module del host en +/- 15 minutos para identificar el contenido ejecutado.",
+        "Analice conexiones de red, archivos escritos y procesos hijos del mismo Image en +/- 15 minutos.",
+        "Busque alertas previas del host, el usuario y el hash de Image, y verifique si el mismo Image carga la DLL en otros endpoints."
+      ],
+      "false_positives": [
+        "Aplicaciones .NET legítimas que alojan PowerShell, como consolas de administración o agentes de automatización y despliegue.",
+        "SQL Server Management Studio y herramientas de SQL Server instaladas en rutas no estándar que los filtros no cubren.",
+        "Herramientas de desarrollo y compilación que ejecutan PowerShell dentro de su propio proceso, como extensiones de IDE o test runners."
+      ],
+      "response_steps": [
+        "Valide el hash, el firmante y el proveedor de Image. Si es software aprobado, documéntelo y agregue una exclusión acotada por ruta.",
+        "Si es malicioso o desconocido, aísle el endpoint y capture la memoria del proceso antes de finalizarlo.",
+        "Elimine loaders, DLL descargadas y mecanismos de persistencia una vez verificados, y restablezca las credenciales del usuario afectado.",
+        "Busque en toda la flota el mismo hash de Image y el mismo patrón de CommandLine."
+      ],
+      "severity_rationale": "El nivel medio es adecuado: ejecutar PowerShell dentro de otro proceso es una técnica de evasión conocida, pero algunas herramientas .NET legítimas también cargan esta DLL y hay que revisar el contexto."
+    },
+    "en": {
+      "summary": "A process that is not a known PowerShell host loaded the PowerShell engine DLL (System.Management.Automation). This can mean PowerShell is running inside another process, for example through PowerShdll or Meterpreter's \"load powershell\" extension.",
+      "what_it_detects": "Image load events where ImageLoaded ends with System.Management.Automation.dll or .ni.dll, or where Description or OriginalFileName identifies that DLL. Loads by powershell.exe, pwsh.exe, the ISE, WinRM hosts, .NET native image compilers and some known admin tools are excluded.",
+      "why_it_matters": "Attackers can run PowerShell without powershell.exe by loading the automation engine into rundll32, a custom loader or an injected process. This avoids controls that only watch powershell.exe and can hide script execution (ATT&CK T1059.001, PowerShell).",
+      "triage_steps": [
+        "Check Image: its path, signer, hash and whether it is a LOLBin (rundll32, regsvr32, msbuild, installutil) or an unsigned binary in a user-writable folder.",
+        "Confirm ImageLoaded is the legitimate GAC or native image path. A copy of the DLL elsewhere is more suspicious.",
+        "Get the process creation event for the same ProcessId: CommandLine, ParentImage, user and integrity level. Look for PowerShdll-style arguments such as a DLL export plus a script.",
+        "Review PowerShell Script Block (4104) and Module logs on the host within +/- 15 minutes for script content run inside the host process.",
+        "Look at network connections, file writes and child processes from the same Image within +/- 15 minutes.",
+        "Search for earlier alerts for this host, user and Image hash, and check whether the same Image loads this DLL on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate .NET applications that host PowerShell, such as management consoles or automation and deployment agents.",
+        "Microsoft SQL Server Management Studio and SQL Server tools not covered by the filters, for example in non-standard install paths.",
+        "Development tools and build systems that run PowerShell in-process, such as IDE extensions or test runners."
+      ],
+      "response_steps": [
+        "Check the Image hash, signer and vendor. If it is approved software, document it and add a narrow Image path exclusion.",
+        "If it is malicious or unknown, isolate the endpoint and collect a memory image of the process before you end it.",
+        "Remove loaders, dropped DLLs and persistence after confirming them, then reset credentials of the affected user.",
+        "Hunt across the fleet for the same Image hash and the same CommandLine pattern."
+      ],
+      "severity_rationale": "Medium fits: in-process PowerShell is a known evasion technique, but legitimate .NET tools also load this DLL, so the context needs to be checked."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "rundll32 hosting PowerShdll loads the PowerShell engine DLL from the GAC",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.Net\\assembly\\GAC_MSIL\\System.Management.Automation\\v4.0_3.0.0.0__31bf3856ad364e35\\System.Management.Automation.dll",
+          "Description": "System.Management.Automation",
+          "OriginalFileName": "System.Management.Automation.dll",
+          "Signed": "true"
+        }
+      },
+      {
+        "description": "Unsigned binary in the user's Temp folder loads the native image of the PowerShell engine",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "ProcessId": 7344,
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "ImageLoaded": "C:\\Windows\\assembly\\NativeImages_v4.0.30319_64\\System.Manaa57fc8cc#\\0f3c1a2b\\System.Management.Automation.ni.dll",
+          "Signed": "true"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Windows PowerShell loads its own engine DLL (main filter)",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.Net\\assembly\\GAC_MSIL\\System.Management.Automation\\v4.0_3.0.0.0__31bf3856ad364e35\\System.Management.Automation.dll",
+          "Description": "System.Management.Automation",
+          "OriginalFileName": "System.Management.Automation.dll"
+        }
+      },
+      {
+        "description": "SQL Server Management Studio loads the DLL (optional filter)",
+        "event": {
+          "EventID": 7,
+          "Computer": "DB-ADMIN-03",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Program Files (x86)\\Microsoft SQL Server Management Studio 19\\Common7\\IDE\\Ssms.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.Net\\assembly\\GAC_MSIL\\System.Management.Automation\\v4.0_3.0.0.0__31bf3856ad364e35\\System.Management.Automation.dll",
+          "Description": "System.Management.Automation",
+          "OriginalFileName": "System.Management.Automation.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

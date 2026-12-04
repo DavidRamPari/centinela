@@ -1,0 +1,110 @@
+{
+  "rule": {
+    "id": "7a922f1b-2635-4d6c-91ef-af228b198ad3",
+    "title": "Invoke-Obfuscation COMPRESS OBFUSCATION - Security",
+    "level": "medium",
+    "status": "test",
+    "author": "Timur Zinniatullin, oscd.community",
+    "path": "windows/builtin/security/win_security_invoke_obfuscation_via_compress_services_security.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_invoke_obfuscation_via_compress_services_security.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows (evento de Security 4697) cuyo ServiceFileName contiene un comando de PowerShell que descomprime y ejecuta un payload embebido. Este patrón corresponde a la ofuscación COMPRESS de Invoke-Obfuscation y suele usarse para ejecutar código como SYSTEM.",
+      "what_it_detects": "Evento 4697 donde ServiceFileName contiene 'new-object', 'text.encoding]::ascii' y 'readtoend', además de 'system.io.compression.deflatestream' o 'system.io.streamreader'. Es el stub de descompresión en memoria que genera la opción COMPRESS de Invoke-Obfuscation.",
+      "why_it_matters": "Los atacantes ocultan PowerShell (T1059.001) con compresión y codificación (T1027, archivos o información ofuscados) para evadir detecciones basadas en cadenas. Un comando así en la ruta de un servicio suele indicar persistencia o movimiento lateral ejecutado como SYSTEM.",
+      "triage_steps": [
+        "Lea el ServiceFileName completo. Extraiga el blob base64 y decodifíquelo y descomprímalo offline en un sandbox para ver el script real.",
+        "Registre ServiceName, ServiceAccount, ServiceStartType y SubjectUserName/SubjectDomainName. Los nombres aleatorios y el inicio por demanda son comunes en herramientas de ejecución remota.",
+        "Valide si la cuenta debería instalar servicios en este equipo. Busque inicios de sesión 4624 tipo 3 desde IP remotas justo antes de la instalación.",
+        "En el mismo host, dentro de +/- 15 minutos, revise el evento 7045 de System, la creación de powershell.exe bajo services.exe en Sysmon y las conexiones de red de ese proceso.",
+        "Pivotee por el mismo usuario e IP de origen en otros equipos para encontrar instalaciones de servicios similares que indiquen movimiento lateral.",
+        "Revise las alertas previas de este host y esta cuenta, en especial las de acceso a credenciales u otras detecciones de Invoke-Obfuscation."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos, y el software legítimo rara vez incluye PowerShell comprimido en la ruta de un servicio.",
+        "Ejercicios autorizados de red team o pruebas de penetración con frameworks que generan este stub. Confírmelo con el alcance acordado."
+      ],
+      "response_steps": [
+        "Confirme que es malicioso decodificando el payload e identificando direcciones de C2 o acciones posteriores.",
+        "Si se confirma, aísle el endpoint y deshabilite o restablezca la cuenta que instaló el servicio.",
+        "Detenga y elimine el servicio malicioso después de preservar la evidencia (memoria, logs de eventos, clave de registro del servicio).",
+        "Busque el mismo patrón de ServiceFileName y los indicadores decodificados en todo el entorno, y bloquee los destinos de C2.",
+        "Restablezca las credenciales posiblemente expuestas, devuelva el equipo a un estado confiable y verifique que no quede persistencia."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el patrón sugiere con fuerza una ofuscación maliciosa, pero hay que decodificar el payload y validar el contexto antes de escalarlo a incidente."
+    },
+    "en": {
+      "summary": "A new Windows service was installed (Security event 4697), and its ServiceFileName holds a PowerShell command that decompresses and runs an embedded payload. This pattern matches Invoke-Obfuscation's COMPRESS obfuscation and is often used to run code as SYSTEM.",
+      "what_it_detects": "Event 4697 where ServiceFileName contains 'new-object', 'text.encoding]::ascii' and 'readtoend', plus either 'system.io.compression.deflatestream' or 'system.io.streamreader'. This is the decompress-in-memory stub Invoke-Obfuscation's COMPRESS option produces.",
+      "why_it_matters": "Attackers hide PowerShell (T1059.001) behind compression and encoding (T1027, Obfuscated Files or Information) to get past string-based detection. When the command sits in a service binary path, it usually means persistence or lateral movement that runs as SYSTEM.",
+      "triage_steps": [
+        "Read ServiceFileName in full. Extract the base64 blob, then decode and decompress it offline in a sandbox to reveal the real script.",
+        "Record ServiceName, ServiceAccount, ServiceStartType and SubjectUserName/SubjectDomainName. Random-looking service names and demand-start services are common with remote execution tools.",
+        "Check whether the subject account is expected to install services on this host. Look for logons (4624 type 3) from remote source IPs just before the install.",
+        "On the same host within +/- 15 minutes, look for System 7045, Sysmon process creation of powershell.exe under services.exe, and network connections from that process.",
+        "Pivot on the same user and source IP across other hosts to find similar service installs that would show lateral movement.",
+        "Review earlier alerts for this host and account, especially credential access or other Invoke-Obfuscation detections."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives, and legitimate software rarely embeds compressed PowerShell in a service path.",
+        "Authorized red team or penetration test activity that uses frameworks producing this stub. Confirm against the engagement scope."
+      ],
+      "response_steps": [
+        "Verify maliciousness by decoding the payload and identifying any C2 addresses or follow-on actions.",
+        "If confirmed, isolate the host and disable or reset the account that installed the service.",
+        "Stop and delete the malicious service after capturing evidence (memory, event logs, service registry key).",
+        "Hunt for the same ServiceFileName pattern and decoded indicators across the environment, then block any C2 destinations.",
+        "Reset credentials that may be exposed, return the host to a known-good state and confirm no persistence is left."
+      ],
+      "severity_rationale": "Medium fits because the pattern strongly suggests malicious obfuscation but still needs the payload decoded and the context checked before escalating to an incident."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with a COMPRESS-obfuscated PowerShell stub that uses StreamReader, DeflateStream, Text.Encoding ASCII and ReadToEnd",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "xKqTzPvb",
+          "ServiceFileName": "%COMSPEC% /b /c start /b /min powershell -nop -w hidden -c \"sv o (New-Object IO.MemoryStream(,[Convert]::FromBase64String('PLACEHOLDERBASE64=')));(New-Object System.IO.StreamReader(New-Object System.IO.Compression.DeflateStream($o,[IO.Compression.CompressionMode]::Decompress),[Text.Encoding]::ASCII)).ReadToEnd()|iex\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin service script that reads a config file with StreamReader and ReadToEnd but uses UTF8 encoding, not ASCII",
+        "event": {
+          "EventID": 4697,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "SubjectUserName": "svc_deploy",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "ConfigLoader",
+          "ServiceFileName": "powershell.exe -nop -c \"$r = New-Object System.IO.StreamReader('C:\\ProgramData\\App\\config.json',[Text.Encoding]::UTF8); $c = $r.ReadToEnd(); $r.Close()\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

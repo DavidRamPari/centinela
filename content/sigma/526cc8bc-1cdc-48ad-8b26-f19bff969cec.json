@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "526cc8bc-1cdc-48ad-8b26-f19bff969cec",
+    "title": "Removal Of Index Value to Hide Schedule Task - Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_delete/registry_delete_schtasks_hide_task_via_index_value_removal.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_delete/registry_delete_schtasks_hide_task_via_index_value_removal.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un evento de eliminación en el registro borró el valor Index (o una clave cuya ruta contiene Index) de una tarea programada dentro de la rama TaskCache\\Tree. Al quitar Index, la tarea desaparece de schtasks /query y del Programador de tareas, aunque puede seguir ejecutándose.",
+      "what_it_detects": "Eventos de eliminación en el registro cuyo TargetObject contiene tanto \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\ como 'Index'. Por lo general indica que se borró el valor Index de una tarea, una técnica conocida para ocultar tareas programadas.",
+      "why_it_matters": "Las tareas ocultas dan al atacante una persistencia que los administradores y las herramientas habituales no ven. La regla se asocia a ATT&CK T1685 (debilitamiento de defensas) porque afecta la forma en que los defensores consultan las tareas. Requiere acceso al registro con privilegios de SYSTEM.",
+      "triage_steps": [
+        "Revise TargetObject para obtener el nombre y la ruta de la tarea en TaskCache\\Tree. Confirme si se borró el valor Index o si solo el nombre de la tarea contiene 'Index'.",
+        "Revise Image y User. Busque reg.exe, powershell.exe o regedit.exe ejecutándose como SYSTEM, a menudo lanzados con herramientas tipo PsExec. Si es svchost.exe (servicio Schedule), es más probable que sea benigno.",
+        "Reconstruya el árbol del proceso que hizo el borrado: ParentImage, CommandLine y sesión de inicio en el mismo host, +/- 15 minutos.",
+        "Consulte los valores que quedan en la tarea (Id, SD) y la clave TaskCache\\Tasks\\{GUID} correspondiente. Revise la acción y el disparador del XML en C:\\Windows\\System32\\Tasks.",
+        "Busque la creación de la tarea (evento 4698 o eventos de registro de Sysmon) y ejecuciones del binario de su acción en el host.",
+        "Revise alertas previas del host y del usuario, incluidas las reglas relacionadas de borrado de SD, y busque el mismo nombre de tarea en otros equipos."
+      ],
+      "false_positives": [
+        "Eliminación legítima de tareas o desinstalación de software que borra los valores uno por uno antes de eliminar la clave.",
+        "Tareas cuyo nombre contiene 'Index', como las de mantenimiento del indexador de Windows Search, al eliminarse o actualizarse.",
+        "Scripts de limpieza administrativa o herramientas de reparación de Windows que reconstruyen TaskCache."
+      ],
+      "response_steps": [
+        "Confirme que la tarea oculta existe e identifique el binario o script de su acción, su hash y su disparador.",
+        "Si es maliciosa, aísle el endpoint y recolecte el XML, la exportación del registro y el payload antes de hacer cambios.",
+        "Elimine las claves Tree y Tasks de la tarea y el archivo XML. Luego borre el payload y cualquier otra persistencia relacionada.",
+        "Determine cómo el atacante obtuvo privilegios de SYSTEM y restablezca las credenciales afectadas. Después busque el mismo nombre de tarea en todo el entorno."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque borrar Index es una técnica de ocultamiento rara y deliberada, pero las eliminaciones benignas y los nombres de tareas con 'Index' también coinciden y deben revisarse."
+    },
+    "en": {
+      "summary": "A registry delete event removed the Index value (or a key whose path contains Index) under the TaskCache\\Tree branch for a scheduled task. Removing Index hides a task from schtasks /query and Task Scheduler while it may keep running.",
+      "what_it_detects": "Registry delete events where TargetObject contains both \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\ and 'Index'. That usually means a task's Index value was deleted, which is a known way to hide a scheduled task.",
+      "why_it_matters": "Hidden scheduled tasks give attackers persistence that administrators and normal tools miss. The rule maps to ATT&CK T1685 (defense impairment) because the change targets how defenders list tasks. It requires SYSTEM-level registry access.",
+      "triage_steps": [
+        "Read TargetObject to get the task name and path under TaskCache\\Tree. Check whether the deleted item is the Index value or just a task name that contains 'Index'.",
+        "Check Image and User. Look for reg.exe, powershell.exe or regedit.exe running as SYSTEM, often started by PsExec-style tools. svchost.exe (Schedule service) is more likely to be benign.",
+        "Get the process tree for the process that made the deletion: ParentImage, CommandLine and logon session on the same host within +/- 15 minutes.",
+        "Look at the remaining values for that task (Id, SD) and the matching TaskCache\\Tasks\\{GUID} key. Find the task XML in C:\\Windows\\System32\\Tasks and review its action and trigger.",
+        "Look for task creation (Event 4698, Sysmon registry set events) and executions of the task's action binary on the same host.",
+        "Look for earlier alerts on the host and user, including the related SD-removal rules, and check other hosts for the same task name."
+      ],
+      "false_positives": [
+        "Legitimate task deletion or software uninstall that removes values one by one before deleting the key.",
+        "Tasks whose name contains 'Index', such as Windows Search indexer maintenance tasks, being removed or updated.",
+        "Admin cleanup scripts or Windows repair tools that rebuild the TaskCache."
+      ],
+      "response_steps": [
+        "Confirm the hidden task exists and identify its action binary or script, its hash and its trigger.",
+        "If it is malicious, isolate the host and collect the task XML, registry export and payload before you change anything.",
+        "Delete the hidden task's Tree and Tasks keys and the XML file, then remove the payload and any related persistence.",
+        "Find out how the attacker got SYSTEM access and reset the affected credentials. Then hunt for the same task name across the environment."
+      ],
+      "severity_rationale": "Medium fits because Index deletion is a rare, deliberate hiding technique, but benign task removals and task names containing 'Index' can also match and need checking."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe running as SYSTEM deletes the Index value of a task named UpdateCheck to hide it.",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\UpdateCheck\\Index",
+          "ProcessId": 6120
+        }
+      },
+      {
+        "description": "PowerShell running as SYSTEM deletes the Index value of a task stored in a subfolder.",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "Computer": "SRV-FILE-02",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\Microsoft\\Windows\\Maintenance\\SyncHelper\\Index",
+          "ProcessId": 4388
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The Schedule service deletes a task's Tree key during a normal uninstall; no Index appears in the path.",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteKey",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\ContosoUpdaterTask",
+          "ProcessId": 1520
+        }
+      },
+      {
+        "description": "An Index value is deleted outside the TaskCache\\Tree branch, under an application's own key.",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Contoso\\app.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKCU\\SOFTWARE\\Contoso\\RecentFiles\\Index",
+          "ProcessId": 7012
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

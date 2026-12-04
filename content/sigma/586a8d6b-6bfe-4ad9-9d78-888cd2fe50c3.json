@@ -1,0 +1,140 @@
+{
+  "rule": {
+    "id": "586a8d6b-6bfe-4ad9-9d78-888cd2fe50c3",
+    "title": "Remote Service Activity via SVCCTL Named Pipe",
+    "level": "medium",
+    "status": "test",
+    "author": "Samir Bousseaden",
+    "path": "windows/builtin/security/win_security_svcctl_remote_service.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_svcctl_remote_service.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un cliente remoto abrió con permiso de escritura el named pipe svcctl a través del recurso compartido IPC$. Así llegan las solicitudes de control de servicios a un equipo por SMB, y esto suele ocurrir antes de crear o iniciar un servicio remoto.",
+      "what_it_detects": "Evento de seguridad 5145 (acceso detallado a recurso compartido) con ShareName igual a \\\\*\\IPC$, RelativeTargetName igual a svcctl y AccessList que contiene WriteData. La regla requiere la política 'Audit Detailed File Share' habilitada.",
+      "why_it_matters": "El acceso remoto al Service Control Manager permite a un usuario autenticado crear, modificar o iniciar servicios en el equipo destino. Herramientas como PsExec e Impacket psexec/smbexec lo usan para movimiento lateral y persistencia (ATT&CK T1021.002, SMB/Windows Admin Shares).",
+      "triage_steps": [
+        "Identifique al origen con SubjectUserName, SubjectDomainName, IpAddress e IpPort. Confirme si esa cuenta y ese equipo suelen administrar el destino.",
+        "Resuelva IpAddress a un nombre de equipo y determine si es un servidor de salto, de SCCM o de monitoreo, o una estación de trabajo común.",
+        "En el destino, busque el evento 4624 (tipo de logon 3) desde la misma IP y cuenta en +/- 15 minutos. Anote el paquete de autenticación y el logon ID.",
+        "Busque creación o cambios de servicios en +/- 15 minutos: 7045 de System, 4697 de Security y cambios de estado 7036. Revise el nombre del servicio y su ImagePath.",
+        "Revise la creación de procesos (4688 o Sysmon 1) hijos de services.exe, como cmd.exe, powershell.exe, ejecutables con nombre aleatorio o %COMSPEC% /Q /c con redirección de salida.",
+        "Busque eventos 5145 de la misma IP sobre ADMIN$ o C$ que escriban ejecutables, lo que indica que se preparó un payload al estilo PsExec.",
+        "Consulte alertas previas de la misma cuenta e IP de origen, y verifique si el origen se conectó de la misma forma a otros equipos."
+      ],
+      "false_positives": [
+        "Administradores que gestionan servicios de forma remota con sc.exe \\\\equipo, services.msc o PowerShell Get-Service -ComputerName.",
+        "Herramientas de despliegue y gestión, como SCCM o PDQ, o el uso legítimo de PsExec por parte de TI.",
+        "Escáneres de vulnerabilidades y agentes de monitoreo con credenciales que consultan o inician servicios."
+      ],
+      "response_steps": [
+        "Verifique con el responsable de la cuenta o con el registro de cambios si la actividad remota sobre servicios estaba autorizada.",
+        "Si no estaba autorizada, aísle el equipo de origen y el de destino. Deshabilite o restablezca la cuenta usada y revoque sus sesiones activas.",
+        "Elimine el servicio malicioso solo después de documentar su nombre, su ImagePath y el hash del binario. Conserve el binario para análisis.",
+        "Busque la misma IP, cuenta y nombre de servicio en otros equipos. Luego restaure los sistemas afectados y limite el acceso remoto al SCM a los equipos de administración."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque el control remoto de servicios es una tarea administrativa común, pero también es una técnica clave de movimiento lateral que debe revisarse pronto según el contexto."
+    },
+    "en": {
+      "summary": "A remote client opened the svcctl named pipe over the IPC$ share with write access. This is how service control requests reach a host over SMB, and it often comes before a remote service is created or started.",
+      "what_it_detects": "Security event 5145 (detailed file share access) where ShareName is \\\\*\\IPC$, RelativeTargetName is svcctl and AccessList contains WriteData. The rule needs the 'Audit Detailed File Share' policy enabled.",
+      "why_it_matters": "Remote Service Control Manager access lets an authenticated user create, change or start services on the target. Tools such as PsExec and Impacket psexec/smbexec use it for lateral movement and persistence (ATT&CK T1021.002, SMB/Windows Admin Shares).",
+      "triage_steps": [
+        "Identify the caller from SubjectUserName, SubjectDomainName, IpAddress and IpPort. Check whether the account and source host normally administer this target.",
+        "Resolve IpAddress to a host and check whether it is an admin jump server, SCCM or monitoring server, or an ordinary workstation.",
+        "On the target, look for logon event 4624 (logon type 3) from the same IP and account within +/- 15 minutes. Note the authentication package and the logon ID.",
+        "Look for service creation or changes within +/- 15 minutes: System 7045, Security 4697 and 7036 service state changes. Review the service name and ImagePath.",
+        "Check process creation (4688 or Sysmon 1) for children of services.exe, such as cmd.exe, powershell.exe, random-named executables or %COMSPEC% /Q /c with output redirection.",
+        "Look for 5145 events for the same IP on ADMIN$ or C$ that write executables, which points to PsExec-style payload staging.",
+        "Check earlier alerts for the same account and source IP, and whether the source connected to other hosts the same way."
+      ],
+      "false_positives": [
+        "Administrators managing services remotely with sc.exe \\\\host, services.msc or PowerShell Get-Service -ComputerName.",
+        "Software deployment and management tools such as SCCM, PDQ or legitimate PsExec use by IT.",
+        "Vulnerability scanners and monitoring agents that query or start services with credentials."
+      ],
+      "response_steps": [
+        "Verify with the account owner or change records whether the remote service activity was authorized.",
+        "If it was not authorized, isolate the source host and the target. Disable or reset the account used and revoke its active sessions.",
+        "Remove any malicious service only after you have documented its name, ImagePath and binary hash. Collect the binary for analysis.",
+        "Hunt for the same source IP, account and service name across other hosts. Then restore the affected systems and limit remote SCM access to admin hosts."
+      ],
+      "severity_rationale": "Medium fits because remote service control is a common admin task, but it is also a key lateral movement method that needs prompt checking for context."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Remote client opens svcctl over IPC$ with write access, as PsExec or Impacket does before creating a service",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "File",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "svcctl",
+          "AccessMask": "0x12019f",
+          "AccessList": "ReadData (or ListDirectory) WriteData (or AddFile) AppendData (or AddSubdirectory or CreatePipeInstance) ReadEA WriteEA ReadAttributes WriteAttributes READ_CONTROL SYNCHRONIZE"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Access to a different named pipe (srvsvc) over IPC$, such as share enumeration, which does not match RelativeTargetName",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "mgomez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x4B1C09",
+          "ObjectType": "File",
+          "IpAddress": "198.51.100.20",
+          "IpPort": "51344",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "srvsvc",
+          "AccessMask": "0x12019f",
+          "AccessList": "ReadData (or ListDirectory) WriteData (or AddFile) AppendData (or AddSubdirectory or CreatePipeInstance) ReadEA WriteEA ReadAttributes WriteAttributes READ_CONTROL SYNCHRONIZE"
+        }
+      },
+      {
+        "description": "svcctl pipe accessed with read-only rights, so the AccessList lacks WriteData",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "svc-monitor",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5D2E10",
+          "ObjectType": "File",
+          "IpAddress": "203.0.113.10",
+          "IpPort": "49822",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "svcctl",
+          "AccessMask": "0x120089",
+          "AccessList": "ReadData (or ListDirectory) ReadEA ReadAttributes READ_CONTROL SYNCHRONIZE"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

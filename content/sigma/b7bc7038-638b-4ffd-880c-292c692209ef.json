@@ -1,0 +1,119 @@
+{
+  "rule": {
+    "id": "b7bc7038-638b-4ffd-880c-292c692209ef",
+    "title": "Certificate Request Export to Exchange Webserver",
+    "level": "critical",
+    "status": "test",
+    "author": "Max Altgelt (Nextron Systems)",
+    "path": "windows/builtin/msexchange/win_exchange_proxyshell_certificate_generation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/msexchange/win_exchange_proxyshell_certificate_generation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1505.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un servidor Exchange registró New-ExchangeCertificate generando una solicitud de certificado (CSR) codificada en binario y escrita en una ruta web, un recurso administrativo o un archivo .aspx. Es una técnica conocida para colocar un webshell tras explotación tipo ProxyShell.",
+      "what_it_detects": "Eventos del log MSExchange Management que contienen New-ExchangeCertificate con -GenerateRequest, -BinaryEncoded y -RequestFile, cuando el archivo apunta a \\\\localhost\\C$, \\\\127.0.0.1\\C$, C:\\inetpub o un nombre terminado en .aspx.",
+      "why_it_matters": "Los atacantes abusan de cmdlets de Exchange para escribir contenido controlado en carpetas de IIS y crear un webshell (ATT&CK T1505.003, Web Shell), logrando ejecución remota persistente en el servidor de correo.",
+      "triage_steps": [
+        "Leer el mensaje completo: anotar la ruta de -RequestFile, el nombre del archivo, SubjectName/DomainName y el usuario o identidad que ejecutó el cmdlet.",
+        "Verificar si el archivo existe en esa ruta; recolectarlo con su hash, marcas de tiempo y contenido antes de cualquier cambio.",
+        "Revisar los logs de IIS buscando solicitudes a ese archivo o directorio, con IP de origen, user agent y códigos de respuesta.",
+        "En el mismo host, +/- 15 minutos, buscar otros cmdlets como New-MailboxExportRequest, New-ManagementRoleAssignment o Set-OabVirtualDirectory.",
+        "Inspeccionar procesos hijos de w3wp.exe (app pools de MSExchange): cmd.exe, powershell.exe o comandos de reconocimiento.",
+        "Buscar alertas previas del servidor y de las mismas IP de origen, incluidas solicitudes a Autodiscover o /mapi/ con query strings inusuales."
+      ],
+      "false_positives": [
+        "Improbable según la regla. Que un administrador guarde un CSR en C:\\inetpub o vía recurso administrativo de localhost es irregular; confirmar con registros de cambios antes de descartar."
+      ],
+      "response_steps": [
+        "Tratar como probable compromiso: aislar el servidor Exchange de internet o restringir OWA/ECP, preservando la evidencia.",
+        "Adquirir memoria, el archivo escrito y los logs de IIS y Exchange antes de eliminar nada.",
+        "Tras confirmar contenido malicioso, eliminar el webshell y buscar otros archivos .aspx en carpetas de IIS y FrontEnd de Exchange.",
+        "Revisar y revocar asignaciones de roles, exportaciones de buzones y cuentas creadas; restablecer credenciales usadas en el servidor.",
+        "Aplicar las actualizaciones de seguridad vigentes de Exchange y monitorear la recreación de archivos web."
+      ],
+      "severity_rationale": "Crítica es adecuada porque la actividad casi no tiene uso legítimo e indica probable despliegue de webshell en un Exchange expuesto a internet."
+    },
+    "en": {
+      "summary": "An Exchange server logged New-ExchangeCertificate generating a binary-encoded certificate request (CSR) written to a web-reachable path, an admin share or a .aspx file. This is a known way to drop a webshell after ProxyShell-style exploitation.",
+      "what_it_detects": "MSExchange Management log entries containing New-ExchangeCertificate with -GenerateRequest, -BinaryEncoded and -RequestFile, where the request file points to \\\\localhost\\C$, \\\\127.0.0.1\\C$, C:\\inetpub or a name ending in .aspx.",
+      "why_it_matters": "Attackers abuse Exchange cmdlets to write attacker-controlled content into IIS folders, creating a server-side webshell (ATT&CK T1505.003, Server Software Component: Web Shell) for persistent remote code execution on the mail server.",
+      "triage_steps": [
+        "Read the full log message: note the -RequestFile path, file name, SubjectName/DomainName values and the executing user or identity.",
+        "Check whether the file still exists at that path; collect it with its hash, timestamps and content before anything changes.",
+        "Review IIS logs for requests to that file name or directory, noting source IPs, user agents and response codes.",
+        "On the same host within +/- 15 minutes, look for other Exchange cmdlets such as New-MailboxExportRequest, New-ManagementRoleAssignment or Set-OabVirtualDirectory.",
+        "Inspect processes spawned by w3wp.exe (MSExchange app pools) for cmd.exe, powershell.exe or discovery commands.",
+        "Search earlier alerts for this server and the same source IPs, including Autodiscover or /mapi/ requests with unusual query strings."
+      ],
+      "false_positives": [
+        "Unlikely per the rule. An administrator saving a CSR directly under C:\\inetpub or via a localhost admin share is irregular; confirm with change records before dismissing."
+      ],
+      "response_steps": [
+        "Treat as a likely compromise: isolate the Exchange server from the internet or restrict OWA/ECP access while preserving evidence.",
+        "Acquire memory, the written file, IIS and Exchange logs before removal.",
+        "After confirming malicious content, remove the webshell and hunt for additional .aspx files in IIS and Exchange FrontEnd folders.",
+        "Review and revoke rogue role assignments, mailbox exports and created accounts; reset credentials used on the server.",
+        "Apply current Exchange security updates and monitor for re-creation of web files."
+      ],
+      "severity_rationale": "Critical fits because the activity has almost no legitimate use and indicates likely webshell deployment on an internet-facing Exchange server."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "CSR written as .aspx under the OWA auth folder through the \\\\localhost\\C$ admin share",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet: New-ExchangeCertificate Parameters: -GenerateRequest \"True\" -BinaryEncoded \"True\" -SubjectName \"CN=mail.example.com\" -RequestFile \"\\\\localhost\\C$\\Program Files\\Microsoft\\Exchange Server\\V15\\FrontEnd\\HttpProxy\\owa\\auth\\errorpage2.aspx\" User: ANDES\\svc-exch-adm"
+        }
+      },
+      {
+        "description": "CSR written into C:\\inetpub aspnet_client folder with .aspx suffix",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-02.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet: New-ExchangeCertificate Parameters: -GenerateRequest \"True\" -BinaryEncoded \"True\" -DomainName \"mail.example.org\" -RequestFile \"C:\\inetpub\\wwwroot\\aspnet_client\\status.aspx\" User: ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate CSR generation saved to a local certificates folder with .req extension",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet: New-ExchangeCertificate Parameters: -GenerateRequest \"True\" -BinaryEncoded \"True\" -SubjectName \"CN=mail.example.com\" -RequestFile \"D:\\Certs\\mail-2024.req\" User: ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Certificate import from an inetpub path without request generation (export keyword set not satisfied)",
+        "event": {
+          "EventID": 1,
+          "Provider_Name": "MSExchange CmdletLogs",
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-02.andes.example.com",
+          "message": "Cmdlet suceeded. Cmdlet: Import-ExchangeCertificate Parameters: -FileName \"C:\\inetpub\\certs\\mail.pfx\" User: ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

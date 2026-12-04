@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "c74d7efc-8826-45d9-b8bb-f04fac9e4eff",
+    "title": "Run Once Task Configuration in Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Avneet Singh @v3t0_, oscd.community",
+    "path": "windows/registry/registry_event/registry_event_runonce_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_runonce_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor StubPath en una clave de Active Setup Installed Components. El comando de ese valor se ejecuta cuando un usuario inicia sesión y también puede lanzarse con runonce.exe /AlternateShellStartup.",
+      "what_it_detects": "Eventos de registro donde TargetObject contiene '\\Microsoft\\Active Setup\\Installed Components' y termina en '\\StubPath'. Se excluyen los valores conocidos de Chrome (chrmstp.exe) y Edge (setup.exe) con --configure-user-settings en Details.",
+      "why_it_matters": "Los comandos StubPath de Active Setup se ejecutan en el contexto de cada usuario al iniciar sesión, por lo que los atacantes los usan para persistencia y para ejecutar payloads mediante el binario firmado runonce.exe (LOLBAS). Corresponde a ATT&CK T1112, Modify Registry.",
+      "triage_steps": [
+        "Lea Details: identifique el ejecutable, script, llamada a rundll32/regsvr32 o comando codificado, y verifique si la ruta es escribible por usuarios (Users, ProgramData, Temp, AppData).",
+        "Revise Image (el proceso que escribe) y su padre: se espera un instalador, msiexec o un agente de gestión; cmd, powershell, reg.exe o un binario sin firma son sospechosos.",
+        "Examine el GUID del componente en TargetObject: compare su nombre y Version con software conocido y busque el mismo GUID en otros hosts.",
+        "Obtenga el hash del archivo referenciado en Details y revise firma, fecha de creación y reputación.",
+        "En el mismo host, +/- 15 minutos, revise creación de procesos, escritura de archivos y conexiones de red, incluida cualquier ejecución de runonce.exe /AlternateShellStartup.",
+        "Revise el usuario asociado al cambio y alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Instaladores o actualizaciones legítimas que registran tareas de configuración por usuario (navegadores, Office, componentes de runtime).",
+        "Herramientas corporativas de despliegue (SCCM, Intune, scripts de GPO) que configuran Active Setup para perfiles de usuario.",
+        "Versiones de Chrome o Edge cuyo valor de Details difiere levemente de los patrones filtrados."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o los registros de cambios si la instalación estaba autorizada.",
+        "Si es malicioso, aísle el endpoint y documente la clave, el valor y el archivo referenciado antes de hacer cambios.",
+        "Elimine la clave maliciosa de Installed Components y el payload, y revise el estado de Active Setup en HKCU de los usuarios que ya lo ejecutaron.",
+        "Busque el mismo StubPath, GUID o hash en toda la flota; restablezca credenciales si el payload se ejecutó en contexto de usuario."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque los instaladores legítimos escriben StubPath con frecuencia, pero un valor inesperado ofrece persistencia confiable al inicio de sesión y requiere revisión."
+    },
+    "en": {
+      "summary": "A process wrote a StubPath value under an Active Setup Installed Components key. The command in that value runs when a user logs on and can also be started with runonce.exe /AlternateShellStartup.",
+      "what_it_detects": "Registry events where TargetObject contains '\\Microsoft\\Active Setup\\Installed Components' and ends with '\\StubPath'. Known Chrome (chrmstp.exe) and Edge (setup.exe) --configure-user-settings values in Details are excluded.",
+      "why_it_matters": "Active Setup StubPath commands run in each user's context at logon, so attackers use them for persistence and to run payloads through the signed runonce.exe binary (LOLBAS). It maps to ATT&CK T1112, Modify Registry.",
+      "triage_steps": [
+        "Read Details: identify the executable, script, rundll32/regsvr32 call or encoded command, and check whether its path is user-writable (Users, ProgramData, Temp, AppData).",
+        "Check Image (the writing process) and its parent: an installer, msiexec or software management agent is expected; cmd, powershell, reg.exe or an unsigned binary is suspicious.",
+        "Inspect the component GUID in TargetObject: compare its default name and Version values with known software, and look for the same GUID on other hosts.",
+        "Hash the file referenced in Details and check its signature, creation time and reputation.",
+        "On the same host within +/- 15 minutes, review process creation, file writes and network connections, including any runonce.exe /AlternateShellStartup execution.",
+        "Review the user behind the change and earlier alerts for that host and user."
+      ],
+      "false_positives": [
+        "Legitimate software installers or updates registering per-user setup tasks (browsers, Office, runtime components).",
+        "Enterprise deployment tools (SCCM, Intune, GPO scripts) setting Active Setup for user profile configuration.",
+        "Chrome or Edge versions whose Details string differs slightly from the filtered patterns."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or change records whether the software install was authorized.",
+        "If malicious, isolate the endpoint and record the key, value and referenced file before making changes.",
+        "Remove the malicious Installed Components key and payload, and check HKCU Active Setup state for users who already ran it.",
+        "Hunt for the same StubPath, GUID or hash across the fleet; reset credentials if the payload ran in a user context."
+      ],
+      "severity_rationale": "Medium fits because legitimate installers often write StubPath, but an unexpected value gives reliable logon persistence and needs a review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in ProgramData registered as Active Setup StubPath by reg.exe",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Active Setup\\Installed Components\\{8A3F1C2B-55D1-4E7A-9B0C-1D2E3F4A5B6C}\\StubPath",
+          "Details": "C:\\ProgramData\\svcupd\\updater.exe /silent"
+        }
+      },
+      {
+        "description": "rundll32 payload set via PowerShell in the WOW6432Node Active Setup key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Active Setup\\Installed Components\\{11111111-2222-3333-4444-555555555555}\\StubPath",
+          "Details": "rundll32.exe C:\\Users\\Public\\libcfg.dll,Start"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Chrome system-level installer StubPath excluded by the Chrome filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\120.0.6099.110\\Installer\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Active Setup\\Installed Components\\{8A69D345-D564-463c-AFF1-A69D9E530F96}\\StubPath",
+          "Details": "\"C:\\Program Files\\Google\\Chrome\\Application\\120.0.6099.110\\Installer\\chrmstp.exe\" --configure-user-settings --verbose-logging --system-level"
+        }
+      },
+      {
+        "description": "Write to the Version value of an Active Setup component, not StubPath",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Active Setup\\Installed Components\\{8A3F1C2B-55D1-4E7A-9B0C-1D2E3F4A5B6C}\\Version",
+          "Details": "1,0,0,0"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "rule": {
+    "id": "910ab938-668b-401b-b08c-b596e80fdca5",
+    "title": "Transferring Files with Credential Data via Network Shares",
+    "level": "medium",
+    "status": "test",
+    "author": "Teymur Kheirkhabarov, oscd.community",
+    "path": "windows/builtin/security/win_security_transf_files_with_cred_data_via_network_shares.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_transf_files_with_cred_data_via_network_shares.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001",
+      "T1003.002",
+      "T1003.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se accedió por un recurso compartido de red a un archivo cuyo nombre coincide con almacenes o volcados de credenciales conocidos (SAM, SECURITY, SYSTEM, ntds.dit, volcados de LSASS, minidumps, hiberfil, mimidrv). Suele indicar que se están copiando credenciales de un equipo de forma remota.",
+      "what_it_detects": "Evento de seguridad 5145 de Windows (acceso detallado a recurso compartido) donde RelativeTargetName contiene \\mimidrv, \\lsass, \\windows\\minidump\\, \\hiberfil o \\sqldmpr, o es exactamente la ruta de ntds.dit o de las colmenas SAM, SECURITY o SYSTEM.",
+      "why_it_matters": "Los atacantes vuelcan la memoria de LSASS, las colmenas del registro o la base de AD (ATT&CK T1003.001/.002/.003) y las extraen por SMB, a menudo mediante C$ o ADMIN$. Permiten cracking offline, pass-the-hash y compromiso total del dominio.",
+      "triage_steps": [
+        "Revise RelativeTargetName, ShareName, AccessMask, SubjectUserName, SubjectDomainName e IpAddress; determine si fue lectura (exfiltración) o escritura (preparación).",
+        "Identifique el equipo de origen por IpAddress y valide si ese usuario y equipo administran normalmente el destino.",
+        "En el equipo destino, busque +/- 15 minutos la creación del archivo: reg save, ntdsutil, vssadmin o shadow copies, procdump, comsvcs.dll MiniDump o rundll32.",
+        "Verifique eventos 4624 tipo 3 y 4672 del mismo usuario e IP alrededor de la hora de la alerta.",
+        "En el equipo de origen, busque el archivo recibido y herramientas como mimikatz, secretsdump o procesos de impacket.",
+        "Revise alertas previas del mismo usuario, IP de origen y equipo destino, en especial movimiento lateral o creación remota de servicios."
+      ],
+      "false_positives": [
+        "Administradores que copian SAM/SYSTEM o ntds.dit para respaldo, recuperación o migración documentados.",
+        "Personal de soporte que recopila volcados de LSASS o minidumps para diagnóstico con ticket asociado.",
+        "Herramientas de respaldo o forenses que leen estas rutas por recursos administrativos desde servidores conocidos."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta y los registros de cambios si la transferencia estaba autorizada.",
+        "Si no lo estaba, aísle los equipos de origen y destino y deshabilite o restablezca la cuenta involucrada.",
+        "Considere comprometidas las credenciales expuestas: restablezca contraseñas locales y de dominio; si fue ntds.dit, rote krbtgt dos veces y las cuentas privilegiadas.",
+        "Tras preservar evidencia, elimine los volcados y herramientas del atacante y busque reutilización de las credenciales robadas."
+      ],
+      "severity_rationale": "Nivel medio porque los nombres de archivo apuntan claramente a robo de credenciales, aunque tareas legítimas de administración o respaldo generan el mismo acceso."
+    },
+    "en": {
+      "summary": "A file whose name matches well-known credential stores or dumps (SAM, SECURITY, SYSTEM hives, ntds.dit, LSASS dumps, minidumps, hiberfil, mimidrv) was accessed through a network share. This often means credential material is being copied off a host remotely.",
+      "what_it_detects": "Windows Security event 5145 (detailed file share access) where RelativeTargetName contains \\mimidrv, \\lsass, \\windows\\minidump\\, \\hiberfil or \\sqldmpr, or exactly equals the ntds.dit, SAM, SECURITY or SYSTEM hive paths.",
+      "why_it_matters": "Attackers dump LSASS memory, registry hives or the AD database (ATT&CK T1003.001/.002/.003) and pull them over SMB, often via admin shares like C$ or ADMIN$. These files enable offline password cracking, pass-the-hash and full domain compromise.",
+      "triage_steps": [
+        "Read RelativeTargetName, ShareName, AccessMask, SubjectUserName, SubjectDomainName and IpAddress; note whether access was read (exfiltration) or write (staging).",
+        "Identify the source host from IpAddress and check whether that user and host normally perform administration on the target.",
+        "On the target host, search +/- 15 minutes for creation of the file: reg save, ntdsutil, vssadmin/shadow copies, procdump, comsvcs.dll MiniDump or rundll32.",
+        "Check event 4624 logon type 3 for the same user and IP, and any 4672 special privileges, around the alert time.",
+        "On the source host, look for the file arriving locally and for tools like mimikatz, secretsdump or impacket processes.",
+        "Review earlier alerts for the same user, source IP and target host, especially lateral movement or remote service creation."
+      ],
+      "false_positives": [
+        "Administrators copying SAM/SYSTEM hives or ntds.dit for documented backup, recovery or migration tasks.",
+        "Support staff collecting LSASS or minidump crash dumps for troubleshooting with a ticket.",
+        "Backup or forensic tools reading these paths over admin shares from known servers."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and change records whether the transfer was authorized.",
+        "If unauthorized, isolate the source and target hosts and disable or reset the involved account.",
+        "Assume exposed credentials are compromised: reset affected local and domain passwords; for ntds.dit, rotate krbtgt twice and privileged accounts.",
+        "Remove dump files and attacker tools after preserving evidence, and hunt for reuse of stolen credentials."
+      ],
+      "severity_rationale": "Medium fits because the filenames strongly suggest credential theft, but legitimate admin and backup work can produce the same share access."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "SAM hive read over the C$ admin share from a workstation",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Windows\\System32\\config\\SAM",
+          "ObjectType": "File",
+          "AccessMask": "0x120089"
+        }
+      },
+      {
+        "description": "LSASS dump file staged in a public folder and accessed via ADMIN share",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.23",
+          "IpPort": "49833",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Users\\Public\\lsass.dmp",
+          "ObjectType": "File",
+          "AccessMask": "0x120089"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Ordinary file read over the C$ share, not a credential file",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50140",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Windows\\System32\\drivers\\etc\\hosts",
+          "ObjectType": "File",
+          "AccessMask": "0x120089"
+        }
+      },
+      {
+        "description": "SAM.LOG1 transaction log name does not equal the exact SAM path and contains no listed substring",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.10",
+          "IpPort": "51010",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Windows\\System32\\config\\SAM.LOG1",
+          "ObjectType": "File",
+          "AccessMask": "0x120089"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

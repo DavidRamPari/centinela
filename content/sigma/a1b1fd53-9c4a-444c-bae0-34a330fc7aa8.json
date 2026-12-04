@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "a1b1fd53-9c4a-444c-bae0-34a330fc7aa8",
+    "title": "Potential Persistence Via DLLPathOverride",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_natural_language.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_natural_language.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor de sobrescritura de stemmer o word breaker (StemmerDLLPathOverride, WBDLLPathOverride, StemmerClass o WBreakerClass) en la clave ContentIndex Language de Windows Search. Esto puede hacer que SearchIndexer.exe cargue una DLL controlada por el atacante.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\SYSTEM\\CurrentControlSet\\Control\\ContentIndex\\Language\\ y uno de los valores \\StemmerDLLPathOverride, \\WBDLLPathOverride, \\StemmerClass o \\WBreakerClass, en cualquier subclave de idioma (por ejemplo English_US o Neutral).",
+      "why_it_matters": "Es un método de persistencia poco conocido (Hexacorn, 'Beyond good ol' Run key' parte 98). El indexador de Windows Search carga la DLL o clase COM indicada, por lo que el código del atacante se ejecuta dentro de un servicio confiable con privilegios SYSTEM.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote la subclave de idioma, el nombre del valor y la ruta de DLL o CLSID escrito.",
+        "Identifique el proceso que escribió (Image) y el usuario; verifique si es un instalador, msiexec o una herramienta inesperada como reg.exe, powershell.exe o un binario desconocido.",
+        "Si es una ruta de DLL, obtenga el archivo: hash, firma, fecha de creación y ubicación (rutas escribibles por usuarios como Temp o ProgramData son sospechosas).",
+        "Si es un CLSID, resuelva HKLM\\SOFTWARE\\Classes\\CLSID\\{id}\\InProcServer32 y revise la DLL a la que apunta.",
+        "Busque eventos de carga de imagen donde SearchIndexer.exe cargue esa DLL y sus conexiones de red posteriores.",
+        "Pivotee en el mismo host +/- 15 minutos: creación de procesos, escritura de archivos y otra persistencia en registro; revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "Instalación legítima de paquetes de idioma o componentes lingüísticos de terceros que registran stemmers o word breakers propios.",
+        "Actualizaciones de Windows o reparaciones de Windows Search que reescriben StemmerClass o WBreakerClass con componentes firmados por Microsoft."
+      ],
+      "response_steps": [
+        "Confirme si la DLL o el CLSID es legítimo, firmado por un proveedor confiable y asociado a una instalación conocida.",
+        "Si es malicioso, aísle el host y preserve la DLL, una exportación de la clave y la memoria de SearchIndexer.exe.",
+        "Tras respaldar la clave, restaure el valor original o elimine la sobrescritura, retire la DLL y reinicie el servicio Windows Search.",
+        "Busque el mismo hash y valores de registro en toda la flota; restablezca las credenciales del usuario que escribió el valor."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los cambios legítimos en estos valores son raros y el éxito otorga ejecución persistente en un servicio SYSTEM."
+    },
+    "en": {
+      "summary": "A process wrote a stemmer or word-breaker override value (StemmerDLLPathOverride, WBDLLPathOverride, StemmerClass or WBreakerClass) under the Windows Search ContentIndex Language key. This can make SearchIndexer.exe load an attacker-controlled DLL.",
+      "what_it_detects": "Registry set events where TargetObject contains \\SYSTEM\\CurrentControlSet\\Control\\ContentIndex\\Language\\ plus one of the values \\StemmerDLLPathOverride, \\WBDLLPathOverride, \\StemmerClass or \\WBreakerClass, for any language subkey (for example English_US or Neutral).",
+      "why_it_matters": "This is a little-known persistence method (Hexacorn, 'Beyond good ol' Run key' part 98). The Windows Search indexer loads the referenced DLL or COM class, so attacker code runs inside a trusted SYSTEM service.",
+      "triage_steps": [
+        "Read TargetObject and Details: note the language subkey, the value name and the DLL path or CLSID that was written.",
+        "Identify the writing process (Image) and user; check whether it is an installer, msiexec, or an unexpected tool such as reg.exe, powershell.exe or an unknown binary.",
+        "For a DLL path, collect the file: hash, signature, creation time, location (user-writable paths like Temp or ProgramData are suspicious).",
+        "For a CLSID, resolve HKLM\\SOFTWARE\\Classes\\CLSID\\{id}\\InProcServer32 and check the DLL it points to.",
+        "Check image load events for SearchIndexer.exe loading that DLL, and its network connections afterward.",
+        "Pivot on the same host +/- 15 minutes for process creation, file writes and other registry persistence; check earlier alerts for the host and user."
+      ],
+      "false_positives": [
+        "Installation of legitimate language packs or third-party linguistic components that register custom stemmers or word breakers.",
+        "Windows updates or Windows Search repairs rewriting default StemmerClass or WBreakerClass values with Microsoft-signed components."
+      ],
+      "response_steps": [
+        "Confirm whether the DLL or CLSID is legitimate and signed by a trusted vendor tied to a known install.",
+        "If malicious, isolate the host and preserve the DLL, registry export and memory of SearchIndexer.exe.",
+        "Restore the original value or delete the override after backing up the key, remove the DLL, and restart the Windows Search service.",
+        "Hunt for the same DLL hash and registry values across the fleet; reset credentials of the user who wrote the value."
+      ],
+      "severity_rationale": "High fits because legitimate changes to these values are rare and success gives persistent code execution in a SYSTEM service."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets WBDLLPathOverride for English_US to a DLL in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\ContentIndex\\Language\\English_US\\WBDLLPathOverride",
+          "Details": "C:\\ProgramData\\lang\\wbhelper.dll"
+        }
+      },
+      {
+        "description": "PowerShell sets StemmerClass under Neutral to a custom CLSID",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\ContentIndex\\Language\\Neutral\\StemmerClass",
+          "Details": "{11111111-2222-3333-4444-555555555555}"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Write to the Language key but a different value (Locale), not an override value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\SearchIndexer.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\ContentIndex\\Language\\English_US\\Locale",
+          "Details": "DWORD (0x00000409)"
+        }
+      },
+      {
+        "description": "WBreakerClass-like value outside the ContentIndex Language path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleApp\\setup.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\ExampleApp\\Search\\WBreakerClass",
+          "Details": "{66666666-7777-8888-9999-000000000000}"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

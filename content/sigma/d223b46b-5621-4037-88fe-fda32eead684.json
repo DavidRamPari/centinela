@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "d223b46b-5621-4037-88fe-fda32eead684",
+    "title": "New Root or CA or AuthRoot Certificate to Store",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_install_root_or_ca_certificat.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_install_root_or_ca_certificat.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1490"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un Blob de certificado bajo una clave de almacén Root, CA o AuthRoot en el registro de Windows. Esto indica que se agregó un certificado raíz o intermedio de confianza para el equipo o para un usuario.",
+      "what_it_detects": "Eventos de modificación del registro en los que TargetObject contiene una ruta \\Certificates\\ de Root, CA o AuthRoot (SystemCertificates, Policies o EnterpriseCertificates), termina en \\Blob y Details es 'Binary Data'.",
+      "why_it_matters": "Una raíz de confianza maliciosa permite interceptar tráfico TLS o hacer que malware firmado con un certificado propio parezca confiable. La regla hace referencia a Install Root Certificate (T1553.004), aunque está etiquetada como T1490.",
+      "triage_steps": [
+        "Identifique el host, el usuario y el Image que escribió el valor. certutil.exe, powershell.exe, reg.exe o un binario desconocido merecen más revisión que svchost.exe o un agente conocido.",
+        "Obtenga el thumbprint desde TargetObject (la clave anterior a \\Blob) y fíjese en el hive: HKLM afecta a todo el equipo y HKU solo a un usuario.",
+        "Inspeccione el certificado en el host (certutil -store o Get-ChildItem Cert:\\) y registre el subject, el emisor, las fechas de vigencia y el uso de clave.",
+        "Compárelo con los certificados aprobados de la CA corporativa, del proxy y de los proveedores de seguridad. Las raíces autofirmadas, recientes o con nombres extraños son sospechosas.",
+        "Revise el proceso padre y el CommandLine, por ejemplo certutil -addstore, Import-Certificate o reg import, y averigüe de dónde provino el archivo .cer o .reg.",
+        "Haga pivot en el mismo host +/- 15 minutos para buscar descargas, servicios nuevos, ejecución de binarios firmados y cambios de proxy o de red.",
+        "Busque el mismo thumbprint en otros hosts y revise alertas previas del mismo usuario o host."
+      ],
+      "false_positives": [
+        "Actualización automática de certificados raíz de Windows (AuthRoot) escrita por procesos del sistema.",
+        "Group Policy, Intune u otro MDM que despliega certificados de la CA corporativa.",
+        "Instaladores de proxies con inspección TLS, antivirus, VPN o herramientas de desarrollo, como proxies de depuración.",
+        "Administradores que importan de forma manual un certificado aprobado de una CA interna."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de PKI o de TI si el certificado y el cambio estaban autorizados.",
+        "Si no estaban autorizados, aísle el host y exporte como evidencia el certificado y los archivos relacionados.",
+        "Elimine el certificado malicioso solo después de documentarlo (certutil -delstore) y bloquee su thumbprint mediante políticas.",
+        "Busque binarios firmados con ese certificado y señales de interceptación TLS, y restablezca las credenciales que pudieron quedar expuestas.",
+        "Identifique y corrija el vector de acceso inicial, y agregue los despliegues legítimos confirmados como excepciones ajustadas."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque los despliegues legítimos de certificados son frecuentes, pero una raíz no autorizada compromete la confianza TLS y la firma de código en todo el host."
+    },
+    "en": {
+      "summary": "A process wrote a certificate Blob under a Root, CA or AuthRoot certificate store key in the Windows registry. This means a new trusted root or intermediate certificate was added for the machine or a user.",
+      "what_it_detects": "Registry set events where TargetObject contains a SystemCertificates, Policies or EnterpriseCertificates Root/CA/AuthRoot \\Certificates\\ path, ends with \\Blob, and Details is 'Binary Data'.",
+      "why_it_matters": "A rogue trusted root lets an attacker intercept TLS traffic or make malware signed with their own certificate look trusted. The rule references Install Root Certificate (T1553.004) but is tagged T1490.",
+      "triage_steps": [
+        "Note the host, user and Image that wrote the value. certutil.exe, powershell.exe, reg.exe or an unknown binary deserves a closer look than svchost.exe or a known agent.",
+        "Take the thumbprint from TargetObject (the key before \\Blob) and note the hive: HKLM affects the machine, HKU affects only one user.",
+        "Inspect the certificate on the host (certutil -store or Get-ChildItem Cert:\\) and record subject, issuer, validity dates and key usage.",
+        "Compare it with your approved enterprise CA, proxy and security-vendor certificates. Self-signed, recently created or oddly named roots are suspicious.",
+        "Review the parent process and CommandLine, for example certutil -addstore, Import-Certificate or reg import, and check where the .cer or .reg file came from.",
+        "Pivot on the same host within +/- 15 minutes for downloads, new services, signed binary executions and proxy or network-setting changes.",
+        "Search other hosts for the same thumbprint, and check earlier alerts for the same user or host."
+      ],
+      "false_positives": [
+        "Windows automatic root certificate updates (AuthRoot) written by system processes.",
+        "Group Policy, Intune or other MDM deploying enterprise CA certificates.",
+        "Installers for TLS inspection proxies, antivirus, VPN or developer tools such as debugging proxies.",
+        "Administrators manually importing an approved internal CA certificate."
+      ],
+      "response_steps": [
+        "Confirm with the PKI or IT owner whether the certificate and the change were authorized.",
+        "If it is not authorized, isolate the host and export the certificate and related files as evidence.",
+        "Remove the rogue certificate only after documenting it (certutil -delstore), and block its thumbprint through policy.",
+        "Hunt for binaries signed by the certificate and for TLS interception, and reset credentials that may have been exposed.",
+        "Find and fix the initial access vector, then add confirmed legitimate deployments as tuned exceptions."
+      ],
+      "severity_rationale": "Medium fits because legitimate certificate deployments are common, but an unauthorized trusted root undermines code signing and TLS trust across the whole host."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "certutil adds a self-signed root certificate to the CurrentUser Root store",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\certutil.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\SystemCertificates\\Root\\Certificates\\1F3A9C2B7D4E5F60718293A4B5C6D7E8F9012345\\Blob",
+          "Details": "Binary Data"
+        }
+      },
+      {
+        "description": "PowerShell Import-Certificate writes a certificate to the machine CA store",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "User": "ANDES\\adm.rgomez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\SystemCertificates\\CA\\Certificates\\A0B1C2D3E4F5061728394A5B6C7D8E9F00112233\\Blob",
+          "Details": "Binary Data"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Certificate written to the Personal (My) store, which is not a Root, CA or AuthRoot path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\certutil.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\SystemCertificates\\My\\Certificates\\1F3A9C2B7D4E5F60718293A4B5C6D7E8F9012345\\Blob",
+          "Details": "Binary Data"
+        }
+      },
+      {
+        "description": "Root store key modified, but the value is a DWORD and not the certificate Blob",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\SystemCertificates\\Root\\Certificates\\1F3A9C2B7D4E5F60718293A4B5C6D7E8F9012345\\Flags",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

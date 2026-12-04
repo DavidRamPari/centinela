@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "1ff315dc-2a3a-4b71-8dde-873818d25d39",
+    "title": "New BITS Job Created Via Bitsadmin",
+    "level": "low",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/builtin/bits_client/win_bits_client_new_job_via_bitsadmin.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/bits_client/win_bits_client_new_job_via_bitsadmin.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1197"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El cliente BITS registró la creación de un nuevo trabajo de transferencia (Event ID 3) por parte de bitsadmin.exe. Alguien o algo en el equipo usó bitsadmin para encolar una transferencia en segundo plano, posiblemente una descarga.",
+      "what_it_detects": "Event ID 3 (trabajo creado) del registro Microsoft-Windows-Bits-Client/Operational donde processPath termina en \\bitsadmin.exe. El evento incluye el título, el ID y el propietario del trabajo, pero no la URL.",
+      "why_it_matters": "Los atacantes usan BITS Jobs (T1197) para descargar payloads, persistir mediante comandos de notificación del trabajo y camuflarse con el tráfico normal de actualizaciones de Windows, porque BITS es confiable y sobrevive a los reinicios.",
+      "triage_steps": [
+        "Registre jobTitle, jobId, jobOwner y el host del evento. Los títulos inusuales o aleatorios son sospechosos.",
+        "Correlacione con los Event ID 16403 y 59/60 del mismo jobId para obtener la URL (RemoteName), la ruta local y los bytes transferidos.",
+        "Revise el dominio de la URL y la ruta de destino. Las descargas a %TEMP%, %APPDATA% o C:\\Users\\Public son sospechosas.",
+        "Busque la creación del proceso bitsadmin.exe (Sysmon 1/4688) en +/- 15 minutos. Revise en CommandLine /transfer, /addfile o /SetNotifyCmdLine, y revise ParentImage.",
+        "Ejecute 'bitsadmin /list /allusers /verbose' o Get-BitsTransfer -AllUsers para ver los trabajos que siguen activos, en especial los que tienen comandos de notificación.",
+        "Calcule el hash de los archivos descargados, verifique su reputación y busque si se ejecutaron después.",
+        "Revise alertas previas del mismo host y del mismo jobOwner."
+      ],
+      "false_positives": [
+        "Instaladores, actualizadores o scripts administrativos legítimos que todavía usan bitsadmin.",
+        "Herramientas de despliegue (SCCM, scripts de inicio de sesión) que usan bitsadmin para transferir desde servidores internos."
+      ],
+      "response_steps": [
+        "Si la URL o el archivo son maliciosos, aísle el endpoint después de confirmar que el trabajo no está autorizado.",
+        "Cancele los trabajos maliciosos con 'bitsadmin /cancel' o Remove-BitsTransfer y elimine la persistencia por comando de notificación.",
+        "Ponga en cuarentena los archivos descargados, bloquee la URL o el dominio y busque los mismos indicadores en otros equipos.",
+        "Si confirma el compromiso, restablezca las credenciales del propietario del trabajo y restaure el equipo a un estado confiable."
+      ],
+      "severity_rationale": "La regla es de nivel bajo porque bitsadmin tiene usos legítimos y el evento no muestra la URL. Requiere correlación antes de escalar."
+    },
+    "en": {
+      "summary": "The BITS client logged a new transfer job (Event ID 3) created by bitsadmin.exe. Someone or something on the host used bitsadmin to queue a background transfer, possibly a download.",
+      "what_it_detects": "Microsoft-Windows-Bits-Client/Operational Event ID 3 (job created) where processPath ends with \\bitsadmin.exe. The event includes the job title, job ID and owner, but not the URL.",
+      "why_it_matters": "Attackers use BITS Jobs (T1197) to download payloads, persist through job notify commands and blend in with normal Windows update traffic, because BITS is trusted and survives reboots.",
+      "triage_steps": [
+        "Record the jobTitle, jobId, jobOwner and host from the event. Unusual or random job titles are suspicious.",
+        "Correlate with Event ID 16403 and 59/60 on the same jobId to find the RemoteName URL, the local file path and the bytes transferred.",
+        "Check the URL domain and the destination path. Downloads to user-writable folders such as %TEMP%, %APPDATA% or C:\\Users\\Public are suspicious.",
+        "Find the bitsadmin.exe process creation (Sysmon 1/4688) within +/- 15 minutes. Review the CommandLine for /transfer, /addfile, /SetNotifyCmdLine and the ParentImage.",
+        "Run 'bitsadmin /list /allusers /verbose' or Get-BitsTransfer -AllUsers to find jobs that still exist, especially ones with notify command lines.",
+        "Hash any downloaded file, check its reputation and look for it executing afterward.",
+        "Review earlier alerts for the same host and jobOwner."
+      ],
+      "false_positives": [
+        "Legitimate software installers, updaters or admin scripts that still call bitsadmin.",
+        "Software deployment tooling (SCCM, logon scripts) that uses bitsadmin for transfers to internal servers."
+      ],
+      "response_steps": [
+        "If the URL or file is malicious, isolate the host after confirming the job is unauthorized.",
+        "Cancel the malicious jobs with 'bitsadmin /cancel' or Remove-BitsTransfer, and remove any notify command persistence.",
+        "Quarantine the downloaded files, block the URL or domain, and hunt for the same indicators on other hosts.",
+        "Reset credentials for the job owner if you confirm compromise, then restore the host from a known-good state."
+      ],
+      "severity_rationale": "The rule is low because bitsadmin has legitimate uses and the event shows no URL. It needs correlation before you escalate."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "bitsadmin creates a job with a random-looking title, run under a user account",
+        "event": {
+          "EventID": 3,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "processPath": "C:\\Windows\\System32\\bitsadmin.exe",
+          "processId": 4312,
+          "jobTitle": "xk29upd",
+          "jobId": "{5B1F0C7E-3A2D-4F6B-9C1E-8D2A7E4B1F03}",
+          "jobOwner": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "SysWOW64 bitsadmin with an uppercase path still matches the endswith",
+        "event": {
+          "EventID": 3,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "processPath": "C:\\WINDOWS\\SysWOW64\\BITSADMIN.EXE",
+          "processId": 7720,
+          "jobTitle": "MyDownloadJob",
+          "jobId": "{A4C2E9D1-77B0-4E3A-8F55-1C9D0B2E6A47}",
+          "jobOwner": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "BITS job created by svchost (Windows Update), not by bitsadmin",
+        "event": {
+          "EventID": 3,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "processPath": "C:\\Windows\\System32\\svchost.exe",
+          "processId": 1180,
+          "jobTitle": "Windows Update",
+          "jobId": "{0E7D3B6A-2C91-4B8F-A0D4-5F1E9C2B7A10}",
+          "jobOwner": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Transfer start event (16403) for a bitsadmin job; the EventID does not match",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "processPath": "C:\\Windows\\System32\\bitsadmin.exe",
+          "jobTitle": "xk29upd",
+          "jobId": "{5B1F0C7E-3A2D-4F6B-9C1E-8D2A7E4B1F03}",
+          "RemoteName": "http://downloads.example.com/update.exe",
+          "LocalName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\update.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

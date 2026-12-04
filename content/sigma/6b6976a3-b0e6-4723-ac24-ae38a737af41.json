@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "6b6976a3-b0e6-4723-ac24-ae38a737af41",
+    "title": "Potential Persistence Via Shim Database In Uncommon Location",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_shim_database_uncommon_location.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_shim_database_uncommon_location.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró una base de datos de shims (.sdb) en el registro con un DatabasePath fuera de la ruta predeterminada C:\\Windows\\AppPatch\\Custom. Esto puede indicar persistencia o escalamiento de privilegios mediante application shimming.",
+      "what_it_detects": "Escrituras en valores del registro que terminan en \\DatabasePath bajo HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\, cuyo campo Details apunta a un archivo .sdb que no está en :\\Windows\\AppPatch\\Custom.",
+      "why_it_matters": "Los shims de compatibilidad pueden inyectar DLLs, redirigir rutas o alterar el comportamiento de un ejecutable cada vez que se inicia (ATT&CK T1546.011, Application Shimming). Si el ejecutable objetivo corre con privilegios elevados, el atacante obtiene persistencia y elevación de privilegios.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el GUID de la base de datos y la ruta del .sdb. Rutas en perfiles de usuario, ProgramData, Temp o Public son muy sospechosas.",
+        "Identifique el proceso (Image) y el usuario que escribió el valor. sdbinst.exe es lo habitual; cualquier otro proceso que escriba directamente es más sospechoso.",
+        "Obtenga el proceso padre y la línea de comandos de sdbinst.exe en el mismo host +/- 15 minutos, incluyendo quién lo lanzó.",
+        "Busque claves relacionadas en AppCompatFlags\\Custom\\<ejecutable> para saber qué programa queda afectado por el shim.",
+        "Recolecte el archivo .sdb, calcule su hash y analícelo (por ejemplo con python-sdb o sdb2xml) buscando InjectDll, RedirectEXE u otras DLLs referenciadas.",
+        "Revise eventos de creación de archivos .sdb y DLLs en la misma carpeta, y cargas de imagen inusuales en el ejecutable objetivo.",
+        "Busque alertas previas del mismo host o usuario y el mismo hash o ruta .sdb en otros endpoints."
+      ],
+      "false_positives": [
+        "Software de terceros o herramientas de despliegue que instalan bases de datos de shims personalizadas en su propio directorio de instalación.",
+        "Administradores o equipos de compatibilidad de aplicaciones que prueban shims con Compatibility Administrator fuera de la ruta estándar."
+      ],
+      "response_steps": [
+        "Verifique con el dueño del sistema o el equipo de despliegue si la instalación del shim fue autorizada y documentada.",
+        "Si no lo fue, aísle el endpoint y preserve el .sdb, las DLLs referenciadas y las claves de registro como evidencia.",
+        "Desinstale el shim con sdbinst.exe -u o eliminando las claves InstalledSDB y Custom correspondientes, solo después de recolectar la evidencia.",
+        "Elimine los payloads asociados, restablezca credenciales comprometidas y busque el mismo indicador en toda la flota."
+      ],
+      "severity_rationale": "Es alta porque instalar shims fuera de AppPatch\\Custom es raro en entornos legítimos y ofrece persistencia y posible elevación de privilegios difíciles de detectar."
+    },
+    "en": {
+      "summary": "A shim database (.sdb) was registered with a DatabasePath outside the default C:\\Windows\\AppPatch\\Custom folder. This can indicate persistence or privilege escalation through application shimming.",
+      "what_it_detects": "Registry writes to values ending in \\DatabasePath under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\ where Details points to an .sdb file not located in :\\Windows\\AppPatch\\Custom.",
+      "why_it_matters": "Compatibility shims can inject DLLs, redirect paths or change an executable's behavior every time it starts (ATT&CK T1546.011, Application Shimming). If the targeted program runs elevated, the attacker gains persistence and privilege escalation.",
+      "triage_steps": [
+        "Review TargetObject and Details: note the database GUID and .sdb path. Paths in user profiles, ProgramData, Temp or Public are highly suspicious.",
+        "Identify the process (Image) and user that wrote the value. sdbinst.exe is typical; other processes writing directly are more suspicious.",
+        "Get the parent process and command line of sdbinst.exe on the same host within +/- 15 minutes, including who launched it.",
+        "Check related AppCompatFlags\\Custom\\<executable> keys to learn which program the shim targets.",
+        "Collect the .sdb file, hash it and parse it (for example python-sdb or sdb2xml), looking for InjectDll, RedirectEXE or referenced DLLs.",
+        "Look for .sdb and DLL file creation in the same folder and unusual image loads in the targeted executable.",
+        "Search earlier alerts for the same host or user, and the same hash or .sdb path on other endpoints."
+      ],
+      "false_positives": [
+        "Third-party software or deployment tools installing custom shim databases into their own install directory.",
+        "Administrators or app-compatibility teams testing shims with Compatibility Administrator outside the standard path."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or deployment team whether the shim installation was authorized and documented.",
+        "If not, isolate the endpoint and preserve the .sdb, referenced DLLs and registry keys as evidence.",
+        "Uninstall the shim with sdbinst.exe -u or remove the matching InstalledSDB and Custom keys, only after evidence is collected.",
+        "Remove related payloads, reset compromised credentials and hunt for the same indicators fleet-wide."
+      ],
+      "severity_rationale": "High because shim installs outside AppPatch\\Custom are rare in legitimate use and provide stealthy persistence and possible privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "sdbinst.exe registers a shim database stored in C:\\Users\\Public\\Libraries",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\sdbinst.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\{3f2a9c1e-7b4d-4e6a-9d21-5c8e0a1b2c3d}\\DatabasePath",
+          "Details": "C:\\Users\\Public\\Libraries\\update.sdb"
+        }
+      },
+      {
+        "description": "PowerShell writes a DatabasePath pointing to ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0217.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\mrojas",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\{a1b2c3d4-0000-4abc-8def-112233445566}\\DatabasePath",
+          "Details": "C:\\ProgramData\\Cache\\compat.sdb"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Shim database installed in the default AppPatch\\Custom location (filtered)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\sdbinst.exe",
+          "User": "ANDES\\admin.soporte",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\{5e6f7a8b-1111-4c2d-9e3f-aabbccddeeff}\\DatabasePath",
+          "Details": "C:\\Windows\\AppPatch\\Custom\\{5e6f7a8b-1111-4c2d-9e3f-aabbccddeeff}.sdb"
+        }
+      },
+      {
+        "description": "Write to the DatabaseDescription value, not DatabasePath",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\sdbinst.exe",
+          "User": "ANDES\\admin.soporte",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB\\{5e6f7a8b-1111-4c2d-9e3f-aabbccddeeff}\\DatabaseDescription",
+          "Details": "Legacy ERP compatibility fixes"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "70ad982f-67c8-40e0-a955-b920c2fa05cb",
+    "title": "Suspicious IO.FileStream",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_iofilestream.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_iofilestream.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1070.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell creó un IO.FileStream sobre una ruta de dispositivo DOS \\\\.\\, que da acceso crudo a un volumen o disco físico. Esto permite leer datos sin pasar por los controles de acceso ni la auditoría a nivel de archivo.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene a la vez New-Object, IO.FileStream y \\\\.\\ (por ejemplo, \\\\.\\C: o \\\\.\\PhysicalDrive0).",
+      "why_it_matters": "La lectura directa del volumen puede exponer archivos bloqueados como NTDS.dit, SAM o hives del registro, y no deja registros de auditoría de archivos. La referencia es la prueba de Atomic Red Team para T1006 Direct Volume Access. La regla está etiquetada como T1070.003.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y anote la ruta del dispositivo (volumen o PhysicalDrive), el modo de FileAccess (Read o Write) y cuántos bytes se leen o escriben.",
+        "Reconstruya los script blocks fragmentados con ScriptBlockId y revise el campo Path para hallar el script de origen.",
+        "Identifique el usuario y el host. Revise si la cuenta es administradora y si el host es un controlador de dominio u otro servidor sensible.",
+        "Busque el proceso padre de powershell.exe en los eventos de creación de procesos y revise su línea de comandos por -EncodedCommand, descargas o ejecución remota.",
+        "En el mismo host, +/- 15 minutos, busque parsers de NTFS, acceso a SAM, SYSTEM o NTDS.dit, archivos comprimidos nuevos y transferencias salientes.",
+        "Revise si hay acceso de escritura al volumen, porque puede indicar manipulación del MBR o del disco y requiere escalar con más urgencia.",
+        "Consulte alertas anteriores del mismo usuario o host y compárelas con herramientas conocidas de respaldo, forense o de discos."
+      ],
+      "false_positives": [
+        "Scripts de PowerShell aprobados que leen el volumen o sectores de arranque para inventario, chequeos de salud o respaldos.",
+        "Herramientas forenses o de respuesta a incidentes que usa el equipo de seguridad.",
+        "Pruebas de detección autorizadas, como Atomic Red Team."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del activo o con el usuario si la actividad estaba autorizada.",
+        "Si no lo estaba, aísle el host y preserve el script, los logs de PowerShell y la memoria.",
+        "Si pudieron leerse archivos sensibles, restablezca las credenciales afectadas (incluida KRBTGT si es un DC) según sus procedimientos.",
+        "Elimine la persistencia y los scripts maliciosos. Si el disco fue modificado, restaure desde un estado confiable."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el acceso crudo al volumen es poco común y muy potente, pero también lo usan legítimamente scripts administrativos y forenses."
+    },
+    "en": {
+      "summary": "A PowerShell script block created an IO.FileStream on a \\\\.\\ DOS device path, which gives raw access to a volume or physical disk. This can be used to read data while bypassing file-level access controls and auditing.",
+      "what_it_detects": "Script Block Logging events (4104) where ScriptBlockText contains all of: New-Object, IO.FileStream and \\\\.\\ (for example \\\\.\\C: or \\\\.\\PhysicalDrive0).",
+      "why_it_matters": "Reading a volume directly can expose locked files such as NTDS.dit, SAM or registry hives, and it avoids file-level audit logs. The reference is the Atomic Red Team test for T1006 Direct Volume Access. The rule is tagged T1070.003.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and note the device path (volume or PhysicalDrive), the FileAccess mode (Read or Write), and how many bytes are read or written.",
+        "Rebuild split script blocks using ScriptBlockId and check the Path field to find the source script file.",
+        "Identify the user and host. Check whether the account is admin and whether the host is a domain controller or another sensitive server.",
+        "Find the parent of powershell.exe in process creation logs and review its command line for -EncodedCommand, download cradles or remote execution.",
+        "On the same host within +/- 15 minutes, look for raw NTFS parsers, access to SAM, SYSTEM or NTDS.dit, new archives, and outbound transfers.",
+        "Look for WriteAll or write access to the volume. That can mean MBR or disk tampering and calls for faster escalation.",
+        "Look for earlier alerts on the same user or host and compare with known backup, forensic or disk tools."
+      ],
+      "false_positives": [
+        "Approved PowerShell scripts that read volume or boot sectors for inventory, health checks or backups.",
+        "Forensic or incident response tooling run by the security team.",
+        "Atomic Red Team or other authorized detection testing."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or the user whether the activity was authorized.",
+        "If it was not, isolate the host and preserve the script, PowerShell logs and memory.",
+        "If sensitive files may have been read, reset the affected credentials (including KRBTGT for a DC) according to your procedures.",
+        "Remove persistence and malicious scripts, then restore from known-good state if the disk was modified."
+      ],
+      "severity_rationale": "Medium fits because raw volume access is uncommon and powerful, but admin and forensic scripts also use it legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Atomic-style direct volume read of the first bytes of C:",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-5b7d-4e21-9a0c-1d2e3f4a5b6c",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\vol.ps1",
+          "ScriptBlockText": "$buffer = New-Object byte[] 11; $handle = New-Object IO.FileStream \"\\\\.\\C:\", 'Open', 'Read', 'ReadWrite'; $handle.Read($buffer, 0, $buffer.Length); $handle.Close(); Format-Hex -InputObject $buffer"
+        }
+      },
+      {
+        "description": "Raw read of PhysicalDrive0 using System.IO.FileStream",
+        "event": {
+          "EventID": 4104,
+          "Computer": "DC-01.andes.example.com",
+          "ScriptBlockId": "9b8c7d6e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+          "Path": "",
+          "ScriptBlockText": "$fs = New-Object System.IO.FileStream('\\\\.\\PhysicalDrive0', [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read); $mbr = New-Object byte[] 512; $fs.Read($mbr,0,512) | Out-Null"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "IO.FileStream opened on a regular file path, no \\\\.\\ device specifier",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": "C:\\Scripts\\export.ps1",
+          "ScriptBlockText": "$fs = New-Object IO.FileStream('C:\\Reports\\daily.csv', [IO.FileMode]::Create); $sw = New-Object IO.StreamWriter($fs); $sw.WriteLine('ok'); $sw.Close()"
+        }
+      },
+      {
+        "description": "Volume information queried via CIM with a device path but without IO.FileStream",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "ScriptBlockId": "5c4b3a29-1807-4f6e-9d5c-4b3a29180706",
+          "Path": "C:\\Scripts\\inventory.ps1",
+          "ScriptBlockText": "Get-CimInstance Win32_Volume | Where-Object { $_.DeviceID -like '\\\\?\\Volume*' } | Select-Object DriveLetter, Capacity, FreeSpace"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

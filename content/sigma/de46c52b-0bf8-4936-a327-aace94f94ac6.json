@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "de46c52b-0bf8-4936-a327-aace94f94ac6",
+    "title": "Process Explorer Driver Creation By Non-Sysinternals Binary",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_sysinternals_procexp_driver_susp_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_sysinternals_procexp_driver_susp_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1068"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de Process Explorer creó un archivo de driver PROCEXP*.sys. Puede indicar que una herramienta maliciosa suelta el driver firmado de Process Explorer para abusar de él con privilegios de kernel.",
+      "what_it_detects": "Eventos de creación de archivos donde TargetFilename contiene '\\PROCEXP' y termina en '.sys', y el Image que lo escribe no es procexp.exe, procexp64.exe ni procexp64a.exe.",
+      "why_it_matters": "Herramientas como Backstab o AuKill sueltan el driver legítimo de Process Explorer, crean un servicio que lo carga y lo usan para terminar procesos protegidos, como el EDR. Corresponde a explotación para escalar privilegios (T1068) y suele preceder al ransomware.",
+      "triage_steps": [
+        "Revise Image, TargetFilename, el usuario y el host del evento; anote la ruta exacta del driver, sobre todo si está fuera de System32\\drivers o en Temp.",
+        "Obtenga el hash y la firma de Image; compruebe si es un Process Explorer renombrado y firmado por Microsoft o un binario desconocido.",
+        "Busque en el mismo host, +/- 15 minutos, creación de servicios (evento 7045 o sc.exe create) y carga de drivers (Sysmon ID 6) que apunten al .sys.",
+        "Verifique si el archivo .sys fue borrado poco después; el ciclo de soltar, cargar y borrar es típico del abuso.",
+        "Revise si el agente EDR o antivirus se detuvo, dejó de reportar o si se terminaron procesos de seguridad en ese intervalo.",
+        "Analice el proceso padre de Image y la línea de comandos; busque alertas previas del mismo usuario y host."
+      ],
+      "false_positives": [
+        "Binarios legítimos de Process Explorer renombrados por el usuario o por herramientas de despliegue.",
+        "Suites de soporte o administración que empaquetan Process Explorer con otro nombre de ejecutable, validables por firma y hash."
+      ],
+      "response_steps": [
+        "Confirme la firma y el origen de Image; si es Process Explorer legítimo renombrado, documente y considere una excepción por hash.",
+        "Si no es legítimo, aísle el endpoint y verifique que el EDR siga activo y reportando.",
+        "Recolecte el binario, el .sys, la clave del servicio y la memoria antes de eliminar artefactos.",
+        "Elimine el servicio y los archivos maliciosos, restablezca los controles de seguridad y restablezca las credenciales del usuario afectado.",
+        "Busque el mismo hash o patrón en otros equipos y considere bloquear el driver PROCEXP para procesos no autorizados."
+      ],
+      "severity_rationale": "Es alta porque la escritura del driver de Process Explorer por un binario ajeno es poco común y suele preceder a la desactivación del EDR con privilegios de kernel."
+    },
+    "en": {
+      "summary": "A process other than Process Explorer created a PROCEXP*.sys driver file. This can mean a tool is dropping the signed Process Explorer driver to abuse its kernel access.",
+      "what_it_detects": "File creation events where TargetFilename contains '\\PROCEXP' and ends with '.sys', and the writing Image is not procexp.exe, procexp64.exe or procexp64a.exe.",
+      "why_it_matters": "Tools such as Backstab and AuKill drop the legitimate Process Explorer driver, register a service to load it, and use it to kill protected processes such as EDR agents. This is exploitation for privilege escalation (T1068) and often comes before ransomware.",
+      "triage_steps": [
+        "Review Image, TargetFilename, user and host; note the driver path, especially if it is in Temp or outside System32\\drivers.",
+        "Get the hash and signature of Image; check whether it is a renamed Microsoft-signed Process Explorer or an unknown binary.",
+        "On the same host within +/- 15 minutes, look for service creation (event 7045, sc.exe create) and driver loads (Sysmon ID 6) referencing the .sys.",
+        "Check whether the .sys was deleted shortly after; drop, load, delete is typical of abuse.",
+        "Check whether the EDR or antivirus stopped, went silent, or had processes terminated in that window.",
+        "Review the parent process and command line of Image, and earlier alerts for the same user and host."
+      ],
+      "false_positives": [
+        "Legitimate Process Explorer binaries renamed by users or deployment tools.",
+        "Support or admin suites that bundle Process Explorer under another executable name; validate by signature and hash."
+      ],
+      "response_steps": [
+        "Confirm the signature and origin of Image; if it is a legitimate renamed Process Explorer, document it and consider a hash-based exception.",
+        "If not legitimate, isolate the endpoint and confirm the EDR is still running and reporting.",
+        "Collect the binary, the .sys, the service registry key and memory before removing artifacts.",
+        "Remove the malicious service and files, restore security controls, and reset the affected user's credentials.",
+        "Hunt for the same hash or pattern on other hosts and consider blocking unauthorized PROCEXP driver writes."
+      ],
+      "severity_rationale": "High fits because a non-Sysinternals binary writing the Process Explorer driver is rare and often precedes kernel-level EDR tampering."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in a user Temp folder drops PROCEXP152.SYS into System32\\drivers",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Windows\\System32\\drivers\\PROCEXP152.SYS",
+          "CreationUtcTime": "2024-03-12 14:03:12.512"
+        }
+      },
+      {
+        "description": "Renamed tool drops procexp.sys into ProgramData",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-02",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\ProgramData\\svchelper.exe",
+          "ProcessId": 4388,
+          "TargetFilename": "C:\\ProgramData\\PROCEXP.sys",
+          "CreationUtcTime": "2024-03-12 14:05:40.101"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Process Explorer 64-bit extracts its own driver; excluded by the filter",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\admin.rgomez",
+          "Image": "C:\\Tools\\Sysinternals\\procexp64.exe",
+          "ProcessId": 7720,
+          "TargetFilename": "C:\\Windows\\System32\\drivers\\PROCEXP152.SYS",
+          "CreationUtcTime": "2024-03-12 09:11:02.330"
+        }
+      },
+      {
+        "description": "Non-Sysinternals process writes a PROCEXP file that is not a .sys driver",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\7-Zip\\7zG.exe",
+          "ProcessId": 5012,
+          "TargetFilename": "C:\\Users\\jperez\\Downloads\\ProcessExplorer\\procexp.chm",
+          "CreationUtcTime": "2024-03-12 10:20:45.876"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

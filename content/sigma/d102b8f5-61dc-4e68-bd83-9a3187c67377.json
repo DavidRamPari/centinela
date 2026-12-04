@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "d102b8f5-61dc-4e68-bd83-9a3187c67377",
+    "title": "Renamed VsCode Code Tunnel Execution - File Indicator",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_vscode_tunnel_renamed_execution.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_vscode_tunnel_renamed_execution.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de code.exe o code-tunnel.exe creó un archivo llamado code_tunnel.json. Esto suele indicar que una CLI de VS Code renombrada o reempaquetada inició un túnel remoto.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename termina en \\code_tunnel.json y el Image que lo escribe no termina en \\code.exe ni en \\code-tunnel.exe.",
+      "why_it_matters": "Los túneles de VS Code permiten acceso remoto a una shell y a archivos mediante la infraestructura de relay de Microsoft. Los atacantes renombran la CLI para evadir la detección y la usan como canal de comando y control que se mezcla con tráfico confiable.",
+      "triage_steps": [
+        "Revise Image y TargetFilename. Anote la ruta, el nombre y el hash del binario, y valide la firma, la información de versión y OriginalFileName para confirmar si es la CLI de VS Code.",
+        "Busque el evento de creación de proceso de ese Image. Revise si CommandLine contiene 'tunnel', '--accept-server-license-terms' o '--name', e identifique el proceso padre y el usuario.",
+        "Si es posible, abra code_tunnel.json. Registre el nombre del túnel y la cuenta asociada, y verifique si el usuario es dueño de esa cuenta de GitHub o Microsoft.",
+        "Pivotee en el mismo host +/- 15 minutos. Busque conexiones a *.tunnels.api.visualstudio.com o a global.rel.tunnels.api.visualstudio.com y shells hijas.",
+        "Determine cómo llegó el binario: descarga, extracción de un archivo comprimido o copia remota. Busque el mismo hash o nombre en otros equipos.",
+        "Revise alertas previas del host y del usuario, sobre todo de acceso inicial o de persistencia, como servicios o tareas programadas."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Un desarrollador podría usar una compilación portable o renombrada de VS Code, como code-insiders.exe o una CLI con otro nombre.",
+        "Herramientas de empaquetado corporativo o de desarrollo podrían ejecutar la CLI de VS Code bajo otro nombre de proceso."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y con el responsable del activo si este uso del túnel estaba autorizado. Valide la legitimidad del binario antes de actuar.",
+        "Si no estaba autorizado, aísle el endpoint, detenga el proceso del túnel y bloquee los dominios de relay si la política lo permite.",
+        "Preserve el binario, code_tunnel.json y el árbol de procesos. Luego elimine el binario renombrado y cualquier mecanismo de persistencia.",
+        "Revoque las sesiones de la cuenta de GitHub o Microsoft vinculada y restablezca las credenciales del usuario. Busque el mismo hash en todo el parque."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un binario de túnel renombrado indica evasión deliberada y da acceso remoto interactivo, y las causas legítimas son poco frecuentes."
+    },
+    "en": {
+      "summary": "A process that is not code.exe or code-tunnel.exe wrote a file named code_tunnel.json. This usually means a renamed or repackaged VS Code CLI started a remote tunnel.",
+      "what_it_detects": "File creation events where TargetFilename ends with \\code_tunnel.json and the writing Image does not end with \\code.exe or \\code-tunnel.exe.",
+      "why_it_matters": "VS Code tunnels give remote shell and file access through Microsoft-hosted relay infrastructure. Attackers rename the CLI to avoid detection and use it as a command-and-control channel that blends in with trusted traffic.",
+      "triage_steps": [
+        "Review Image and TargetFilename. Note the binary's path, name and hash, then check its signature, version info and OriginalFileName to confirm it is the VS Code CLI.",
+        "Find the process creation event for that Image. Review CommandLine for 'tunnel', '--accept-server-license-terms' or '--name', and identify the parent process and the user.",
+        "Open code_tunnel.json if you can. Record the tunnel name and any account details, then check whether the user owns a GitHub or Microsoft account tied to it.",
+        "Pivot on the same host for +/- 15 minutes. Look for network connections to *.tunnels.api.visualstudio.com or global.rel.tunnels.api.visualstudio.com and for any child shells.",
+        "Check how the binary arrived: download, archive extraction or a remote copy. Search other hosts for the same hash or file name.",
+        "Look up earlier alerts for this host and user, especially initial access or persistence such as services or scheduled tasks."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. A developer may run a portable or renamed VS Code build, such as code-insiders.exe or a custom-named CLI.",
+        "Enterprise packaging or developer tooling may wrap the VS Code CLI under another process name."
+      ],
+      "response_steps": [
+        "Ask the user and the asset owner whether this tunnel use was approved. Confirm the binary is legitimate before acting.",
+        "If it was not approved, isolate the endpoint, stop the tunnel process and block tunnel relay domains if policy allows.",
+        "Collect the binary, code_tunnel.json and process tree, then remove the renamed binary and any persistence.",
+        "Revoke the linked GitHub or Microsoft sessions and reset the user's credentials. Hunt for the same hash across the fleet."
+      ],
+      "severity_rationale": "High fits because a renamed tunnel binary signals deliberate evasion and gives interactive remote access, and legitimate causes are rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Renamed VS Code CLI (svchelper.exe) writes code_tunnel.json in the user profile",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchelper.exe",
+          "TargetFilename": "C:\\Users\\jperez\\.vscode-cli\\code_tunnel.json",
+          "CreationUtcTime": "2023-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "Tunnel CLI renamed to update.exe in ProgramData writes the tunnel file",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-APP-07",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 4388,
+          "Image": "C:\\ProgramData\\Microsoft\\update.exe",
+          "TargetFilename": "C:\\Windows\\System32\\config\\systemprofile\\.vscode-cli\\code_tunnel.json",
+          "CreationUtcTime": "2023-10-25 15:20:44.102"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate VS Code CLI code-tunnel.exe creates code_tunnel.json and is excluded by the filter",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 7012,
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code-tunnel.exe",
+          "TargetFilename": "C:\\Users\\jperez\\.vscode-cli\\code_tunnel.json",
+          "CreationUtcTime": "2023-10-25 09:11:05.330"
+        }
+      },
+      {
+        "description": "Unknown process writes a similarly named file that does not end with \\code_tunnel.json",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0188",
+          "User": "ANDES\\mrodriguez",
+          "ProcessId": 5520,
+          "Image": "C:\\Tools\\sync.exe",
+          "TargetFilename": "C:\\Users\\mrodriguez\\.vscode-cli\\code_tunnel.json.bak",
+          "CreationUtcTime": "2023-10-25 11:42:17.900"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

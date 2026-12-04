@@ -1,0 +1,99 @@
+{
+  "rule": {
+    "id": "2f77047c-e6e9-4c11-b088-a3de399524cd",
+    "title": "Potential Persistence Via Security Descriptors - ScriptBlock",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_ace_tampering.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_ace_tampering.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell creó objetos ACE de WMI y llamó a SetSecurityDescriptor mientras hacía referencia a las subclaves de LSA JD, Skew1, Data o GBG. Esto coincide con backdoors de registro al estilo de DAMP, que permiten a un atacante leer secretos de forma remota más adelante.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene todos los valores win32_Trustee, win32_Ace, .AccessMask, .AceType y .SetSecurityDescriptor, además de alguno de \\Lsa\\JD, \\Lsa\\Skew1, \\Lsa\\Data o \\Lsa\\GBG.",
+      "why_it_matters": "En conjunto, las claves JD, Skew1, Data y GBG guardan la boot key que descifra los secretos de SAM y LSA. Si se le da acceso a un trustee, como hace Add-RemoteRegBackdoor de DAMP, el atacante puede extraer hashes locales de forma remota sin volver a necesitar privilegios de administrador. Es persistencia mediante la modificación de descriptores de seguridad.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo (reconstruya los bloques en varias partes con ScriptBlockId) y anote el trustee (SID o cuenta) que recibe acceso y el valor de AccessMask.",
+        "Identifique el host, el usuario que ejecutó el script y el proceso de PowerShell; use los eventos 4103/4104 y Sysmon/4688 para obtener el proceso padre y la CommandLine.",
+        "Verifique si el script apuntaba a un ComputerName remoto. Si es así, incluya también esos hosts en el alcance.",
+        "Revise las ACL actuales de HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\JD, Skew1, Data y GBG, y las de winreg, SAM y SECURITY, en busca de trustees inesperados.",
+        "Pivote sobre el mismo host +/- 15 minutos para buscar otras funciones de DAMP (Get-RemoteMachineAccountHash, Get-RemoteLocalAccountHash) y accesos al registro remoto.",
+        "Revise alertas previas del mismo usuario, del host y del trustee que recibió acceso."
+      ],
+      "false_positives": [
+        "No se esperan; la regla indica Unknown. Podría tratarse de ejercicios autorizados de red team o pentest con DAMP; confírmelo con el responsable del ejercicio."
+      ],
+      "response_steps": [
+        "Trátelo como un compromiso probable mientras no se confirme una prueba autorizada. Aísle el host si el trustee es desconocido.",
+        "Exporte y documente las ACL actuales y, después de verificarlas, restaure los permisos predeterminados en las subclaves de LSA y en winreg.",
+        "Deshabilite o restablezca las credenciales de la cuenta que ejecutó el script y las del trustee con backdoor.",
+        "Asuma que los hashes locales y los secretos de la cuenta de máquina quedaron expuestos. Rote las contraseñas de administrador local (por ejemplo, con LAPS) y la de la cuenta de máquina.",
+        "Busque el mismo contenido de script y cambios de ACL en todo el parque y luego monitoree el acceso remoto al registro de este host."
+      ],
+      "severity_rationale": "Nivel alto, porque la combinación de manipulación de ACE y subclaves de LSA ligadas a la boot key casi no tiene usos legítimos y permite directamente persistir en el robo de credenciales."
+    },
+    "en": {
+      "summary": "A PowerShell script block built WMI ACE objects and called SetSecurityDescriptor while referencing the LSA registry subkeys JD, Skew1, Data or GBG. This matches DAMP-style registry backdoors that let an attacker read secrets remotely later.",
+      "what_it_detects": "Script Block Logging (Event ID 4104) where ScriptBlockText contains all of win32_Trustee, win32_Ace, .AccessMask, .AceType and .SetSecurityDescriptor, plus one of \\Lsa\\JD, \\Lsa\\Skew1, \\Lsa\\Data or \\Lsa\\GBG.",
+      "why_it_matters": "The JD, Skew1, Data and GBG keys together hold the boot key that decrypts SAM and LSA secrets. Granting a trustee access to them, as DAMP's Add-RemoteRegBackdoor does, lets an attacker dump local hashes remotely without admin rights again. This is persistence through permission modification (Security Descriptor tampering).",
+      "triage_steps": [
+        "Read the full ScriptBlockText, rebuilding multi-part blocks using ScriptBlockId, and note the trustee (SID or account name) being granted access and the AccessMask value.",
+        "Identify the host, the executing user and the PowerShell process (Event 4103/4104 and Sysmon/4688 for parent process and CommandLine).",
+        "Check whether the script targeted a remote ComputerName; if so, scope the target hosts too.",
+        "Inspect current ACLs on HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\JD, Skew1, Data, GBG and on winreg/SAM/SECURITY for unexpected trustees.",
+        "Pivot on the host +/- 15 minutes for other DAMP functions (Add-RemoteRegBackdoor, Get-RemoteMachineAccountHash, Get-RemoteLocalAccountHash) and remote registry access.",
+        "Review earlier alerts for the same user, host and the granted trustee."
+      ],
+      "false_positives": [
+        "None expected; the rule lists Unknown. Possibly authorized red team or penetration test exercises using DAMP; confirm with the engagement owner."
+      ],
+      "response_steps": [
+        "Treat as likely compromise unless an authorized test is confirmed; isolate the host if the trustee is unknown.",
+        "Export and document current ACLs, then restore default permissions on the LSA subkeys and winreg after verification.",
+        "Disable or reset the credentials of the account that ran the script and of the backdoored trustee.",
+        "Assume local hashes and machine account secrets are exposed; rotate local administrator passwords (e.g., LAPS) and the machine account password.",
+        "Hunt fleet-wide for the same script content and ACL changes, then monitor remote registry access to the host."
+      ],
+      "severity_rationale": "High fits because the combination of ACE manipulation and boot-key LSA subkeys has little legitimate use and directly enables credential theft persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "DAMP-style Add-RemoteRegBackdoor script block granting a trustee full access to the LSA JD key",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "7c1e2a9b-4d3f-4b8e-9a51-2f0c6d8e1a11",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\damp.ps1",
+          "ScriptBlockText": "$Trustee = ([wmiclass]'\\\\WS-0142\\root\\cimv2:win32_Trustee').CreateInstance(); $Trustee.SIDString = 'S-1-1-0'; $Ace = ([wmiclass]'\\\\WS-0142\\root\\cimv2:win32_Ace').CreateInstance(); $Ace.AccessMask = 983103; $Ace.AceType = 0; $Ace.AceFlags = 2; $Ace.Trustee = $Trustee; $Key = 'SYSTEM\\CurrentControlSet\\Control\\Lsa\\JD'; $SD = $Reg.GetSecurityDescriptor(2147483650, $Key).Descriptor; $SD.DACL += $Ace.psobject.immediateBaseObject; $Reg.SetSecurityDescriptor(2147483650, $Key, $SD.psobject.immediateBaseObject)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin script using WMI ACE objects to set a security descriptor on a file share, with no LSA subkeys referenced",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "FS-01.andes.example.com",
+          "ScriptBlockId": "3a9d4e10-8b2c-4f61-a7d2-5e6f7a8b9c00",
+          "Path": "C:\\Scripts\\Set-ShareAcl.ps1",
+          "ScriptBlockText": "$Trustee = ([wmiclass]'Win32_Trustee').CreateInstance(); $Trustee.Name = 'FileAdmins'; $Ace = ([wmiclass]'win32_Ace').CreateInstance(); $Ace.AccessMask = 2032127; $Ace.AceType = 0; $Ace.Trustee = $Trustee; $Share = Get-WmiObject Win32_LogicalShareSecuritySetting -Filter \"Name='Projects'\"; $SD = $Share.GetSecurityDescriptor().Descriptor; $SD.DACL += $Ace; $Share.SetSecurityDescriptor($SD)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

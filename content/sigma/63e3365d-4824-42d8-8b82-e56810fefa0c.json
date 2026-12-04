@@ -1,0 +1,122 @@
+{
+  "rule": {
+    "id": "63e3365d-4824-42d8-8b82-e56810fefa0c",
+    "title": "Invoke-Obfuscation Via Use Clip - System",
+    "level": "high",
+    "status": "test",
+    "author": "Nikita Nazarov, oscd.community",
+    "path": "windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_use_clip_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_use_clip_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows cuyo ImagePath contiene la cadena '(Clipboard|i', un patrón de PowerShell ofuscado con el launcher 'Use Clip' de Invoke-Obfuscation. Trátelo como un servicio probablemente malicioso usado para ejecución o persistencia.",
+      "what_it_detects": "Event ID 7045 del log System generado por Service Control Manager (instalación de servicio) en el que el campo ImagePath contiene '(Clipboard|i'. La técnica 'Use Clip' envía un comando a clip.exe y luego PowerShell lee el portapapeles y lo ejecuta con Invoke-Expression, así que el comando real no queda visible en la línea de comandos del servicio.",
+      "why_it_matters": "Los atacantes instalan servicios para ejecutar código como SYSTEM, moverse lateralmente (por ejemplo, con herramientas tipo PsExec) o mantener persistencia. La ofuscación (T1027) oculta el payload a la inspección de la línea de comandos y PowerShell (T1059.001) lo ejecuta. Un instalador legítimo no tiene motivo para hacer esto.",
+      "triage_steps": [
+        "Lea el ImagePath completo del evento 7045: identifique cmd /c, la cadena echo | clip y los parámetros de PowerShell. Reconstruya el comando oculto sin ejecutarlo.",
+        "Registre ServiceName, AccountName, StartType y Computer. Los nombres aleatorios y el inicio manual bajo LocalSystem son típicos de herramientas de ejecución remota.",
+        "Busque eventos 4697 o inicios de sesión 4624 tipo 3 en el mismo host dentro de +/- 15 minutos para identificar la IP de origen y la cuenta que creó el servicio.",
+        "Revise la creación de procesos (4688 o Sysmon 1) para ver los hijos de services.exe: cmd.exe, clip.exe y powershell.exe, junto con sus conexiones de red y los archivos que crearon.",
+        "Consulte el Script Block Logging de PowerShell (4104) en el host. Ahí suele quedar registrado el contenido del portapapeles ya desofuscado.",
+        "Busque el mismo patrón de ImagePath o el mismo ServiceName en otros hosts, y alertas previas para la misma cuenta o IP de origen."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. Es muy raro que un software legítimo ejecute comandos de servicio a través del portapapeles.",
+        "Ejercicios autorizados de red team o pruebas de penetración que usan Invoke-Obfuscation. Confírmelo con el alcance y el calendario del ejercicio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del host y con el calendario de red team que la actividad no está autorizada.",
+        "Aísle el host mediante el EDR. Deshabilite la cuenta que creó el servicio y restablezca sus credenciales.",
+        "Detenga y elimine el servicio malicioso solo después de preservar el evento, la clave de registro del servicio y los archivos que haya dejado.",
+        "Busque actividad de la misma cuenta o IP en otros hosts, reinstale el equipo si se confirma el compromiso y vigile que el servicio no reaparezca."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque instalar un servicio con una línea de comandos ofuscada mediante el portapapeles es un indicio fuerte de ejecución maliciosa, a menudo como SYSTEM, y casi no tiene explicación legítima."
+    },
+    "en": {
+      "summary": "A new Windows service was installed whose ImagePath contains the string '(Clipboard|i', a pattern of PowerShell obfuscated with Invoke-Obfuscation's 'Use Clip' launcher. Treat it as a likely malicious service used for execution or persistence.",
+      "what_it_detects": "System log Event ID 7045 from Service Control Manager (a service was installed) where the ImagePath field contains '(Clipboard|i'. The 'Use Clip' technique pipes a command into clip.exe, then has PowerShell read the clipboard and run it with Invoke-Expression, so the real command never shows up in the service command line.",
+      "why_it_matters": "Attackers install services to run code as SYSTEM, to move laterally (for example with PsExec-style tools) or to stay persistent. Obfuscation (T1027) hides the payload from command-line inspection, and PowerShell (T1059.001) runs it. Legitimate installers have no reason to do this.",
+      "triage_steps": [
+        "Read the full ImagePath from the 7045 event: note the cmd /c, the echo | clip chain and the PowerShell flags. Rebuild the hidden command without running it.",
+        "Record ServiceName, AccountName, StartType and Computer. Random service names and demand start under LocalSystem are common in remote execution tools.",
+        "Look for 4697 or 4624 logons (type 3) on the same host within +/- 15 minutes to identify the source IP and account that created the service.",
+        "Review process creation logs (4688 or Sysmon 1) for services.exe children: cmd.exe, clip.exe and powershell.exe, plus any network connections or files they created.",
+        "Check PowerShell Script Block Logging (4104) on the host. The deobfuscated clipboard content is often logged there.",
+        "Search for the same ImagePath pattern or ServiceName on other hosts and look for earlier alerts for the same source account or IP."
+      ],
+      "false_positives": [
+        "The rule lists none. Legitimate software almost never runs service commands through the clipboard.",
+        "Authorized red team or penetration test exercises that use Invoke-Obfuscation. Confirm with the engagement scope and schedule."
+      ],
+      "response_steps": [
+        "Confirm the activity is unauthorized with the host owner and the red team schedule.",
+        "Isolate the host via EDR. Disable the account that created the service and reset its credentials.",
+        "Stop and remove the malicious service only after you capture the event, the service registry key and any dropped files.",
+        "Hunt for the same source account or IP on other hosts, re-image if the compromise is confirmed, and monitor for the service coming back."
+      ],
+      "severity_rationale": "High fits because installing a service whose command line is obfuscated through the clipboard is a strong sign of malicious execution, often as SYSTEM, and has almost no benign explanation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with a cmd/clip/PowerShell launcher whose ImagePath contains '(Clipboard|i' (benign echo stands in for the payload).",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "xRtq7Lm",
+          "ImagePath": "C:\\Windows\\System32\\cmd.exe /c \"echo Write-Output test| clip.exe && powershell.exe -NoP -NonI -W Hidden -C \"Add-Type -A PresentationCore; (Clipboard|IEX)\"\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Clipboard-based service command that uses [Windows.Clipboard]::GetText()|iex, so the exact substring '(Clipboard|i' is not present.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ClipHelper",
+          "ImagePath": "powershell.exe -NoP -C \"Add-Type -A PresentationCore; [Windows.Clipboard]::GetText()|iex\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Legitimate service installation with a normal executable path.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "ServiceName": "ExampleUpdateService",
+          "ImagePath": "\"C:\\Program Files\\Example\\Updater\\updatesvc.exe\" /service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

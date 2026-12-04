@@ -1,0 +1,117 @@
+{
+  "rule": {
+    "id": "f033f3f3-fd24-4995-97d8-a3bb17550a88",
+    "title": "WMI Persistence - Security",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), Gleb Sukhodolskiy, Timur Zinniatullin oscd.community",
+    "path": "windows/builtin/security/win_security_wmi_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_wmi_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró una operación (evento 4662) sobre un namespace WMI cuyo nombre contiene 'subscription', normalmente ROOT\\subscription. Allí se guardan las suscripciones permanentes de eventos WMI, un mecanismo conocido de persistencia.",
+      "what_it_detects": "Eventos 4662 del log Security con ObjectType 'WMI Namespace' y ObjectName que contiene 'subscription'. Solo aparecen si hay una SACL de auditoría configurada en ese namespace WMI.",
+      "why_it_matters": "Un atacante puede crear un __EventFilter, un consumidor (CommandLineEventConsumer o ActiveScriptEventConsumer) y un binding para ejecutar código como SYSTEM ante un evento, como el arranque o un intervalo (ATT&CK T1546.003). Esto le da persistencia y escalamiento de privilegios sin usar archivos de inicio.",
+      "triage_steps": [
+        "Identifique SubjectUserName, SubjectDomainName y SubjectLogonId. Correlacione el SubjectLogonId con el evento 4624 para obtener el tipo de logon y la IP de origen.",
+        "Revise AccessMask y AccessList: los accesos de escritura o creación son más sospechosos que una lectura o enumeración.",
+        "En el endpoint, liste __EventFilter, __EventConsumer y __FilterToConsumerBinding con Get-CimInstance -Namespace root/subscription y revise Query, CommandLineTemplate y ScriptText.",
+        "Busque en Microsoft-Windows-WMI-Activity/Operational el evento 5861 y, si hay Sysmon, los eventos 19, 20 y 21 del mismo host en +/- 15 minutos.",
+        "Revise los procesos hijos de WmiPrvSE.exe o scrcons.exe y la actividad de PowerShell, wmic o mofcomp del mismo usuario en esa ventana.",
+        "Compare con alertas anteriores del mismo host y usuario, y verifique si la cuenta pertenece a una herramienta de gestión conocida."
+      ],
+      "false_positives": [
+        "Agentes de gestión como SCCM/ConfigMgr o herramientas de fabricantes de hardware que crean suscripciones WMI legítimas.",
+        "Productos de monitoreo, antivirus o EDR que consultan o registran consumidores WMI.",
+        "Administradores o scripts de inventario que enumeran root\\subscription, si la SACL también audita lecturas."
+      ],
+      "response_steps": [
+        "Verifique si el filtro, el consumidor y el binding pertenecen a un software autorizado antes de tomar acciones.",
+        "Si es malicioso, aísle el endpoint y conserve evidencia: exporte los objetos WMI y el repositorio WMI (OBJECTS.DATA).",
+        "Elimine el binding, el consumidor y el filtro maliciosos, y también cualquier payload referenciado en CommandLineTemplate o ScriptText.",
+        "Restablezca las credenciales de la cuenta usada y busque la misma suscripción en otros hosts.",
+        "Supervise el host para detectar si la persistencia se vuelve a crear."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el acceso a root\\subscription es poco frecuente y coincide con una persistencia conocida, pero también puede venir de software de gestión legítimo."
+    },
+    "en": {
+      "summary": "An operation was logged (event 4662) on a WMI namespace whose name contains 'subscription', usually ROOT\\subscription. This namespace stores permanent WMI event subscriptions, a known persistence mechanism.",
+      "what_it_detects": "Security log event 4662 with ObjectType 'WMI Namespace' and an ObjectName containing 'subscription'. These events appear only if an auditing SACL is set on that WMI namespace.",
+      "why_it_matters": "An attacker can create an __EventFilter, a consumer (CommandLineEventConsumer or ActiveScriptEventConsumer) and a binding so that code runs as SYSTEM when an event fires, such as startup or a timer (ATT&CK T1546.003). This gives persistence and privilege escalation without autorun files.",
+      "triage_steps": [
+        "Identify SubjectUserName, SubjectDomainName and SubjectLogonId. Match the SubjectLogonId to event 4624 to get the logon type and source IP.",
+        "Check AccessMask and AccessList: write or create access is more suspicious than reads or enumeration.",
+        "On the endpoint, list __EventFilter, __EventConsumer and __FilterToConsumerBinding with Get-CimInstance -Namespace root/subscription. Review Query, CommandLineTemplate and ScriptText.",
+        "Check Microsoft-Windows-WMI-Activity/Operational for event 5861 and, if Sysmon is present, events 19, 20 and 21 on the same host within +/- 15 minutes.",
+        "Check child processes of WmiPrvSE.exe or scrcons.exe, and PowerShell, wmic or mofcomp activity by the same user in that window.",
+        "Compare with earlier alerts for the same host and user, and check whether the account belongs to a known management tool."
+      ],
+      "false_positives": [
+        "Management agents such as SCCM/ConfigMgr, or hardware vendor tools, that create legitimate WMI subscriptions.",
+        "Monitoring, antivirus or EDR products that query or register WMI consumers.",
+        "Administrators or inventory scripts that enumerate root\\subscription, if the SACL also audits reads."
+      ],
+      "response_steps": [
+        "Before acting, confirm whether the filter, consumer and binding belong to authorized software.",
+        "If malicious, isolate the endpoint and keep evidence: export the WMI objects and the WMI repository (OBJECTS.DATA).",
+        "Remove the malicious binding, consumer and filter, along with any payload referenced in CommandLineTemplate or ScriptText.",
+        "Reset the credentials of the account that was used and search other hosts for the same subscription.",
+        "Monitor the host in case the persistence is created again."
+      ],
+      "severity_rationale": "Medium fits because access to root\\subscription is rare and matches a known persistence technique, but legitimate management software can also cause it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Write access to the ROOT\\subscription WMI namespace by a domain user from a PowerShell session",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectServer": "WMI",
+          "ObjectType": "WMI Namespace",
+          "ObjectName": "ROOT\\subscription",
+          "OperationType": "Object Access",
+          "AccessList": "%%1550",
+          "AccessMask": "0x2"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Routine access to the ROOT\\CIMV2 namespace by a monitoring service account; ObjectName does not contain 'subscription'",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "svc-monitor",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5B10C4",
+          "ObjectServer": "WMI",
+          "ObjectType": "WMI Namespace",
+          "ObjectName": "ROOT\\CIMV2",
+          "OperationType": "Object Access",
+          "AccessList": "%%1552",
+          "AccessMask": "0x1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

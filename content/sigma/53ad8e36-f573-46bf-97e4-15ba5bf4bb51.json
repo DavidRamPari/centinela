@@ -1,0 +1,110 @@
+{
+  "rule": {
+    "id": "53ad8e36-f573-46bf-97e4-15ba5bf4bb51",
+    "title": "Password Change on Directory Service Restore Mode (DSRM) Account",
+    "level": "high",
+    "status": "stable",
+    "author": "Thomas Patzke",
+    "path": "windows/builtin/security/win_security_susp_dsrm_password_change.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_dsrm_password_change.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró el evento 4794, que indica un intento de establecer la contraseña del administrador de Directory Services Restore Mode (DSRM). Si no corresponde a un mantenimiento planificado del DC, trátelo como posible persistencia en un controlador de dominio.",
+      "what_it_detects": "Cualquier evento de Windows Security con EventID 4794. Se genera en un controlador de dominio cuando se establece la contraseña del administrador DSRM, normalmente con ntdsutil 'set dsrm password', incluida la opción 'sync from domain account'.",
+      "why_it_matters": "La cuenta DSRM es administrador local de cada controlador de dominio. Si un atacante conoce su contraseña y cambia DsrmAdminLogonBehavior para permitir el inicio de sesión por red, conserva acceso administrativo al DC aunque se restablezcan las contraseñas del dominio (T1098, manipulación de cuentas).",
+      "triage_steps": [
+        "Identifique el DC (Computer), SubjectUserName, SubjectDomainName y Workstation. Revise el campo Status: 0x0 significa que el cambio se aplicó.",
+        "Busque un ticket de cambio o una promoción de DC que coincida con la hora y la cuenta, y confírmelo con los administradores del DC.",
+        "Haga pivote con SubjectLogonId hacia el evento 4624 correspondiente para obtener el tipo de inicio de sesión, la IP y el equipo de origen.",
+        "En el mismo DC, dentro de +/- 15 minutos, revise la creación de procesos (4688/Sysmon 1) en busca de ntdsutil.exe o scripts, y analice CommandLine y ParentImage.",
+        "Revise HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DsrmAdminLogonBehavior. Un valor 2 permite iniciar sesión por red con la cuenta DSRM y es una señal de alerta grave.",
+        "Revise alertas e inicios de sesión anteriores del mismo usuario y del mismo equipo de origen, en especial volcado de credenciales o DCSync."
+      ],
+      "false_positives": [
+        "Instalación inicial o promoción de un controlador de dominio.",
+        "Rotación programada de la contraseña DSRM por parte de los administradores del dominio, a veces con un script de ntdsutil 'sync from domain account'.",
+        "Recuperación de un DC o pruebas de recuperación ante desastres en las que se restablece la contraseña DSRM."
+      ],
+      "response_steps": [
+        "Antes de actuar, verifique con el responsable de la cuenta y los administradores del DC. Cierre la alerta como benigna solo si coincide con un cambio documentado.",
+        "Si el cambio no estaba autorizado, restablezca con ntdsutil la contraseña DSRM del DC afectado con un valor nuevo y robusto guardado en un vault.",
+        "Si DsrmAdminLogonBehavior fue modificado, elimínelo o devuélvalo a 0. Deshabilite o restablezca la cuenta que hizo el cambio y revoque sus sesiones.",
+        "Considere el dominio potencialmente comprometido: busque otra persistencia, como cuentas privilegiadas nuevas, cambios en GPO o DCSync, y escale a respuesta a incidentes."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este evento es poco común fuera de trabajos planificados en los DC, y un cambio no autorizado le da al atacante acceso administrativo persistente a un controlador de dominio."
+    },
+    "en": {
+      "summary": "A domain controller logged Event 4794, meaning someone tried to set the Directory Services Restore Mode (DSRM) administrator password. Unless this was planned DC maintenance, treat it as possible persistence on a domain controller.",
+      "what_it_detects": "Any Windows Security event with EventID 4794. The event is logged on a domain controller when the DSRM administrator password is set, usually through ntdsutil 'set dsrm password', including the 'sync from domain account' option.",
+      "why_it_matters": "The DSRM account is a local administrator on every domain controller. An attacker who knows its password, and changes DsrmAdminLogonBehavior to allow network logon, can keep administrative access to the DC even after domain passwords are reset (T1098, Account Manipulation).",
+      "triage_steps": [
+        "Identify the DC (Computer), SubjectUserName, SubjectDomainName and Workstation. Check the Status field: 0x0 means the change succeeded.",
+        "Look for a change ticket or DC build/promotion matching this time and this account. Confirm it with the DC administrators.",
+        "Pivot on SubjectLogonId to the matching 4624 logon: get the logon type, source IP and source host.",
+        "On the same DC within +/- 15 minutes, check process creation (4688/Sysmon 1) for ntdsutil.exe or scripts and review their CommandLine and ParentImage.",
+        "Check HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DsrmAdminLogonBehavior. A value of 2 allows network logons with the DSRM account and is a strong warning sign.",
+        "Review earlier alerts and logons for the same user and source host, especially credential dumping or DCSync activity."
+      ],
+      "false_positives": [
+        "Initial installation or promotion of a domain controller.",
+        "Scheduled DSRM password rotation by domain administrators, sometimes scripted with ntdsutil 'sync from domain account'.",
+        "DC recovery or disaster-recovery testing that resets the DSRM password."
+      ],
+      "response_steps": [
+        "Verify with the account owner and DC administrators before taking action. Close the alert as benign only if a documented change matches.",
+        "If the change was not authorized, reset the DSRM password on the affected DC with ntdsutil to a new strong value stored in a vault.",
+        "Remove or reset DsrmAdminLogonBehavior to 0 if it was changed. Disable or reset the subject account and revoke its sessions.",
+        "Treat the domain as potentially compromised: hunt for other persistence such as new privileged accounts, GPO changes and DCSync, and escalate to incident response."
+      ],
+      "severity_rationale": "High fits because this event is rare outside planned DC work, and an unauthorized change gives an attacker durable administrator access to a domain controller."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unexpected account sets the DSRM password on a domain controller, and the change succeeds.",
+        "event": {
+          "EventID": 4794,
+          "Channel": "Security",
+          "Provider_Name": "Microsoft-Windows-Security-Auditing",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1187",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "Workstation": "DC-01",
+          "Status": "0x0"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Near miss: event 4724 for an ordinary password reset on a domain user account, not the DSRM account.",
+        "event": {
+          "EventID": 4724,
+          "Channel": "Security",
+          "Provider_Name": "Microsoft-Windows-Security-Auditing",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "helpdesk01",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x52B1C0",
+          "TargetUserName": "mlopez",
+          "TargetDomainName": "ANDES"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "55e29995-75e7-451a-bef0-6225e2f13597",
+    "title": "Potential Credential Dumping Via LSASS SilentProcessExit Technique",
+    "level": "critical",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/registry/registry_event/registry_event_silentprocessexit_lsass.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_silentprocessexit_lsass.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió una clave o un valor de registro bajo SilentProcessExit\\lsass.exe, lo que puede hacer que Windows genere un volcado de la memoria de LSASS cuando el proceso termina. Es un indicio fuerte de preparación o ejecución de volcado de credenciales.",
+      "what_it_detects": "Eventos de registro cuyo TargetObject contiene 'Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe', como los valores ReportingMode, LocalDumpFolder o DumpType que configuran el monitor de salida de procesos de Windows Error Reporting para LSASS.",
+      "why_it_matters": "La memoria de LSASS contiene credenciales como hashes NTLM y tickets Kerberos. Abusar de SilentProcessExit permite que WerFault escriba un volcado completo de LSASS sin usar un dumper conocido (ATT&CK T1003.001, LSASS Memory).",
+      "triage_steps": [
+        "Revise TargetObject, el nombre del valor y Details: anote LocalDumpFolder, DumpType (2 = volcado completo), ReportingMode y cualquier ruta en MonitorProcess.",
+        "Identifique el Image y el usuario que escribieron la clave; revise el árbol de procesos (padre e hijos) y la línea de comandos.",
+        "Verifique en Image File Execution Options\\lsass.exe si se configuró un valor GlobalFlag (0x200) en el mismo periodo.",
+        "Busque archivos .dmp nuevos en LocalDumpFolder y en %TEMP%, y procesos WerFault.exe relacionados con lsass en el host dentro de +/- 15 minutos.",
+        "Busque creación, compresión o transferencia saliente de archivos .dmp desde el host después del cambio de registro.",
+        "Revise alertas previas del mismo host y usuario, y los inicios de sesión de esa cuenta en otros equipos, buscando movimiento lateral."
+      ],
+      "false_positives": [
+        "La regla indica que son improbables; casos raros son ejercicios autorizados de red team o pruebas de penetración.",
+        "Depuración intencional de LSASS por soporte de Microsoft o ingenieros internos, confirmada con un ticket de cambio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo y los registros de cambios si la actividad está autorizada; si no lo está, aísle el endpoint.",
+        "Preserve las claves de registro, los volcados y la evidencia de procesos; luego elimine las entradas de SilentProcessExit e IFEO y los archivos de volcado.",
+        "Asuma que las credenciales del host están comprometidas: restablezca contraseñas de cuentas que iniciaron sesión allí, incluidas cuentas de servicio y privilegiadas; evalúe restablecer krbtgt si se trata de un controlador de dominio.",
+        "Busque en todo el entorno la misma ruta de registro y la herramienta que la escribió, y habilite LSA protection (RunAsPPL) o Credential Guard cuando sea posible."
+      ],
+      "severity_rationale": "El nivel crítico corresponde porque esta clave casi no tiene uso legítimo y habilita directamente el robo de credenciales desde la memoria de LSASS."
+    },
+    "en": {
+      "summary": "A registry key or value was written under SilentProcessExit\\lsass.exe, which can make Windows dump LSASS memory when the process exits. This is a strong indicator of credential dumping preparation or execution.",
+      "what_it_detects": "Registry events whose TargetObject contains 'Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe', such as ReportingMode, LocalDumpFolder or DumpType values that configure the Windows Error Reporting process-exit monitor for LSASS.",
+      "why_it_matters": "LSASS memory holds credentials such as NTLM hashes and Kerberos tickets. Abusing SilentProcessExit lets attackers have WerFault write a full LSASS dump without running a known dumper against it (ATT&CK T1003.001, LSASS Memory).",
+      "triage_steps": [
+        "Review TargetObject, the value name and Details: note LocalDumpFolder, DumpType (2 = full dump), ReportingMode and any MonitorProcess path.",
+        "Identify the Image and user that wrote the key; check the process tree (parent and children) and command line.",
+        "Check Image File Execution Options\\lsass.exe for a GlobalFlag value (0x200) set around the same time.",
+        "Search LocalDumpFolder and the default %TEMP% for new .dmp files, and look for WerFault.exe processes touching lsass on the host within +/- 15 minutes.",
+        "Look for file creation, archiving or outbound transfer of .dmp files from the host after the registry change.",
+        "Check earlier alerts for the same host and user, and logons by that account on other hosts, for signs of lateral movement."
+      ],
+      "false_positives": [
+        "Rule lists none as likely; rare cases are authorized red-team or penetration tests.",
+        "Deliberate debugging of LSASS by Microsoft support or internal engineers, confirmed through a change ticket."
+      ],
+      "response_steps": [
+        "Confirm with the host owner and change records whether the activity is authorized; if not, isolate the endpoint.",
+        "Preserve the registry keys, dump files and process evidence, then delete the SilentProcessExit and IFEO entries and any dump files.",
+        "Assume credentials on the host are compromised: reset passwords for accounts that logged on there, including service and privileged accounts, and consider a krbtgt reset if a domain controller is affected.",
+        "Hunt across the environment for the same registry path and the writing tool, and enable LSA protection (RunAsPPL) or Credential Guard where possible."
+      ],
+      "severity_rationale": "Critical fits because this key has almost no legitimate use and directly enables theft of credentials from LSASS memory."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Command-line tool sets full dump mode for lsass via SilentProcessExit",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe\\DumpType",
+          "Details": "DWORD (0x00000002)"
+        }
+      },
+      {
+        "description": "Unknown binary sets LocalDumpFolder for lsass",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "User": "ANDES\\adm_lgomez",
+          "Image": "C:\\Users\\Public\\upd.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe\\LocalDumpFolder",
+          "Details": "C:\\Users\\Public\\tmp"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "SilentProcessExit monitoring configured for a different application, not lsass",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\notepad.exe\\ReportingMode",
+          "Details": "DWORD (0x00000002)"
+        }
+      },
+      {
+        "description": "Legitimate LSA configuration change unrelated to SilentProcessExit",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\RunAsPPL",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

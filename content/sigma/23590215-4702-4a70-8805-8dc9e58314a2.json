@@ -1,0 +1,103 @@
+{
+  "rule": {
+    "id": "23590215-4702-4a70-8805-8dc9e58314a2",
+    "title": "Registry-Free Process Scope COR_PROFILER",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_cor_profiler.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_cor_profiler.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.012"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell definió las variables de entorno COR_ENABLE_PROFILING, COR_PROFILER y COR_PROFILER_PATH. Así, cualquier proceso .NET iniciado desde esa sesión puede cargar una DLL no administrada arbitraria como profiler del CLR.",
+      "what_it_detects": "Eventos de Script Block Logging de PowerShell (4104) cuyo ScriptBlockText contiene las tres cadenas: $env:COR_ENABLE_PROFILING, $env:COR_PROFILER y $env:COR_PROFILER_PATH. Es la configuración de un profiler .NET a nivel de proceso, sin usar el registro.",
+      "why_it_matters": "Con estas variables, el CLR de .NET carga la DLL indicada en COR_PROFILER_PATH en cada proceso administrado hijo. Un atacante puede así ejecutar código dentro de procesos .NET confiables para lograr ejecución, persistencia o escalamiento de privilegios (ATT&CK T1574.012, Hijack Execution Flow: COR_PROFILER).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote el CLSID de COR_PROFILER, la ruta de la DLL en COR_PROFILER_PATH y el comando que se ejecuta después.",
+        "Reconstruya los scripts divididos en varias partes agrupando por ScriptBlockId. Revise el Path del script y el usuario y el host que lo ejecutaron.",
+        "Ubique la DLL en el host y revise su hash, firma, fecha de creación y ubicación. Las rutas escribibles por el usuario, como Public, Temp o AppData, son sospechosas.",
+        "En el mismo host, +/- 15 minutos, revise la creación de procesos: el proceso padre de powershell.exe y los procesos .NET hijos iniciados después.",
+        "Busque eventos de carga de imagen de la DLL del profiler en procesos .NET y conexiones de red desde esos procesos.",
+        "Revise alertas previas del mismo usuario y host. Busque también cambios relacionados de COR_* en el registro o variables de entorno de usuario creadas para persistencia."
+      ],
+      "false_positives": [
+        "Scripts legítimos de administradores o desarrolladores que activan un profiler .NET conocido, un agente APM o una herramienta de diagnóstico durante una sesión.",
+        "Pruebas autorizadas de red team o de Atomic Red Team sobre T1574.012."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del script o en los registros de cambios si el profiler y la DLL están aprobados.",
+        "Si no están aprobados, aísle el host y recolecte la DLL, los eventos de script block y la memoria de los procesos .NET afectados.",
+        "Finalice los procesos que cargaron la DLL. Elimine la DLL y las entradas COR_* de entorno o de registro solo después de preservar la evidencia.",
+        "Si la actividad maliciosa se confirma, restablezca las credenciales de la cuenta involucrada. Busque el hash de la DLL y el CLSID en otros endpoints."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque es un indicador fuerte de secuestro de ejecución, pero administradores y desarrolladores a veces definen estas variables de forma legítima, así que hay que validar el contexto."
+    },
+    "en": {
+      "summary": "A PowerShell script block set the COR_ENABLE_PROFILING, COR_PROFILER and COR_PROFILER_PATH environment variables. Any .NET process started from that session can then load an arbitrary unmanaged DLL as a CLR profiler.",
+      "what_it_detects": "PowerShell Script Block Logging events (4104) whose ScriptBlockText contains all three strings: $env:COR_ENABLE_PROFILING, $env:COR_PROFILER and $env:COR_PROFILER_PATH. This is registry-free, process-scope configuration of a .NET profiler.",
+      "why_it_matters": "Setting these variables makes the .NET CLR load the DLL in COR_PROFILER_PATH into every managed child process. Attackers can use this to run code inside trusted .NET processes for execution, persistence or privilege escalation (ATT&CK T1574.012, Hijack Execution Flow: COR_PROFILER).",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Record the COR_PROFILER CLSID, the COR_PROFILER_PATH DLL path and the command launched after the variables are set.",
+        "Rebuild multi-part scripts by grouping events on ScriptBlockId. Check the script Path and the user and host that ran it.",
+        "Find the DLL on the host. Check its hash, signature, creation time and location. User-writable paths such as Public, Temp or AppData are suspicious.",
+        "Within +/- 15 minutes on the same host, review process creation for the parent of powershell.exe and for any .NET child processes started afterwards.",
+        "Look for image-load events of the profiler DLL in .NET processes, and for network connections from those processes.",
+        "Check earlier alerts for the same user and host, and look for related COR_* registry changes or user environment variables set for persistence."
+      ],
+      "false_positives": [
+        "Legitimate administrative or developer scripts that enable a known .NET profiler, APM agent or diagnostic tool for one session.",
+        "Red-team or Atomic Red Team testing of T1574.012 on approved hosts."
+      ],
+      "response_steps": [
+        "Confirm with the script owner or change records whether the profiler and the DLL are approved.",
+        "If not approved, isolate the host and collect the DLL, the script block events and memory from the affected .NET processes.",
+        "Kill the processes that loaded the DLL. Remove the DLL and any COR_* environment or registry entries only after evidence is preserved.",
+        "Reset credentials for the involved account if the activity is confirmed malicious. Hunt for the DLL hash and CLSID on other endpoints."
+      ],
+      "severity_rationale": "Medium fits because this is a strong hijacking indicator, but administrators and developers do sometimes set these variables legitimately, so the context must be checked."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Atomic-style registry-free COR_PROFILER setup that points to a DLL in C:\\Users\\Public and then launches a new PowerShell process",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "5f1c2a7e-3b9d-4c61-9a0e-2d7b8f4e1c33",
+          "Path": "",
+          "ScriptBlockText": "$env:COR_ENABLE_PROFILING = 1; $env:COR_PROFILER = '{09108e71-974c-4010-89cb-acf471ae9e2c}'; $env:COR_PROFILER_PATH = 'C:\\Users\\Public\\prof.dll'; POWERSHELL -c 'Start-Sleep 1'"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin script that disables profiling for the current session. It never references $env:COR_PROFILER or $env:COR_PROFILER_PATH, so the |all condition is not met",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "a2d4e6f8-1b3c-4d5e-8f70-9a1b2c3d4e5f",
+          "Path": "C:\\Scripts\\Reset-DotNetEnv.ps1",
+          "ScriptBlockText": "$env:COR_ENABLE_PROFILING = 0; Write-Output 'CLR profiling disabled for this session'"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

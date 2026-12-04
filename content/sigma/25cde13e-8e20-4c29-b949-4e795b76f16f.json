@@ -1,0 +1,147 @@
+{
+  "rule": {
+    "id": "25cde13e-8e20-4c29-b949-4e795b76f16f",
+    "title": "Suspicious Teams Application Related ObjectAcess Event",
+    "level": "high",
+    "status": "test",
+    "author": "@SerkinValery",
+    "path": "windows/builtin/security/win_security_teams_suspicious_objectaccess.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_teams_suspicious_objectaccess.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1528"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto del cliente clásico de Teams (Teams.exe) accedió a la base de datos Cookies o a los archivos leveldb de Local Storage de Teams. Estos archivos pueden contener tokens de autenticación que permiten iniciar sesión como el usuario.",
+      "what_it_detects": "El evento de seguridad 4663 (acceso a objeto) cuando ObjectName contiene \\Microsoft\\Teams\\Cookies o \\Microsoft\\Teams\\Local Storage\\leveldb y ProcessName no es \\Microsoft\\Teams\\current\\Teams.exe. La regla solo funciona si una SACL audita esas rutas.",
+      "why_it_matters": "El cliente clásico de Teams guarda cookies de sesión y tokens en esos archivos. Con un token robado, un atacante puede entrar a Teams, Graph y otros recursos de Microsoft 365 como el usuario, a menudo sin MFA (ATT&CK T1528, robo de tokens de acceso de aplicaciones).",
+      "triage_steps": [
+        "Revise ProcessName, SubjectUserName, AccessMask y ObjectName. Confirme si el proceso abrió la base Cookies o los archivos leveldb y si pidió acceso de lectura.",
+        "Determine si ProcessName es un agente conocido (backup, antivirus, Update.exe de Teams) o un intérprete de scripts, LOLBin o binario sin firma en una ruta escribible por el usuario.",
+        "Con el ProcessId, busque la creación del proceso (4688/Sysmon 1). Revise el proceso padre y el CommandLine en busca de copia, compresión o extracción de tokens.",
+        "En el mismo host, revise una ventana de +/- 15 minutos para otros eventos 4663 sobre cookies de navegadores, Credential Manager o claves DPAPI.",
+        "Busque conexiones salientes o subidas de archivos desde ese proceso justo después del acceso.",
+        "Revise los inicios de sesión del usuario en Entra ID. Busque reutilización del token desde IP, dispositivos o user agents nuevos después de la alerta.",
+        "Consulte alertas anteriores para el mismo host, usuario y hash del binario."
+      ],
+      "false_positives": [
+        "Procesos Update.exe o el instalador Squirrel del propio Teams, que el filtro no excluye.",
+        "Herramientas de backup, migración de perfiles (USMT, carpetas conocidas de OneDrive) o sincronización de perfiles móviles.",
+        "Antivirus, escáneres de EDR o el indexador de Windows Search leyendo estos archivos.",
+        "Administradores o personal de mesa de ayuda que borran la caché de Teams al resolver problemas."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y con TI si la actividad era esperada. Recolecte el binario, su hash y el CommandLine.",
+        "Si es malicioso, aísle el endpoint y detenga el proceso. Conserve la memoria y los archivos accedidos como evidencia.",
+        "Revoque las sesiones y los refresh tokens del usuario en Entra ID. Luego restablezca la contraseña y revise sus métodos de MFA.",
+        "Elimine la herramienta y cualquier persistencia. Busque el mismo hash o CommandLine en otros hosts.",
+        "Revise la actividad del usuario en Teams, el buzón y SharePoint para detectar uso indebido del token y luego restablezca el acceso normal."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque es raro que un proceso externo lea los tokens de Teams, y una lectura exitosa puede dar acceso directo a la cuenta en la nube."
+    },
+    "en": {
+      "summary": "A process other than the classic Teams desktop client (Teams.exe) accessed the Teams Cookies database or Local Storage leveldb files. These files can hold authentication tokens that let someone sign in as the user.",
+      "what_it_detects": "Security event 4663 (object access) where ObjectName contains \\Microsoft\\Teams\\Cookies or \\Microsoft\\Teams\\Local Storage\\leveldb, and ProcessName is not \\Microsoft\\Teams\\current\\Teams.exe. The rule only works when a SACL audits these paths.",
+      "why_it_matters": "The classic Teams client stores session cookies and tokens in these files. A stolen token lets an attacker reach Teams, Graph and other Microsoft 365 resources as the user, often without MFA (ATT&CK T1528, Steal Application Access Token).",
+      "triage_steps": [
+        "Read ProcessName, SubjectUserName, AccessMask and ObjectName. Note whether the process opened the Cookies database or the leveldb files, and whether it requested read access.",
+        "Check whether ProcessName is a known agent (backup, AV, Teams Update.exe) or a script host, LOLBin, or unsigned binary in a user-writable path.",
+        "Use ProcessId to find the process creation (4688/Sysmon 1). Review the parent process and CommandLine for copy, archive or token-parsing activity.",
+        "On the same host, review the +/- 15 minute window for other 4663 events on browser cookie stores, Credential Manager or DPAPI keys.",
+        "Look for outbound network connections or file uploads from that process right after the access.",
+        "Check Entra ID sign-ins for the user. Look for token reuse from new IPs, devices or user agents after the alert time.",
+        "Check earlier alerts for the same host, user and binary hash."
+      ],
+      "false_positives": [
+        "Teams' own Update.exe or Squirrel installer processes, which the filter does not exclude.",
+        "Backup, profile migration (USMT, OneDrive known folders) or roaming profile sync tools.",
+        "Antivirus/EDR scanners or Windows Search indexer reading these files.",
+        "Administrators or helpdesk staff clearing the Teams cache during troubleshooting."
+      ],
+      "response_steps": [
+        "Verify with the user and IT whether the activity was expected. Collect the binary, its hash and the command line.",
+        "If malicious, isolate the endpoint and stop the process. Keep memory and the accessed files as evidence.",
+        "Revoke the user's sessions and refresh tokens in Entra ID, then reset the password and check MFA methods.",
+        "Remove the tool and any persistence. Hunt for the same hash or command line on other hosts.",
+        "Review the user's Teams, mailbox and SharePoint activity for misuse of the stolen token, then restore normal access."
+      ],
+      "severity_rationale": "High fits because outside processes rarely read Teams token stores, and a successful read can give an attacker direct cloud account access."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell reads the Teams Cookies database",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Teams\\Cookies",
+          "AccessMask": "0x1",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        }
+      },
+      {
+        "description": "Unknown binary in Temp reads a Teams Local Storage leveldb file",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Teams\\Local Storage\\leveldb\\000005.ldb",
+          "AccessMask": "0x1",
+          "ProcessId": "0x22f0",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\tkdump.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The legitimate Teams client accesses its own Cookies file, which the filter excludes",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Teams\\Cookies",
+          "AccessMask": "0x1",
+          "ProcessId": "0x0f10",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Microsoft\\Teams\\current\\Teams.exe"
+        }
+      },
+      {
+        "description": "PowerShell reads Teams logs.txt, which is not a token store",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Teams\\logs.txt",
+          "AccessMask": "0x1",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

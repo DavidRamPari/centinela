@@ -1,0 +1,141 @@
+{
+  "rule": {
+    "id": "8cde342c-ba48-4b74-b615-172c330f2e93",
+    "title": "Suspicious Renamed Comsvcs DLL Loaded By Rundll32",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/image_load/image_load_dll_comsvcs_load_renamed_version_by_rundll32.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_dll_comsvcs_load_renamed_version_by_rundll32.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "rundll32.exe cargó una DLL cuyo import hash coincide con comsvcs.dll de Windows, pero el archivo tiene otro nombre. Normalmente indica que se copió y renombró comsvcs.dll para usar su export MiniDump y volcar memoria, a menudo de LSASS, evadiendo detecciones por nombre.",
+      "what_it_detects": "Eventos de carga de imagen (Sysmon Event ID 7) donde Image termina en \\rundll32.exe, Hashes contiene un IMPHASH conocido de comsvcs.dll para varias versiones de Windows 10/11, e ImageLoaded no termina en \\comsvcs.dll.",
+      "why_it_matters": "comsvcs.dll exporta MiniDump, que permite generar un volcado de memoria de un proceso. Volcar LSASS expone credenciales y hashes (ATT&CK T1003.001, memoria de LSASS). Renombrar la DLL es una evasión deliberada, por lo que la alerta es muy sospechosa.",
+      "triage_steps": [
+        "Registre la ruta de ImageLoaded, Hashes, host, usuario y ProcessId; verifique si la DLL está en una carpeta escribible como Temp, Public o ProgramData.",
+        "Ubique el evento de creación del proceso rundll32 con ese ProcessId; revise CommandLine buscando MiniDump, #24, un PID y una ruta de salida, además de ParentImage.",
+        "Busque eventos ProcessAccess (Sysmon ID 10) en el mismo host donde rundll32 abra lsass.exe en una ventana de +/- 15 minutos.",
+        "Busque creación de archivos del volcado (.dmp, .bin o extensiones inusuales) y la copia de la DLL renombrada desde System32.",
+        "Pivotee por usuario y proceso padre: tipo de inicio de sesión, host de origen y comandos ejecutados antes y después de la alerta.",
+        "Busque el mismo hash o nombre de ImageLoaded en otros endpoints y alertas previas para este usuario o host."
+      ],
+      "false_positives": [
+        "Poco probable, según la regla. Ocasionalmente, ejercicios autorizados de red team o pruebas de penetración que reproducen el volcado de LSASS.",
+        "Scripts de respuesta a incidentes o depuración que copian comsvcs.dll con otro nombre; confirme con el responsable y el registro de cambios."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del activo y el equipo de seguridad si una prueba autorizada explica la actividad antes de actuar.",
+        "Si no está autorizada, aísle el endpoint mediante el EDR manteniéndolo encendido para el análisis forense.",
+        "Recolecte la DLL renombrada, los volcados, el árbol de procesos y evidencia de memoria; luego elimine los volcados de forma segura.",
+        "Considere comprometidas las credenciales de usuarios con sesión en el host: restablezca contraseñas, rote secretos de cuentas de servicio e invalide tickets Kerberos si aplica.",
+        "Busque movimiento lateral con las cuentas expuestas y bloquee las herramientas y rutas identificadas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque renombrar comsvcs.dll para cargarla con rundll32 casi no tiene uso legítimo y suele preceder al robo de credenciales de LSASS."
+    },
+    "en": {
+      "summary": "rundll32.exe loaded a DLL whose import hash matches Windows comsvcs.dll, but the file is not named comsvcs.dll. This usually means comsvcs.dll was copied and renamed so its MiniDump export could dump process memory, often LSASS, without triggering name-based detections.",
+      "what_it_detects": "Image load events (Sysmon Event ID 7) where Image ends with \\rundll32.exe, Hashes contains a known comsvcs.dll IMPHASH for several Windows 10/11 builds, and ImageLoaded does not end with \\comsvcs.dll.",
+      "why_it_matters": "comsvcs.dll exports MiniDump, which can write a process memory dump. Dumping LSASS exposes credentials and hashes (ATT&CK T1003.001, LSASS Memory). Renaming the DLL is a deliberate evasion step, so this alert is strongly suspicious.",
+      "triage_steps": [
+        "Record ImageLoaded path, Hashes, host, user and ProcessId; note whether the DLL sits in a user-writable folder like Temp, Public or ProgramData.",
+        "Find the rundll32 process creation event for that ProcessId; review CommandLine for MiniDump, #24, a PID and an output path, plus ParentImage.",
+        "Check ProcessAccess events (Sysmon ID 10) on the same host for rundll32 opening lsass.exe within +/- 15 minutes.",
+        "Look for file creation events for the dump output (.dmp, .bin or odd extensions) and for the renamed DLL being copied from System32.",
+        "Pivot on the user and parent process: logon type, source host, other commands run before and after the alert.",
+        "Search for the same ImageLoaded hash or filename on other endpoints and for earlier alerts for this user or host."
+      ],
+      "false_positives": [
+        "Unlikely, per the rule. Rarely, authorized red team or penetration testing exercises reproducing LSASS dumping.",
+        "Possible incident response or debugging scripts that copy comsvcs.dll under a different name; confirm with the owner and change record."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner and security team whether an authorized test explains the activity before acting.",
+        "If unauthorized, isolate the endpoint through EDR while keeping it powered on for forensics.",
+        "Collect the renamed DLL, any dump files, process tree and memory evidence, then delete dump files securely.",
+        "Treat credentials of users logged on to the host as compromised: reset passwords, rotate service account secrets, and invalidate Kerberos tickets where applicable.",
+        "Hunt for lateral movement using the exposed accounts and block the identified tooling and paths."
+      ],
+      "severity_rationale": "High fits because renaming comsvcs.dll to load it with rundll32 has almost no legitimate use and usually precedes credential theft from LSASS."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "rundll32 loads a renamed copy of comsvcs.dll (Windows 11 21H2 imphash) from C:\\Users\\Public",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "ImageLoaded": "C:\\Users\\Public\\svchelper.dll",
+          "Hashes": "SHA1=0000000000000000000000000000000000000001,MD5=00000000000000000000000000000001,SHA256=0000000000000000000000000000000000000000000000000000000000000001,IMPHASH=EED93054CB555F3DE70EAA9787F32EBB",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      },
+      {
+        "description": "SysWOW64 rundll32 loads renamed comsvcs.dll (Windows 10 2004 x86 imphash) from Temp",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-FS02.andes.example.com",
+          "User": "ANDES\\svc_backup",
+          "ProcessId": 4388,
+          "Image": "C:\\Windows\\SysWOW64\\rundll32.exe",
+          "ImageLoaded": "C:\\Windows\\Temp\\c.tmp",
+          "Hashes": "MD5=00000000000000000000000000000002,SHA256=0000000000000000000000000000000000000000000000000000000000000002,IMPHASH=281d618f4e6271e527e6386ea6f748de",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "rundll32 loads the genuine comsvcs.dll from System32; excluded by the filter",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 5012,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\comsvcs.dll",
+          "Hashes": "SHA1=0000000000000000000000000000000000000003,MD5=00000000000000000000000000000003,SHA256=0000000000000000000000000000000000000000000000000000000000000003,IMPHASH=EED93054CB555F3DE70EAA9787F32EBB",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      },
+      {
+        "description": "rundll32 loads an unrelated DLL whose imphash is not in the comsvcs list",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "ProcessId": 7344,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\shell32.dll",
+          "Hashes": "SHA1=0000000000000000000000000000000000000004,MD5=00000000000000000000000000000004,SHA256=0000000000000000000000000000000000000000000000000000000000000004,IMPHASH=0123456789abcdef0123456789abcdef",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

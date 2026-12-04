@@ -1,0 +1,113 @@
+{
+  "rule": {
+    "id": "9b111d8e-92e0-4153-88bc-daefc1333aba",
+    "title": "DMSA Link Attributes Modified",
+    "level": "low",
+    "status": "experimental",
+    "author": "Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_modification_of_dmsa_link_attribute.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_modification_of_dmsa_link_attribute.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1078.002",
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó .Put() de ADSI para escribir el atributo msDS-ManagedAccountPrecededByLink con un nombre distintivo. Puede ser parte de la técnica BadSuccessor de escalamiento de privilegios con dMSA en Windows Server 2025.",
+      "what_it_detects": "Registros de Script Block Logging de PowerShell (Event ID 4104) donde ScriptBlockText contiene '.Put(\"msDS-ManagedAccountPrecededByLink' y 'CN=', es decir, un script asigna el vínculo de predecesor de un dMSA a un objeto de AD.",
+      "why_it_matters": "Con BadSuccessor, un atacante que puede crear o controlar una cuenta de servicio administrada delegada (dMSA) la vincula con una cuenta privilegiada, como un Domain Admin, y el dMSA hereda sus privilegios. Corresponde a manipulación de cuentas (T1098) y abuso de cuentas de dominio válidas (T1078.002).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo e identifique el objeto dMSA modificado y el DN escrito en msDS-ManagedAccountPrecededByLink.",
+        "Verifique si el DN de destino es una cuenta privilegiada (Domain Admins, Enterprise Admins, krbtgt, cuentas de servicio Tier 0).",
+        "Identifique el usuario y el host que ejecutaron el script y confirme si son administradores de AD autorizados con un ticket de cambio aprobado.",
+        "En los controladores de dominio, busque eventos 5136 del atributo y de msDS-DelegatedMSAState, y la creación reciente de un dMSA (5137).",
+        "Pivotee en el mismo host y usuario +/- 15 minutos buscando otro PowerShell, Rubeus o herramientas Kerberos, y solicitudes TGS hechas como el dMSA.",
+        "Revise quién tiene permisos CreateChild o de escritura en la OU del dMSA y busque alertas previas de ese usuario."
+      ],
+      "false_positives": [
+        "Migración legítima de una cuenta de servicio a dMSA realizada por administradores de AD y documentada en una solicitud de cambio.",
+        "Pruebas en laboratorio de equipos de identidad o seguridad que validan la configuración de dMSA."
+      ],
+      "response_steps": [
+        "Si el vínculo no está autorizado, registre los valores del atributo y, con la evidencia preservada, limpie msDS-ManagedAccountPrecededByLink y deshabilite el dMSA.",
+        "Deshabilite o restablezca las credenciales de la cuenta que ejecutó el script y aísle el host de origen si se confirma el compromiso.",
+        "Restablezca la contraseña de la cuenta privilegiada vinculada, invalide los tickets Kerberos y revise su actividad reciente.",
+        "Elimine los permisos excesivos en la OU que permiten crear dMSA y agregue monitoreo de futuros cambios en dMSA."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque las migraciones legítimas a dMSA usan este atributo, pero escale de inmediato si el vínculo apunta a una cuenta privilegiada sin cambio aprobado."
+    },
+    "en": {
+      "summary": "A PowerShell script block used ADSI .Put() to write the msDS-ManagedAccountPrecededByLink attribute with a distinguished name. This can be a step in the BadSuccessor dMSA privilege escalation technique on Windows Server 2025.",
+      "what_it_detects": "PowerShell Script Block Logging (Event ID 4104) where ScriptBlockText contains both '.Put(\"msDS-ManagedAccountPrecededByLink' and 'CN=', meaning a script is setting a dMSA's predecessor link to an AD object.",
+      "why_it_matters": "With BadSuccessor, an attacker who can create or control a delegated Managed Service Account (dMSA) links it to a privileged account such as a Domain Admin. The dMSA then inherits that account's privileges. This maps to account manipulation (T1098) and abuse of valid domain accounts (T1078.002).",
+      "triage_steps": [
+        "Read the full ScriptBlockText and note which dMSA object is modified and which DN is written into msDS-ManagedAccountPrecededByLink.",
+        "Check whether the target DN is a privileged account (Domain Admins, Enterprise Admins, krbtgt, Tier 0 service accounts).",
+        "Identify the user and host that ran the script, then confirm whether they are authorized AD administrators with an approved migration change ticket.",
+        "On domain controllers, look for directory service change events (5136) for the attribute and msDS-DelegatedMSAState, plus a recently created dMSA (5137).",
+        "Pivot on the same host and user within +/- 15 minutes for other PowerShell, Rubeus or Kerberos tooling, and for TGS requests made as the dMSA.",
+        "Review who has CreateChild or write rights on the OU containing the dMSA and look for earlier alerts on that user."
+      ],
+      "false_positives": [
+        "Legitimate migration of a service account to a dMSA by AD administrators, documented in a change request.",
+        "Lab or testing activity by identity or security teams validating dMSA configuration."
+      ],
+      "response_steps": [
+        "If the link is unauthorized, record the attribute values, then clear msDS-ManagedAccountPrecededByLink and disable the dMSA once evidence is preserved.",
+        "Disable or reset credentials of the account that ran the script and isolate the source host if compromise is confirmed.",
+        "Reset the password of the linked privileged account and invalidate Kerberos tickets; review its recent activity.",
+        "Remove excessive OU permissions that allow dMSA creation and add monitoring for future dMSA changes."
+      ],
+      "severity_rationale": "Low fits because legitimate dMSA migrations use this attribute, but escalate right away if the link points to a privileged account without an approved change."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ADSI script links a newly created dMSA to the domain Administrator account",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$dmsa = [ADSI]\"LDAP://CN=svc_backup_dmsa,OU=Temp,DC=andes,DC=example,DC=com\"; $dmsa.Put(\"msDS-ManagedAccountPrecededByLink\", \"CN=Administrator,CN=Users,DC=andes,DC=example,DC=com\"); $dmsa.Put(\"msDS-DelegatedMSAState\", 2); $dmsa.SetInfo()",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\link.ps1",
+          "UserID": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Script only reads the attribute with Get(), no Put() write",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$dmsa = [ADSI]\"LDAP://CN=svc_backup_dmsa,OU=Temp,DC=andes,DC=example,DC=com\"; $dmsa.Get(\"msDS-ManagedAccountPrecededByLink\")",
+          "Path": "C:\\Scripts\\audit_dmsa.ps1",
+          "UserID": "ANDES\\mlopez"
+        }
+      },
+      {
+        "description": "Put() of the attribute without any CN= distinguished name in the script block",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$obj.Put(\"msDS-ManagedAccountPrecededByLink\", $targetDn); $obj.SetInfo()",
+          "Path": "C:\\Scripts\\helper.ps1",
+          "UserID": "ANDES\\mlopez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "0cb8d736-995d-4ce7-a31e-1e8d452a1459",
+    "title": "Potential EventLog File Location Tampering",
+    "level": "high",
+    "status": "test",
+    "author": "D3F7A5105",
+    "path": "windows/registry/registry_set/registry_set_evtx_file_key_tamper.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_evtx_file_key_tamper.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó el valor \"File\" de una clave del servicio EventLog para que apunte a una ruta fuera de \\System32\\Winevt\\Logs\\. Esto puede redirigir un registro de eventos a una ubicación no supervisada y afectar la recolección y las alertas.",
+      "what_it_detects": "Escrituras en el registro (registry_set) cuyo TargetObject contiene \\SYSTEM\\CurrentControlSet\\Services\\EventLog\\ y termina en \\File, cuando Details no contiene la ruta predeterminada \\System32\\Winevt\\Logs\\.",
+      "why_it_matters": "Si un registro como Security o System se escribe en otra ruta, los agentes de recolección pueden dejar de leerlo y el atacante puede ocultar o borrar evidencia. Corresponde a la evasión de defensas mediante la manipulación del registro de eventos (ATT&CK T1685.001).",
+      "triage_steps": [
+        "Identifique en TargetObject qué registro cambió (Security, System, Application u otro) y revise la nueva ruta en Details: ¿es local, temporal, oculta o un recurso compartido?",
+        "Revise Image y el usuario del evento: reg.exe, powershell.exe o un binario desconocido son más sospechosos que una herramienta de gestión o el agente de GPO.",
+        "Busque el proceso padre y su CommandLine para obtener la cadena de ejecución completa que realizó el cambio.",
+        "Revise el mismo host +/- 15 minutos: limpieza de registros (wevtutil cl, evento 1102 o 104), detención del servicio EventLog, creación de servicios o actividad de credenciales.",
+        "Verifique si el archivo en la nueva ruta existe, su tamaño y si la recolección del SIEM para ese canal se detuvo después del cambio.",
+        "Consulte con el equipo de TI si existe una GPO o un cambio aprobado que reubique los registros, y busque el mismo cambio en otros hosts."
+      ],
+      "false_positives": [
+        "La regla indica falsos positivos desconocidos.",
+        "Reubicación aprobada de los registros a otro disco (por ejemplo D:\\Logs) mediante GPO o un script de administración por falta de espacio.",
+        "Software de gestión de logs o de hardening que configura rutas personalizadas para los registros de eventos."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del host si el cambio estaba autorizado; si no lo estaba, trátelo como incidente.",
+        "Aísle el endpoint si hay otras señales de compromiso, como limpieza de logs, persistencia o movimiento lateral.",
+        "Restaure el valor File a la ruta predeterminada %SystemRoot%\\System32\\Winevt\\Logs\\<Registro>.evtx y reinicie el servicio EventLog o el host en una ventana controlada.",
+        "Preserve el archivo .evtx de la ruta alternativa para el análisis forense antes de eliminarlo.",
+        "Revise la cuenta que hizo el cambio, restablezca sus credenciales si fue comprometida y busque el mismo cambio en todo el parque."
+      ],
+      "severity_rationale": "Es alta porque redirigir un registro de eventos rara vez es legítimo y deja ciega la detección del host."
+    },
+    "en": {
+      "summary": "The \"File\" value of an EventLog service key was changed to a path outside \\System32\\Winevt\\Logs\\. This can redirect an event log to an unmonitored location and break collection and alerting.",
+      "what_it_detects": "Registry value writes (registry_set) where TargetObject contains \\SYSTEM\\CurrentControlSet\\Services\\EventLog\\ and ends with \\File, and Details does not contain the default \\System32\\Winevt\\Logs\\ path.",
+      "why_it_matters": "If a log such as Security or System is written elsewhere, collectors may stop reading it and an attacker can hide or delete evidence. This maps to defense impairment by tampering with event logging (ATT&CK T1685.001).",
+      "triage_steps": [
+        "Check TargetObject to see which log changed (Security, System, Application or other) and check the new path in Details: local, temp, hidden or a network share?",
+        "Review Image and the user: reg.exe, powershell.exe or an unknown binary is more suspicious than a management tool or the Group Policy client.",
+        "Find the parent process and its CommandLine to get the full execution chain behind the change.",
+        "Review the same host +/- 15 minutes: log clearing (wevtutil cl, event 1102 or 104), EventLog service stops, new services or credential activity.",
+        "Check whether the file at the new path exists, its size, and whether SIEM collection for that channel stopped after the change.",
+        "Ask IT whether a GPO or approved change relocates logs, and search for the same change on other hosts."
+      ],
+      "false_positives": [
+        "The rule lists false positives as unknown.",
+        "Approved log relocation to another drive (for example D:\\Logs) through GPO or an admin script because of disk space.",
+        "Log management or hardening software that sets custom event log paths."
+      ],
+      "response_steps": [
+        "Confirm with the host owner whether the change was authorized; if not, handle it as an incident.",
+        "Isolate the endpoint if there are other signs of compromise, such as log clearing, persistence or lateral movement.",
+        "Restore File to %SystemRoot%\\System32\\Winevt\\Logs\\<Log>.evtx and restart the EventLog service or host in a controlled window.",
+        "Preserve the .evtx file at the alternate path for forensics before removing it.",
+        "Review the account that made the change, reset its credentials if compromised, and hunt for the same change across the fleet."
+      ],
+      "severity_rationale": "High because redirecting an event log is rarely legitimate and blinds host-based detection."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe redirects the Security log to a temp folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Security\\File",
+          "Details": "C:\\Users\\Public\\Temp\\sec.evtx"
+        }
+      },
+      {
+        "description": "PowerShell points the System log to a network share",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS01.andes.example.com",
+          "User": "ANDES\\adm-mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\System\\File",
+          "Details": "\\\\files.example.com\\drop\\sys.evtx"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "File value set to the default Winevt\\Logs path is excluded by the filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\File",
+          "Details": "%SystemRoot%\\System32\\Winevt\\Logs\\Application.evtx"
+        }
+      },
+      {
+        "description": "Write to MaxSize under the EventLog key does not end with \\File",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Security\\MaxSize",
+          "Details": "DWORD (0x08000000)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

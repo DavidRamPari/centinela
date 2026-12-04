@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "350dfb37-3706-4cdc-9e2e-5e24bc3a46df",
+    "title": "MSSQL Disable Audit Settings",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_disable_audit_settings.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_disable_audit_settings.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una instancia de SQL Server registró una sentencia ALTER SERVER AUDIT o DROP SERVER AUDIT (evento 33205), lo que puede indicar que alguien deshabilitó, modificó o eliminó la auditoría del servidor.",
+      "what_it_detects": "Evento 33205 del log Application con un proveedor MSSQL cuyo campo Data contiene 'statement:ALTER SERVER AUDIT' o 'statement:DROP SERVER AUDIT'. También coincide con ALTER SERVER AUDIT SPECIFICATION.",
+      "why_it_matters": "Un atacante con permisos sysadmin puede apagar o eliminar auditorías de SQL Server para que no se registren acciones posteriores, como crear logins, procedimientos de inicio o leer datos. Es deterioro de defensas: desactivar registros de seguridad.",
+      "triage_steps": [
+        "Lea la sentencia en Data: STATE = OFF, DROP, cambio de destino o grupos de acciones eliminados son sospechosos. STATE = ON tras mantenimiento suele ser benigno.",
+        "Identifique server_principal_name, session_server_principal_name, client_ip y application_name en Data. Verifique si el login es una cuenta DBA conocida.",
+        "Busque un ticket de cambio aprobado o ventana de mantenimiento para esa instancia y horario.",
+        "Pivotee en la misma instancia +/- 15 minutos: nuevos logins, sp_addsrvrolemember, habilitación de xp_cmdshell, procedimientos de inicio o cambios con sp_configure.",
+        "Pivotee por client_ip y el login en otros servidores SQL y eventos de inicio de sesión de Windows buscando equipos u horarios inusuales.",
+        "Revise en el host procesos hijos de sqlservr.exe, como cmd.exe o powershell.exe.",
+        "Revise alertas previas del mismo login, host e instancia."
+      ],
+      "false_positives": [
+        "DBA creando, ajustando o rotando la configuración de auditoría en la implementación inicial o en un cambio aprobado.",
+        "Ciclos temporales STATE = OFF / ON necesarios para modificar propiedades de la auditoría, con reactivación inmediata.",
+        "Herramientas de despliegue o cumplimiento (DSC, scripts) que reaplican la configuración de auditoría."
+      ],
+      "response_steps": [
+        "Confirme con el equipo DBA y el dueño del login si el cambio estaba autorizado.",
+        "Si no lo estaba, reactive o recree la auditoría y preserve los archivos de auditoría y el log Application.",
+        "Deshabilite o restablezca las credenciales del login usado y revise los miembros del rol sysadmin.",
+        "Busque persistencia en la instancia: logins nuevos, procedimientos de inicio, jobs del Agent, triggers y xp_cmdshell.",
+        "Restrinja ALTER ANY SERVER AUDIT y CONTROL SERVER a administradores nominados y alerte sobre cambios futuros."
+      ],
+      "severity_rationale": "Nivel alto porque deshabilitar auditorías es una tarea administrativa poco frecuente y deja sin visibilidad la actividad posterior con privilegios sysadmin."
+    },
+    "en": {
+      "summary": "A SQL Server instance logged an ALTER SERVER AUDIT or DROP SERVER AUDIT statement (event 33205), which may mean someone disabled, changed or deleted server auditing.",
+      "what_it_detects": "Application log event 33205 from an MSSQL provider whose Data field contains 'statement:ALTER SERVER AUDIT' or 'statement:DROP SERVER AUDIT'. It also matches ALTER SERVER AUDIT SPECIFICATION statements.",
+      "why_it_matters": "An attacker with sysadmin rights can turn off or drop SQL Server audits so that later actions are not recorded, such as adding logins, startup procedures or reading data. This is defense impairment: disabling security logging.",
+      "triage_steps": [
+        "Read the statement in Data: STATE = OFF, DROP, a changed audit destination or removed action groups are suspicious. STATE = ON after maintenance is usually benign.",
+        "Identify server_principal_name, session_server_principal_name, client_ip and application_name in Data. Check whether the login is a known DBA account.",
+        "Check for an approved change ticket or maintenance window covering this instance and time.",
+        "Pivot on the same instance within +/- 15 minutes: new logins, sp_addsrvrolemember, xp_cmdshell enablement, startup procedures or sp_configure changes.",
+        "Pivot on the source client_ip and the login across other SQL servers and Windows logon events for unusual hosts or times.",
+        "Look at the host for related process activity from sqlservr.exe, such as cmd.exe or powershell.exe children.",
+        "Review earlier alerts for the same login, host and instance."
+      ],
+      "false_positives": [
+        "DBAs creating, tuning or rotating audit configuration during initial setup or an approved change.",
+        "Temporary STATE = OFF / ON cycles needed to alter audit properties, followed immediately by re-enabling.",
+        "Deployment or compliance tooling (DSC, scripts) that reapplies audit configuration."
+      ],
+      "response_steps": [
+        "Confirm with the DBA team and the login owner whether the change was authorized.",
+        "If unauthorized, re-enable or recreate the audit and preserve existing audit files and the Application log.",
+        "Disable or reset the credentials of the login used and review sysadmin role membership.",
+        "Hunt for persistence on the instance: new logins, startup procedures, agent jobs, triggers and xp_cmdshell.",
+        "Restrict ALTER ANY SERVER AUDIT and CONTROL SERVER to named admins and alert on future changes."
+      ],
+      "severity_rationale": "High fits because disabling audits is a rare admin task and blinds defenders to subsequent sysadmin-level activity on the database server."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Audit disabled with ALTER SERVER AUDIT ... STATE = OFF by a non-DBA login",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-10-25 14:03:12.4410000 sequence_number:1 action_id:AL succeeded:true session_id:57 server_principal_name:ANDES\\jperez session_server_principal_name:ANDES\\jperez server_instance_name:SQL-PRD-01 database_name:master object_name:Audit-Prod class_type:A statement:ALTER SERVER AUDIT [Audit-Prod] WITH (STATE = OFF) client_ip:192.0.2.45 application_name:Microsoft SQL Server Management Studio - Query"
+        }
+      },
+      {
+        "description": "Audit dropped on a named instance",
+        "event": {
+          "Provider_Name": "MSSQL$REPORTING",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-RPT-02.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-10-25 14:05:40.1020000 sequence_number:1 action_id:DR succeeded:true session_id:61 server_principal_name:svc_report session_server_principal_name:svc_report server_instance_name:SQL-RPT-02\\REPORTING database_name:master object_name:Audit-Prod class_type:A statement:DROP SERVER AUDIT [Audit-Prod] client_ip:198.51.100.23 application_name:sqlcmd"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same provider and event ID but the statement creates an audit, not alter or drop",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-10-20 09:12:00.0000000 sequence_number:1 action_id:CR succeeded:true session_id:52 server_principal_name:ANDES\\dba_mrojas server_instance_name:SQL-PRD-01 database_name:master object_name:Audit-Prod class_type:A statement:CREATE SERVER AUDIT [Audit-Prod] TO FILE (FILEPATH = 'D:\\SQLAudit\\') client_ip:192.0.2.10 application_name:Microsoft SQL Server Management Studio"
+        }
+      },
+      {
+        "description": "Audit event recording a normal SELECT query",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-10-25 10:00:01.0000000 sequence_number:1 action_id:SL succeeded:true session_id:70 server_principal_name:app_ventas server_instance_name:SQL-PRD-01 database_name:Ventas object_name:Pedidos class_type:U statement:SELECT TOP 10 * FROM dbo.Pedidos client_ip:203.0.113.15 application_name:VentasApp"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

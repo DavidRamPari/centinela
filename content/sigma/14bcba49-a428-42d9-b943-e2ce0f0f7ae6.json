@@ -1,0 +1,106 @@
+{
+  "rule": {
+    "id": "14bcba49-a428-42d9-b943-e2ce0f0f7ae6",
+    "title": "Invoke-Obfuscation VAR++ LAUNCHER OBFUSCATION - System",
+    "level": "high",
+    "status": "test",
+    "author": "Timur Zinniatullin, oscd.community",
+    "path": "windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_var_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_var_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows cuyo ImagePath es un lanzador cmd /c que define variables de entorno y ejecuta PowerShell ofuscado reordenando cadenas con -f. Coincide con el patrón VAR++ LAUNCHER de Invoke-Obfuscation y casi nunca es legítimo.",
+      "what_it_detects": "Evento 7045 del log System generado por Service Control Manager. El ImagePath contiene '&&set', 'cmd', '/c' y '-f', además de al menos un marcador de formato entre {0} y {5}. Así oculta el lanzador VAR++ de Invoke-Obfuscation un comando de PowerShell en variables de entorno.",
+      "why_it_matters": "Los atacantes suelen instalar servicios para ejecutar código como SYSTEM, por ejemplo al moverse lateralmente con herramientas de creación remota de servicios. La ofuscación (T1027) oculta el payload de PowerShell (T1059.001), que a menudo descarga y ejecuta más código.",
+      "triage_steps": [
+        "Lea el ImagePath completo. Reconstruya a mano las cadenas de formato: ordene los fragmentos {N} según la lista después de -f y resuelva las variables definidas con 'set'.",
+        "Anote ServiceName, AccountName y StartType. Los nombres de servicio aleatorios y LocalSystem son típicos de las herramientas de ejecución remota.",
+        "Busque inicios de sesión (4624 tipo 3) en el host durante los 15 minutos previos para identificar la IP de origen y la cuenta que instaló el servicio.",
+        "Revise si services.exe creó procesos hijos cmd.exe o powershell.exe y qué conexiones de red hicieron esos procesos.",
+        "Busque en otros hosts eventos 7045 con el mismo ServiceName o un ImagePath similar para detectar movimiento lateral.",
+        "Revise si hubo alertas previas para el mismo host y la misma cuenta."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. En casos raros, un script de administración o despliegue podría crear un servicio con cmd /c, set y formato -f; confírmelo con el responsable antes de cerrar la alerta."
+      ],
+      "response_steps": [
+        "Confirme la intención maliciosa: decodifique el comando e identifique la cuenta y el host de origen.",
+        "Aísle el endpoint afectado y deshabilite o restablezca las credenciales usadas para instalar el servicio.",
+        "Después de preservar la evidencia, detenga y elimine el servicio malicioso y borre los archivos o mecanismos de persistencia que haya dejado.",
+        "Bloquee los IOC que obtenga, como URL, dominios y hashes, y búsquelos en todo el entorno.",
+        "Si el host fue comprometido como SYSTEM, restáurelo a un estado confiable y vigílelo por si hay reincidencia."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un servicio nuevo con PowerShell ofuscado no tiene usos legítimos conocidos y suele significar código ejecutándose como SYSTEM."
+    },
+    "en": {
+      "summary": "A new Windows service was installed whose ImagePath is a cmd /c launcher that sets environment variables and runs PowerShell obfuscated with -f format-string reordering. This matches the Invoke-Obfuscation VAR++ LAUNCHER pattern and is almost never legitimate.",
+      "what_it_detects": "System log event 7045 from Service Control Manager where ImagePath contains '&&set', 'cmd', '/c' and '-f' plus at least one format placeholder such as {0} to {5}. This is how Invoke-Obfuscation's VAR++ launcher hides a PowerShell command in environment variables.",
+      "why_it_matters": "Attackers often install services to run code as SYSTEM, for example during lateral movement with remote service creation tools. Obfuscation (T1027) hides the PowerShell payload (T1059.001), which commonly downloads and runs further code.",
+      "triage_steps": [
+        "Read the full ImagePath. Rebuild the format strings by hand: order the {N} pieces as listed after -f, and resolve the variables set with 'set'.",
+        "Note the ServiceName, AccountName and StartType. Random service names and LocalSystem are typical of remote execution tools.",
+        "Check for logon events (4624 type 3) on the host in the +/- 15 minutes before the alert to find the source IP and account that installed the service.",
+        "Review process creation on the host for cmd.exe and powershell.exe children of services.exe, and look at any network connections they made.",
+        "Search other hosts for 7045 events with the same ServiceName or a similar ImagePath to find lateral movement.",
+        "Look for earlier alerts for the same host and the same account."
+      ],
+      "false_positives": [
+        "The rule lists none known. Rarely, an admin or deployment script may build a service command with cmd /c, set and -f formatting; confirm with the owner before closing."
+      ],
+      "response_steps": [
+        "Confirm malicious intent by decoding the command and identifying the source account and host.",
+        "Isolate the affected endpoint and disable or reset the credentials used to install the service.",
+        "After you capture evidence, stop and delete the malicious service, then remove any dropped files or persistence.",
+        "Block the IOCs you recovered, such as URLs, domains and hashes, and hunt for them across the environment.",
+        "Restore the host from a known-good state if it was compromised as SYSTEM, then monitor it for recurrence."
+      ],
+      "severity_rationale": "High fits because obfuscated PowerShell in a new service has no known benign use and usually means code running as SYSTEM."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with a VAR++ launcher: cmd /c sets variables and runs PowerShell that uses {N} -f format strings.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "xKqTzPa",
+          "ImagePath": "CMD /C\"sET KUR=Invoke-Expression (New-Object Net.WebClient).DownloadString&&Set MxI=C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe ${ExEcut`IoN`cON`TExT}.\\\"invo`kEcoMm`A`ND\\\".( \\\"{2}{1}{0}\\\" -f 'pt','EscRi','INvOk' ).Invoke( ( .( \\\"{0}{1}\\\" -f'D','IR' ) ( \\\"{0}{1}\\\"-f'ENV:kU','R')).\\\"vAl`Ue\\\" )&& CMD /C%mXI%\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate agent service that uses cmd /c, &&set and a -f option but has no {N} format placeholders.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleMonitorAgent",
+          "ImagePath": "C:\\Windows\\System32\\cmd.exe /c set PATH=C:\\Tools&&set JAVA_HOME=C:\\Java&& C:\\Tools\\agent.exe -f C:\\Tools\\config.ini",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

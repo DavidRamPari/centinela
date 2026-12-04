@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "8c3c76ca-8f8b-4b1d-aaf3-81aebcd367c9",
+    "title": "Creation Exe for Service with Unquoted Path",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/file/file_event/file_event_win_creation_unquoted_service_path.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_creation_unquoted_service_path.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.009"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó el archivo C:\\program.exe en la raíz del disco del sistema. Ese archivo se ejecutaría en lugar de servicios cuya ruta sin comillas empieza con C:\\Program Files.",
+      "what_it_detects": "Eventos de creación de archivo (file_event) donde TargetFilename es exactamente C:\\program.exe, sin distinguir mayúsculas de minúsculas. La regla no revisa la configuración de los servicios.",
+      "why_it_matters": "Si un servicio tiene una ruta sin comillas, como C:\\Program Files\\App\\svc.exe, Windows puede ejecutar C:\\program.exe con los privilegios del servicio, a menudo SYSTEM. Esto sirve para escalar privilegios y persistir (la referencia usa T1574.009; la regla está etiquetada como T1547.009).",
+      "triage_steps": [
+        "Revise TargetFilename, Image y User del evento: ¿qué proceso creó C:\\program.exe y con qué cuenta?",
+        "Obtenga el hash de C:\\program.exe, su firma y metadatos, y compárelos con la inteligencia de amenazas interna. No lo ejecute.",
+        "Revise la cadena de procesos de Image (padre e hijos) en el mismo host, en una ventana de +/- 15 minutos.",
+        "Liste los servicios con ImagePath sin comillas y con espacios (wmic service get name,pathname) para identificar cuáles cargarían C:\\program.exe.",
+        "Busque ejecuciones de C:\\program.exe, sobre todo con services.exe como padre, y reinicios de servicios o del host después de la creación.",
+        "Busque alertas previas para el mismo host y usuario, y el mismo hash en otros endpoints."
+      ],
+      "false_positives": [
+        "Pruebas autorizadas de Atomic Red Team o pentesting que reproducen T1574.009.",
+        "Un instalador mal hecho o un script administrativo que copia un ejecutable en la raíz de C:, algo poco común."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del host si la actividad corresponde a una prueba autorizada.",
+        "Si no está autorizada, aísle el endpoint y conserve C:\\program.exe junto con los registros como evidencia antes de eliminarlo.",
+        "Corrija los ImagePath vulnerables agregando comillas y restrinja los permisos de escritura en C:\\.",
+        "Investigue el acceso inicial de la cuenta que creó el archivo y restablezca las credenciales comprometidas.",
+        "Busque el mismo hash y el mismo patrón en toda la flota, y verifique que los servicios afectados funcionen bien."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque casi ningún software legítimo crea C:\\program.exe y su presencia puede dar ejecución como SYSTEM."
+    },
+    "en": {
+      "summary": "A file named C:\\program.exe was created at the root of the system drive. Windows may run it instead of any service whose unquoted path starts with C:\\Program Files.",
+      "what_it_detects": "File creation events (file_event) where TargetFilename is exactly C:\\program.exe, matched case-insensitively. The rule does not inspect service configurations.",
+      "why_it_matters": "If a service path is unquoted, such as C:\\Program Files\\App\\svc.exe, Windows may run C:\\program.exe with the service's privileges, often SYSTEM. Attackers use this for privilege escalation and persistence (the reference uses T1574.009; the rule is tagged T1547.009).",
+      "triage_steps": [
+        "Check TargetFilename, Image and User in the event: which process created C:\\program.exe, and under which account?",
+        "Get the hash, signature and metadata of C:\\program.exe and check them against threat intel. Do not run the file.",
+        "Review the process tree of Image (parent and child processes) on the same host within +/- 15 minutes.",
+        "List services whose ImagePath is unquoted and contains spaces (wmic service get name,pathname) to find which ones would load C:\\program.exe.",
+        "Look for executions of C:\\program.exe, especially with services.exe as parent, and for service or host restarts after the file was created.",
+        "Check earlier alerts for the same host and user, and look for the same hash on other endpoints."
+      ],
+      "false_positives": [
+        "Authorized Atomic Red Team or penetration tests that reproduce T1574.009.",
+        "A badly built installer or admin script that copies an executable to the root of C:. This is rare."
+      ],
+      "response_steps": [
+        "Ask the host owner whether this was an authorized test.",
+        "If it was not authorized, isolate the endpoint. Keep C:\\program.exe and the logs as evidence before you remove the file.",
+        "Fix vulnerable ImagePath values by adding quotes, and restrict write permissions on C:\\.",
+        "Investigate how the creating account got access and reset any compromised credentials.",
+        "Search the whole fleet for the same hash and the same pattern, then check that the affected services work correctly."
+      ],
+      "severity_rationale": "High fits because legitimate software almost never creates C:\\program.exe, and the file can give an attacker execution as SYSTEM."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon event 11: PowerShell copies a payload to C:\\program.exe",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\program.exe",
+          "User": "ANDES\\jperez",
+          "ProcessId": 4312,
+          "CreationUtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "Same path written in a different case by cmd.exe (case-insensitive match)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "TargetFilename": "c:\\PROGRAM.EXE",
+          "User": "ANDES\\mrojas",
+          "ProcessId": 7720,
+          "CreationUtcTime": "2024-10-25 15:41:03.112"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate program.exe inside a Program Files subfolder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetFilename": "C:\\Program Files\\Contoso\\program.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 2210,
+          "CreationUtcTime": "2024-10-25 09:12:44.020"
+        }
+      },
+      {
+        "description": "A similar file name in the root of C: that is not an exact match",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetFilename": "C:\\program.exe.bak",
+          "User": "ANDES\\jperez",
+          "ProcessId": 3988,
+          "CreationUtcTime": "2024-10-25 10:05:31.700"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

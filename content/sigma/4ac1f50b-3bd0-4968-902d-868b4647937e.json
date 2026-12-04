@@ -1,0 +1,147 @@
+{
+  "rule": {
+    "id": "4ac1f50b-3bd0-4968-902d-868b4647937e",
+    "title": "DPAPI Domain Backup Key Extraction",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g",
+    "path": "windows/builtin/security/win_security_dpapi_domain_backupkey_extraction.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_dpapi_domain_backupkey_extraction.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró la lectura del secreto LSA que guarda la clave de respaldo de dominio de DPAPI (BCKUPKEY). Herramientas como Mimikatz (lsadump::backupkeys) y SharpDPAPI (backupkey) hacen esto para robar la clave.",
+      "what_it_detects": "Evento de seguridad 4662 con ObjectType SecretObject, AccessMask 0x2 y un ObjectName que contiene BCKUPKEY, por ejemplo Policy\\Secrets\\G$BCKUPKEY_PREFERRED. Es una lectura remota de un secreto LSA en un DC.",
+      "why_it_matters": "Con la clave de respaldo de dominio, un atacante puede descifrar sin conexión los datos protegidos con DPAPI de cualquier usuario del dominio, como contraseñas de navegador, entradas del almacén de credenciales y claves privadas de certificados. Corresponde a ATT&CK T1003.004 (OS Credential Dumping: LSA Secrets).",
+      "triage_steps": [
+        "Identifique SubjectUserName, SubjectDomainName y SubjectLogonId. ¿Es un Domain Admin u otra cuenta privilegiada? ¿Se espera que esa cuenta use este DC?",
+        "Correlacione SubjectLogonId con el evento 4624 del mismo DC para obtener el tipo de logon y la IP o estación de origen (IpAddress, WorkstationName).",
+        "En el host de origen, revise la creación de procesos en +/- 15 minutos: mimikatz, SharpDPAPI, PowerShell, rundll32, binarios inusuales o líneas de comando con 'backupkey'.",
+        "Revise si ObjectName apunta a G$BCKUPKEY_PREFERRED, G$BCKUPKEY_P o a un G$BCKUPKEY_<GUID> concreto. Varias lecturas seguidas indican que una herramienta está extrayendo todas las claves.",
+        "Busque alertas relacionadas de acceso a credenciales para el mismo usuario o la misma IP: DCSync (4662 con GUID de replicación), acceso a LSASS, nuevos logons administrativos.",
+        "Consulte el calendario de cambios para ver si hay pentest, red team o trabajos de DR aprobados que exporten la clave."
+      ],
+      "false_positives": [
+        "Pentest o ejercicio de red team autorizado que extrae la clave de respaldo de DPAPI.",
+        "Administradores que respaldan la clave de respaldo de dominio de DPAPI en un procedimiento documentado de recuperación ante desastres o migración (por ejemplo, con DSInternals)."
+      ],
+      "response_steps": [
+        "Verifique con el responsable de la cuenta y con gestión de cambios si la actividad estaba autorizada. Si no lo estaba, trátela como un compromiso confirmado.",
+        "Contención: aísle el host de origen, deshabilite la cuenta usada o restablezca su contraseña y revoque sus sesiones. Asuma que hay un compromiso de administrador de dominio.",
+        "Busque abuso de DPAPI: descifrado sin conexión y uso de credenciales de navegador, del almacén de credenciales o de certificados obtenidas en el dominio.",
+        "Erradicación y recuperación: siga un plan de recuperación ante compromiso del dominio. Evalúe generar una nueva clave de respaldo de DPAPI y restablezca las credenciales y los secretos de usuario protegidos con DPAPI."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque la clave de respaldo da acceso a los secretos DPAPI de todo el dominio, y su lectura legítima es poco frecuente y debería estar planificada."
+    },
+    "en": {
+      "summary": "A domain controller logged a read of the LSA secret that holds the DPAPI domain backup key (BCKUPKEY). Tools such as Mimikatz (lsadump::backupkeys) and SharpDPAPI (backupkey) do this to steal the key.",
+      "what_it_detects": "Security event 4662 where ObjectType is SecretObject, AccessMask is 0x2 and ObjectName contains BCKUPKEY, for example Policy\\Secrets\\G$BCKUPKEY_PREFERRED. This is a remote LSA secret read on a DC.",
+      "why_it_matters": "With the domain backup key, an attacker can decrypt DPAPI-protected data of any domain user, such as browser passwords, credential vault entries and certificate private keys, offline. Maps to ATT&CK T1003.004 (OS Credential Dumping: LSA Secrets).",
+      "triage_steps": [
+        "Identify SubjectUserName, SubjectDomainName and SubjectLogonId. Is this a Domain Admin or other privileged account, and is that account expected to use this DC?",
+        "Pivot on SubjectLogonId to event 4624 on the same DC to get the logon type and source IP/workstation (IpAddress, WorkstationName).",
+        "On the source host, review process creation within +/- 15 minutes for mimikatz, SharpDPAPI, PowerShell, rundll32 or unusual binaries and command lines with 'backupkey'.",
+        "Check whether ObjectName refers to G$BCKUPKEY_PREFERRED, G$BCKUPKEY_P or a specific G$BCKUPKEY_<GUID>. Several reads in a row point to a tool dumping all keys.",
+        "Look for related credential-access alerts for the same user or source IP: DCSync (4662 replication GUIDs), LSASS access, new admin logons.",
+        "Check with the change calendar for approved red team, pentest or DR work that exports the backup key."
+      ],
+      "false_positives": [
+        "Authorized penetration test or red team exercise that extracts the DPAPI backup key.",
+        "Administrators backing up the DPAPI domain backup key during a documented disaster recovery or migration procedure (for example with DSInternals)."
+      ],
+      "response_steps": [
+        "Verify with the account owner and change management whether the activity was authorized. Treat it as a confirmed compromise if it was not.",
+        "Contain: isolate the source host, disable or reset the account used and revoke its sessions. Assume domain admin compromise.",
+        "Hunt for DPAPI abuse: offline decryption activity and use of harvested browser, vault or certificate credentials across the domain.",
+        "Eradicate and recover: follow a domain compromise recovery plan. Consider creating a new DPAPI backup key, and reset user credentials and secrets protected by DPAPI."
+      ],
+      "severity_rationale": "High fits because the backup key gives domain-wide access to DPAPI secrets, and legitimate reads of it are rare and should be planned."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Remote read of the preferred DPAPI domain backup key secret on a DC, as done by Mimikatz lsadump::backupkeys.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5a3f21",
+          "ObjectServer": "LSA",
+          "ObjectType": "SecretObject",
+          "ObjectName": "Policy\\Secrets\\G$BCKUPKEY_PREFERRED",
+          "OperationType": "Object Access",
+          "AccessMask": "0x2",
+          "Accesses": "Query secret value"
+        }
+      },
+      {
+        "description": "Read of a specific GUID-named backup key secret, as done by SharpDPAPI backupkey.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x7b1c09",
+          "ObjectServer": "LSA",
+          "ObjectType": "SecretObject",
+          "ObjectName": "Policy\\Secrets\\G$BCKUPKEY_3f6a2b1c-8d4e-4f10-9a7b-2c5d6e8f9a01",
+          "OperationType": "Object Access",
+          "AccessMask": "0x2",
+          "Accesses": "Query secret value"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same backup key secret accessed with a different access mask (0x1), not a value read.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "DC-01$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e7",
+          "ObjectServer": "LSA",
+          "ObjectType": "SecretObject",
+          "ObjectName": "Policy\\Secrets\\G$BCKUPKEY_PREFERRED",
+          "OperationType": "Object Access",
+          "AccessMask": "0x1",
+          "Accesses": "Set secret value"
+        }
+      },
+      {
+        "description": "Read of a different LSA secret (machine account) that is not the DPAPI backup key.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5a3f21",
+          "ObjectServer": "LSA",
+          "ObjectType": "SecretObject",
+          "ObjectName": "Policy\\Secrets\\$MACHINE.ACC",
+          "OperationType": "Object Access",
+          "AccessMask": "0x2",
+          "Accesses": "Query secret value"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

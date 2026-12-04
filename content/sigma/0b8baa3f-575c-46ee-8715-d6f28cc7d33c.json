@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "0b8baa3f-575c-46ee-8715-d6f28cc7d33c",
+    "title": "NTDS.DIT Created",
+    "level": "low",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_ntds_dit_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_ntds_dit_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un archivo cuyo nombre termina en ntds.dit, la base de datos de Active Directory. Puede tratarse de una operación legítima de DC o IFM, o de una copia para robar los hashes de contraseñas del dominio.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename termina en 'ntds.dit', en cualquier carpeta y por cualquier proceso. La comparación no distingue mayúsculas de minúsculas.",
+      "why_it_matters": "ntds.dit contiene los hashes de contraseñas de todas las cuentas del dominio. Los atacantes lo copian, a menudo desde una shadow copy o con ntdsutil IFM, para crackear los hashes o usarlos en pass-the-hash (T1003.003, volcado de NTDS).",
+      "triage_steps": [
+        "Revise TargetFilename. C:\\Windows\\NTDS\\ntds.dit en un controlador de dominio es la ubicación normal. Las copias en Temp, Public, perfiles de usuario, recursos compartidos o unidades extraíbles son sospechosas.",
+        "Identifique el Image y el usuario que crearon el archivo. Anote si el proceso es ntdsutil.exe, esentutl.exe, un comando copy o robocopy, powershell.exe o un binario desconocido.",
+        "Revise el mismo host en +/- 15 minutos para obtener el proceso padre y la línea de comandos. Busque vssadmin create shadow, 'ifm create full', diskshadow o reg save de la colmena SYSTEM.",
+        "Busque exportaciones de la colmena HKLM\\SYSTEM, o compresión y archivado de la carpeta, cerca de este evento. El atacante necesita la boot key de SYSTEM para descifrar los hashes.",
+        "Verifique si hubo transferencia saliente o acceso SMB a la carpeta del archivo desde otros equipos después de la creación.",
+        "Consulte registros de cambios sobre promoción de DC, creación de medios IFM o mantenimiento de AD, y revise alertas previas del mismo usuario y host."
+      ],
+      "false_positives": [
+        "Promoción de un servidor a controlador de dominio, que crea C:\\Windows\\NTDS\\ntds.dit.",
+        "Creación autorizada de medios IFM con ntdsutil para preparar un nuevo DC.",
+        "Desfragmentación offline (ntdsutil compact) o herramientas autorizadas de respaldo y restauración de AD."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si un ticket de cambio cubre la operación antes de tomar cualquier acción.",
+        "Si no está autorizada, aísle el host y preserve como evidencia el archivo, su hash y el árbol de procesos. Elimine la copia solo después de preservarla.",
+        "Considere expuestas todas las credenciales del dominio. Restablezca la contraseña de krbtgt dos veces, rote las contraseñas de cuentas privilegiadas y de servicio, y revise si hubo uso indebido.",
+        "Investigue cómo el actor obtuvo acceso de nivel DC, elimine la persistencia y mantenga el monitoreo de shadow copies y accesos a NTDS."
+      ],
+      "severity_rationale": "El nivel es bajo porque operaciones legítimas de DC e IFM crean este archivo, pero una copia fuera de la carpeta NTDS debe escalarse de inmediato."
+    },
+    "en": {
+      "summary": "A process created a file whose name ends with ntds.dit, the Active Directory database. This may be a legitimate DC or IFM operation, or a copy made to steal domain password hashes.",
+      "what_it_detects": "File creation events where TargetFilename ends with 'ntds.dit', in any folder and by any process. Matching is case-insensitive.",
+      "why_it_matters": "ntds.dit holds password hashes for every domain account. Attackers copy it, often from a volume shadow copy or with ntdsutil IFM, to crack hashes or use them in pass-the-hash attacks (T1003.003, NTDS credential dumping).",
+      "triage_steps": [
+        "Check TargetFilename. C:\\Windows\\NTDS\\ntds.dit on a domain controller is the normal location. Copies in Temp, Public, user profiles, shares or removable drives are suspicious.",
+        "Identify the creating Image and user. Note whether the process is ntdsutil.exe, esentutl.exe, a copy or robocopy command, powershell.exe, or an unknown binary.",
+        "Pivot to the same host within +/- 15 minutes to find the parent process and command line. Look for vssadmin create shadow, 'ifm create full', diskshadow, or reg save of the SYSTEM hive.",
+        "Look for HKLM\\SYSTEM hive exports or compression and archiving of the folder near this event. Attackers need the SYSTEM boot key to decrypt the hashes.",
+        "Check for outbound transfer or SMB access to the file's folder from other hosts after creation.",
+        "Check change records for DC promotion, IFM media creation or AD maintenance, and review earlier alerts for the same user and host."
+      ],
+      "false_positives": [
+        "Promoting a server to domain controller, which creates C:\\Windows\\NTDS\\ntds.dit.",
+        "Approved IFM media creation with ntdsutil for staging a new DC.",
+        "Offline defragmentation (ntdsutil compact) or authorized AD backup and restore tools."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether a change ticket covers the operation before taking any action.",
+        "If unauthorized, isolate the host and preserve the file, its hash and the process tree as evidence. Delete the copy only after preserving it.",
+        "Treat all domain credentials as exposed. Reset the krbtgt password twice, rotate privileged and service account passwords, and review accounts for misuse.",
+        "Investigate how the actor got DC-level access, remove persistence, and keep monitoring for shadow copy and NTDS access."
+      ],
+      "severity_rationale": "The level is low because legitimate DC and IFM operations create this file, but a copy outside the NTDS folder should be escalated right away."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ntds.dit copied from a volume shadow copy into C:\\Users\\Public by cmd.exe on a domain controller",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 4120,
+          "TargetFilename": "C:\\Users\\Public\\ntds.dit",
+          "User": "ANDES\\jperez",
+          "CreationUtcTime": "2024-03-12 02:14:33.512"
+        }
+      },
+      {
+        "description": "ntdsutil IFM creation writes an uppercase NTDS.DIT into a temp folder (matching is case-insensitive)",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\ntdsutil.exe",
+          "ProcessId": 6644,
+          "TargetFilename": "C:\\Temp\\ifm\\Active Directory\\NTDS.DIT",
+          "User": "ANDES\\adm-mrojas",
+          "CreationUtcTime": "2024-03-12 03:01:07.004"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Active Directory transaction log created in the NTDS folder; the name does not end with ntds.dit",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\lsass.exe",
+          "ProcessId": 712,
+          "TargetFilename": "C:\\Windows\\NTDS\\edb00042.log",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "CreationUtcTime": "2024-03-12 04:20:10.100"
+        }
+      },
+      {
+        "description": "Compressed archive whose name contains ntds.dit but ends with .zip",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "Image": "C:\\Program Files\\7-Zip\\7z.exe",
+          "ProcessId": 3388,
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\ntds.dit.zip",
+          "User": "ANDES\\jperez",
+          "CreationUtcTime": "2024-03-12 05:45:59.871"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

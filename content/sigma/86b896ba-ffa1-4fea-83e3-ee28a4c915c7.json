@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "86b896ba-ffa1-4fea-83e3-ee28a4c915c7",
+    "title": "Invoke-Obfuscation Via Stdin - Powershell",
+    "level": "high",
+    "status": "test",
+    "author": "Nikita Nazarov, oscd.community",
+    "path": "windows/powershell/powershell_script/posh_ps_invoke_obfuscation_via_stdin.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_invoke_obfuscation_via_stdin.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell coincidió con el patrón de un lanzador STDIN de Invoke-Obfuscation: comandos 'set' encadenados con '&&' que preparan código y lo pasan mediante $input, Invoke o variables de entorno.",
+      "what_it_detects": "Evento 4104 (Script Block Logging) cuyo ScriptBlockText coincide con una regex sin distinción de mayúsculas: 'set', luego '&& set' con 'environment', 'invoke' o '$input'/'${input', otro '&&' y una comilla doble.",
+      "why_it_matters": "Invoke-Obfuscation oculta comandos de PowerShell guardándolos en variables de entorno de cmd y pasándolos por entrada estándar a un nuevo proceso de PowerShell. Así evade la detección y el registro de línea de comandos. Corresponde a ofuscación (T1027) y ejecución con PowerShell (T1059.001).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Reconstruya el payload con los valores de cada 'set' y anote URL, IP, cadenas codificadas o llamadas a IEX/Invoke-Expression.",
+        "Use ScriptBlockId, MessageNumber y MessageTotal para unir bloques divididos. Revise otros eventos 4104 del mismo host en +/- 15 minutos para encontrar la etapa decodificada.",
+        "Identifique la cadena de procesos con EDR o Sysmon 1: cmd.exe que lanza powershell con '-' o '$input' y su proceso padre (Office, wscript, un servicio).",
+        "Verifique el contexto del usuario: si es interactivo, de servicio o administrador, y si hubo inicios de sesión desde IP de origen inusuales.",
+        "Busque actividad posterior en el host: conexiones de red, archivos descargados, tareas programadas, claves Run y servicios nuevos.",
+        "Busque el mismo patrón, usuario y hash en otros endpoints. Revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "La regla no documenta ninguno. El uso legítimo es poco común.",
+        "Ejercicios de red team o pentesting con Invoke-Obfuscation. Confírmelos con el alcance aprobado.",
+        "Lógica batch de administración o despliegue que encadena 'set ... && set ...' con llamadas Invoke-*. Valide al responsable y el origen."
+      ],
+      "response_steps": [
+        "Confirme si la actividad es maliciosa: decodifique el payload y revise el proceso padre. Escale a respuesta a incidentes si no tiene explicación.",
+        "Aísle el endpoint con el EDR y preserve la memoria, los logs de PowerShell y los artefactos del script.",
+        "Si hay indicios de compromiso, deshabilite o restablezca las credenciales del usuario. Bloquee los IOC extraídos (dominios, IP y hash).",
+        "Elimine la persistencia y los archivos dejados por el atacante. Reinstale el equipo si no se puede garantizar su integridad y monitoree el host y el usuario."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este patrón de ofuscación por STDIN casi no tiene usos legítimos y apunta a una evasión deliberada del monitoreo de PowerShell."
+    },
+    "en": {
+      "summary": "A PowerShell script block matched the pattern of an Invoke-Obfuscation STDIN launcher: chained 'set' commands joined by '&&' that stage code and pipe it through $input, Invoke or environment variables.",
+      "what_it_detects": "Event ID 4104 (Script Block Logging) where ScriptBlockText matches a case-insensitive regex: 'set', then '&& set' with 'environment', 'invoke' or '$input'/'${input', then another '&&' and a double quote.",
+      "why_it_matters": "Invoke-Obfuscation hides PowerShell commands by storing them in cmd environment variables and passing them to a new PowerShell process through standard input. Detection and command-line logging miss the real payload. This maps to Obfuscated Files or Information (T1027) and PowerShell execution (T1059.001).",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Rebuild the payload from the values assigned by each 'set' and note any URLs, IPs, encoded strings or IEX/Invoke-Expression calls.",
+        "Use ScriptBlockId, MessageNumber and MessageTotal to rebuild multi-part script blocks, then review other 4104 events on the host within +/- 15 minutes for the decoded stage.",
+        "Find the parent process chain from process creation logs (EDR or Sysmon 1): cmd.exe spawning powershell with '-' or '$input', and its own parent, such as Office, wscript or a service.",
+        "Check the user context. Is the account interactive, a service or admin? Look for logons from unusual source IPs around the alert time.",
+        "Look for follow-on activity from the host: network connections, downloaded files, scheduled tasks, Run keys, new services.",
+        "Search for the same ScriptBlockText pattern, user and hashes on other endpoints, and review earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "The rule lists none. Legitimate use is rare.",
+        "Red team or penetration test work using Invoke-Obfuscation; confirm with the approved test scope.",
+        "Admin or deployment batch logic that chains 'set ... && set ...' with Invoke-* calls. Confirm the script's owner and source."
+      ],
+      "response_steps": [
+        "Confirm maliciousness by decoding the payload and checking the parent process. Escalate to incident response if the activity is unexplained.",
+        "Isolate the endpoint through EDR and preserve memory, PowerShell logs and the script artifacts.",
+        "Disable or reset credentials of the involved user if compromise is likely. Block extracted IOCs such as domains, IPs and hashes.",
+        "Remove persistence and dropped files, then re-image if integrity is uncertain. Monitor the host and user for recurrence."
+      ],
+      "severity_rationale": "High fits because this STDIN obfuscation pattern is almost never used legitimately and points strongly to deliberate evasion of PowerShell execution monitoring."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Invoke-Obfuscation STDIN launcher that stores a command in a variable and pipes it via $input to Invoke-Expression",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "cmd.exe /C \"set kZp=Write-Output hello&& set Wq=$input|Invoke-Expression&& cmd /C echo %kZp%|powershell -noni -\"",
+          "ScriptBlockId": "3f1c2a9e-7b4d-4e21-9a6f-0c5d8e2b1a77",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": ""
+        }
+      },
+      {
+        "description": "Variant using ${input} and environment lookup with uppercase SET",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockText": "cmd /c \"SET a=Get-Date&&SET b=[Environment]::GetEnvironmentVariable('a')|iex&& echo %a%|powershell ${input}\"",
+          "ScriptBlockId": "9a7e4b10-22c3-4f5d-8e61-4d2b7c9f0e13",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\run.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate admin script with a single set followed by echo, no second chained set",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "ScriptBlockText": "cmd /c \"set PATH=C:\\Tools;%PATH% && echo done\"",
+          "ScriptBlockId": "5b2d8c41-0e7a-4c9b-b3f2-71a6e0d9c254",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Scripts\\update-path.ps1"
+        }
+      },
+      {
+        "description": "Ordinary Set-Location and Invoke-WebRequest script without && chaining",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Set-Location C:\\Reports; Invoke-WebRequest -Uri \"https://intranet.example.com/report.csv\" -OutFile report.csv",
+          "ScriptBlockId": "c1e0f7a2-6d3b-4a85-9f14-2b8e5d7c0a39",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Scripts\\get-report.ps1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

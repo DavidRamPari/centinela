@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "afd12fed-b0ec-45c9-a13d-aa86625dac81",
+    "title": "Create Volume Shadow Copy with Powershell",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_create_volume_shadow_copy.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_create_volume_shadow_copy.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script de PowerShell registrado por Script Block Logging creó una instantánea de volumen (Volume Shadow Copy) mediante la clase WMI Win32_ShadowCopy con el contexto ClientAccessible. Es una técnica común para copiar archivos bloqueados como NTDS.dit o el hive SAM.",
+      "what_it_detects": "Eventos 4104 cuyo ScriptBlockText contiene a la vez 'Win32_ShadowCopy', ').Create(' y 'ClientAccessible', es decir, una llamada como (Get-WmiObject Win32_ShadowCopy -List).Create('C:\\','ClientAccessible').",
+      "why_it_matters": "Crear una shadow copy permite leer NTDS.dit, SAM y SYSTEM aunque estén bloqueados, para luego extraer hashes de credenciales del dominio (ATT&CK T1003.003, NTDS). En un controlador de dominio puede implicar el compromiso de todas las cuentas.",
+      "triage_steps": [
+        "Revise el ScriptBlockText completo y los bloques relacionados por ScriptBlock ID; identifique el volumen y cualquier copia posterior desde \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy.",
+        "Determine el host: si es un controlador de dominio, escale la prioridad de inmediato.",
+        "Identifique el usuario y el proceso padre de powershell.exe (eventos 4688 o Sysmon 1) y si la sesión fue interactiva, remota (WinRM) o por tarea programada.",
+        "En el mismo host, +/- 15 minutos, busque acceso o copia de ntds.dit, SAM o SYSTEM, uso de esentutl, reg save, ntdsutil o vssadmin.",
+        "Busque archivos nuevos comprimidos o en rutas temporales y conexiones salientes o transferencias SMB que indiquen exfiltración.",
+        "Revise alertas previas del mismo usuario y host, y logons inusuales (4624) desde IPs de origen nuevas.",
+        "Confirme con el equipo de infraestructura si existe un script de respaldo o mantenimiento aprobado que use este método."
+      ],
+      "false_positives": [
+        "Scripts legítimos de PowerShell para respaldo o snapshots creados por administradores.",
+        "Herramientas de backup o monitoreo que invocan Win32_ShadowCopy mediante PowerShell.",
+        "Ejercicios autorizados de red team o pruebas de detección (por ejemplo, Atomic Red Team)."
+      ],
+      "response_steps": [
+        "Verifique con el dueño del sistema y el usuario si la acción estaba autorizada y documentada.",
+        "Si no está autorizada, aísle el host o restrinja su red y deshabilite o restablezca la cuenta implicada.",
+        "Preserve evidencia: liste las shadow copies (vssadmin list shadows) y recolecte artefactos antes de eliminar nada.",
+        "Si se copió NTDS.dit, asuma compromiso del dominio: restablezca krbtgt dos veces y las credenciales privilegiadas según el plan de respuesta.",
+        "Elimine las shadow copies maliciosas y artefactos copiados solo tras preservar evidencia, y busque persistencia relacionada."
+      ],
+      "severity_rationale": "Nivel alto porque crear shadow copies desde PowerShell es poco común en operación normal y suele preceder al robo de la base de credenciales del dominio."
+    },
+    "en": {
+      "summary": "A PowerShell script captured by Script Block Logging created a Volume Shadow Copy through the WMI class Win32_ShadowCopy with the ClientAccessible context. Attackers commonly use this to copy locked files such as NTDS.dit or the SAM hive.",
+      "what_it_detects": "Event 4104 records whose ScriptBlockText contains all of 'Win32_ShadowCopy', ').Create(' and 'ClientAccessible', such as (Get-WmiObject Win32_ShadowCopy -List).Create('C:\\','ClientAccessible').",
+      "why_it_matters": "A shadow copy lets an attacker read locked NTDS.dit, SAM and SYSTEM files and then extract credential hashes (ATT&CK T1003.003, NTDS). On a domain controller this can mean every domain account is compromised.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and related blocks by ScriptBlock ID. Note the volume and any later copy from \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy.",
+        "Identify the host. If it is a domain controller, raise priority immediately.",
+        "Identify the user and the parent of powershell.exe (4688 or Sysmon 1). Check whether the session was interactive, remote (WinRM) or a scheduled task.",
+        "On the same host within +/- 15 minutes, look for access to ntds.dit, SAM or SYSTEM, or use of esentutl, reg save, ntdsutil or vssadmin.",
+        "Look for new archives or files in temp paths, and for outbound connections or SMB transfers that suggest exfiltration.",
+        "Check earlier alerts for the same user and host, and unusual logons (4624) from new source IPs.",
+        "Ask infrastructure whether an approved backup or maintenance script uses this method."
+      ],
+      "false_positives": [
+        "Legitimate admin PowerShell scripts that create snapshots for backups.",
+        "Backup or monitoring tools that call Win32_ShadowCopy through PowerShell.",
+        "Authorized red team exercises or detection tests (for example Atomic Red Team)."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and the user whether the action was authorized and documented.",
+        "If not authorized, isolate or restrict the host and disable or reset the account involved.",
+        "Preserve evidence: list shadow copies (vssadmin list shadows) and collect artifacts before deleting anything.",
+        "If NTDS.dit was copied, assume domain compromise: reset krbtgt twice and privileged credentials according to the response plan.",
+        "After preserving evidence, remove malicious shadow copies and copied files, then hunt for related persistence."
+      ],
+      "severity_rationale": "The level is high because creating shadow copies from PowerShell is rare in normal operations and often comes right before theft of the domain credential database."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Shadow copy of C: created via Get-WmiObject Win32_ShadowCopy on a domain controller",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "DC-01.andes.example.com",
+          "ScriptBlockText": "(Get-WmiObject -Class Win32_ShadowCopy -List).Create('C:\\', 'ClientAccessible')",
+          "ScriptBlockId": "3f1c2a4e-8b7d-4c11-9a2e-5d6f7a8b9c01",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Script using gwmi alias with mixed case and variable volume",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$vol = 'C:\\'; $r = (gwmi -List win32_shadowcopy).Create($vol,'clientaccessible'); $r.ShadowID",
+          "ScriptBlockId": "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\snap.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Listing existing shadow copies without creating one",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "ScriptBlockText": "Get-WmiObject Win32_ShadowCopy | Select-Object ID, InstallDate, VolumeName",
+          "ScriptBlockId": "1b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c5d",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Creation call without the ClientAccessible context string",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-BKP-01.andes.example.com",
+          "ScriptBlockText": "$sc = Get-WmiObject Win32_ShadowCopy -List; $sc.Create('D:\\')",
+          "ScriptBlockId": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
+          "Path": "C:\\Scripts\\backup.ps1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

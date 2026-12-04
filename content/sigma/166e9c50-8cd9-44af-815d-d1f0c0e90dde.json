@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "166e9c50-8cd9-44af-815d-d1f0c0e90dde",
+    "title": "Suspicious Svchost Process Access",
+    "level": "high",
+    "status": "test",
+    "author": "Tim Burrell",
+    "path": "windows/process_access/proc_access_win_svchost_susp_access_request.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_svchost_susp_access_request.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso abrió svchost.exe con acceso total (0x1F3FFF) y su pila de llamadas incluye memoria sin módulo asociado (UNKNOWN). Herramientas como Invoke-Phant0m hacen esto para terminar los hilos del servicio de registro de eventos de Windows.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) en los que TargetImage termina en \\Windows\\System32\\svchost.exe, GrantedAccess es 0x1F3FFF y CallTrace contiene UNKNOWN. Se excluye MSBuild.exe de Visual Studio cuando el CallTrace muestra imágenes nativas de .NET (Microsoft.Build.ni.dll o System.ni.dll).",
+      "why_it_matters": "Si el atacante termina los hilos del servicio Event Log, el servicio sigue apareciendo en ejecución, pero deja de registrar eventos y el SOC pierde visibilidad. Es una evasión de defensas (ATT&CK T1685.001 en las etiquetas de la regla). El marco UNKNOWN sugiere código inyectado o cargado de forma reflexiva, como PowerShell ejecutando código en memoria.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId, SourceUser y el PID del svchost de destino. Verifique si ese svchost aloja el servicio EventLog, por ejemplo con tasklist /svc.",
+        "Revise el CallTrace: los marcos UNKNOWN después de ntdll o kernelbase indican shellcode o código cargado de forma reflexiva. Anote los módulos involucrados, por ejemplo clr.dll o System.Management.Automation.",
+        "Revise la creación del proceso de origen. Examine su ParentImage, su CommandLine, los registros de script block y cualquier payload codificado o descargado.",
+        "Busque huecos en los registros de eventos del host: menos eventos de Security y System, o ningún evento después de la hora de la alerta.",
+        "Revise el mismo host en una ventana de +/- 15 minutos en busca de acceso a credenciales, movimiento lateral, persistencia o borrado de registros (Event ID 1102/104).",
+        "Busque alertas anteriores del mismo usuario, del mismo host y del mismo hash del binario de origen."
+      ],
+      "false_positives": [
+        "La regla no indica casos conocidos. Pueden aparecer herramientas de compilación o depuración de .NET que este filtro no cubre, como MSBuild instalado fuera de Program Files.",
+        "Herramientas de seguridad, EDR o diagnóstico que abren procesos de servicio con acceso total. Confirme el editor, la firma y la ruta antes de excluirlas."
+      ],
+      "response_steps": [
+        "Confirme la actividad: compruebe si los hilos de EventLog están suspendidos o terminados y si el host dejó de registrar eventos.",
+        "Si confirma actividad maliciosa, aísle el endpoint mediante el EDR y conserve la memoria y los registros que queden para el análisis forense.",
+        "Después de recolectar la evidencia, reinicie el servicio EventLog o el host. Use la telemetría reenviada o del EDR para cubrir el periodo sin registros.",
+        "Elimine la herramienta maliciosa y cualquier persistencia. Restablezca las credenciales usadas en el host y busque el mismo hash en el resto del entorno."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el acceso total a svchost desde código sin módulo rara vez tiene una causa legítima y puede desactivar en silencio el registro de eventos."
+    },
+    "en": {
+      "summary": "A process opened svchost.exe with full access rights (0x1F3FFF), and its call stack includes unbacked memory (UNKNOWN). Tools such as Invoke-Phant0m do this to kill the threads of the Windows Event Log service.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where TargetImage ends in \\Windows\\System32\\svchost.exe, GrantedAccess is 0x1F3FFF and CallTrace contains UNKNOWN. It excludes MSBuild.exe under Visual Studio when the CallTrace shows .NET native images (Microsoft.Build.ni.dll or System.ni.dll).",
+      "why_it_matters": "If the attacker kills the Event Log service threads, the service appears to keep running but stops recording events, which blinds the SOC. This is defense impairment (ATT&CK T1685.001 in the rule tags). The UNKNOWN frame suggests injected or reflectively loaded code, such as PowerShell running code in memory.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId, SourceUser and the target svchost PID. Check whether that svchost hosts the EventLog service, for example with tasklist /svc.",
+        "Review the CallTrace: UNKNOWN frames after ntdll or kernelbase point to shellcode or reflectively loaded code. Note which modules are involved, for example clr.dll or System.Management.Automation.",
+        "Pivot to process creation for the source process. Check its ParentImage, CommandLine, script block logs and any encoded or downloaded payload.",
+        "Check for gaps in event logs on the host: fewer Security and System events, or no events after the alert time.",
+        "Look at the same host within +/- 15 minutes for credential access, lateral movement, persistence or log clearing (Event ID 1102/104).",
+        "Search for earlier alerts for the same user, the same host and the same source binary hash."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Possible causes are .NET build or debugging tools that this filter does not cover, such as MSBuild installed outside Program Files.",
+        "Security, EDR or diagnostic tools that open service processes with full access. Confirm the publisher, signature and path before you exclude them."
+      ],
+      "response_steps": [
+        "Confirm the activity: check whether the EventLog threads are suspended or killed and whether logging has stopped on the host.",
+        "If you confirm malicious activity, isolate the endpoint through the EDR and keep memory and the remaining logs for forensics.",
+        "Restart the EventLog service or reboot the host after collecting evidence. Use forwarded or EDR telemetry to cover the logging gap.",
+        "Remove the malicious tool and any persistence. Reset credentials used on the host and look for the same hash elsewhere in the environment."
+      ],
+      "severity_rationale": "High fits because full access to svchost from unbacked code rarely has a legitimate reason and can silently disable event logging."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell running in-memory code opens the EventLog svchost with full access; CallTrace has an UNKNOWN frame.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 1484,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1F3FFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|UNKNOWN(00007FFB1A2C0F21)"
+        }
+      },
+      {
+        "description": "Unsigned binary in a user-writable path opens svchost with full access from unbacked memory.",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS-02",
+          "SourceProcessId": 4410,
+          "SourceImage": "C:\\Users\\Public\\upd.exe",
+          "SourceUser": "ANDES\\svc_backup",
+          "TargetProcessId": 1032,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1F3FFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+a0164|UNKNOWN(000001E3C4A51B2C)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Visual Studio MSBuild with .NET native images in the CallTrace is removed by the filter.",
+        "event": {
+          "EventID": 10,
+          "Computer": "DEV-0031",
+          "SourceProcessId": 8840,
+          "SourceImage": "C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\MSBuild\\Current\\Bin\\MSBuild.exe",
+          "SourceUser": "ANDES\\mrodriguez",
+          "TargetProcessId": 1484,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1F3FFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\assembly\\NativeImages_v4.0.30319_64\\System\\a1b2c3\\System.ni.dll+3f2a1|UNKNOWN(00007FFB22D10A40)"
+        }
+      },
+      {
+        "description": "Task Manager queries svchost with limited access and has no UNKNOWN frame.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 7720,
+          "SourceImage": "C:\\Windows\\System32\\Taskmgr.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 1484,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\System32\\Taskmgr.exe+8a1f0"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "5ee3a654-372f-11ec-8d3d-0242ac130003",
+    "title": "ADCS Certificate Template Configuration Vulnerability",
+    "level": "low",
+    "status": "test",
+    "author": "Orlinum , BlueDefenZer",
+    "path": "windows/builtin/security/win_security_adcs_certificate_template_configuration_vulnerability.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_adcs_certificate_template_configuration_vulnerability.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una autoridad certificadora cargó (4898) o actualizó (4899) una plantilla de certificado con CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT activo. Esto permite que quien solicita el certificado elija el sujeto o el SAN.",
+      "what_it_detects": "El evento 4898 cuando TemplateContent contiene CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT, o el evento 4899 cuando NewTemplateContent lo contiene, en una CA de ADCS.",
+      "why_it_matters": "Si la plantilla también permite autenticación de cliente y usuarios con pocos privilegios pueden inscribirse, un atacante puede solicitar un certificado a nombre de cualquier cuenta, por ejemplo un Domain Admin, y autenticarse como esa cuenta. La investigación Certified Pre-Owned llama a esto ESC1. Permite la escalada de privilegios y el acceso a credenciales mediante la falsificación de certificados de autenticación.",
+      "triage_steps": [
+        "Identifique TemplateName, TemplateOID, el host de la CA y el tipo de evento. Un 4899 indica que la plantilla cambió; un 4898 solo indica que la CA cargó una plantilla con este flag.",
+        "En un 4899, compare OldTemplateContent con NewTemplateContent para saber si el flag se acaba de agregar.",
+        "Revise los EKU de la plantilla. Client Authentication, Smart Card Logon, PKINIT o Any Purpose junto con este flag permiten autenticarse con la identidad elegida.",
+        "Revise SecurityDescriptor o NewSecurityDescriptor para detectar permisos Enroll o AutoEnroll otorgados a grupos amplios, como Domain Users, Authenticated Users o Domain Computers.",
+        "Verifique si la plantilla exige aprobación del administrador de la CA o firmas autorizadas, ya que cualquiera de las dos reduce el riesgo.",
+        "Identifique quién modificó la plantilla: busque eventos 5136 sobre el objeto de la plantilla en AD y tickets de cambio del equipo de PKI.",
+        "Revise las emisiones de la CA (4886/4887) con esta plantilla en los 15 minutos alrededor del cambio y después, en busca de SAN que nombren cuentas privilegiadas."
+      ],
+      "false_positives": [
+        "Cambios planificados de un administrador en la plantilla, documentados en un ticket de cambio.",
+        "Plantillas para certificados SSL de proxy o de servidores web en las que el solicitante debe indicar el sujeto o el SAN.",
+        "Inscripción de smart cards o flujos con agentes de inscripción que proporcionan el sujeto de forma legítima."
+      ],
+      "response_steps": [
+        "Confirme el cambio con el responsable de PKI. Si no fue autorizado, trátelo como un incidente.",
+        "Quite el flag o restrinja los permisos Enroll, y active la aprobación del administrador en la plantilla. Si la plantilla no se necesita, despublíquela de la CA.",
+        "Revoque los certificados emitidos con la plantilla que tengan SAN sospechosos y restablezca las credenciales de las cuentas privilegiadas afectadas.",
+        "Investigue si la cuenta que modificó la plantilla está comprometida y audite las demás plantillas en busca de configuraciones ESC vulnerables."
+      ],
+      "severity_rationale": "El nivel es bajo porque este flag es común en plantillas legítimas y el evento por sí solo no demuestra abuso, pero conviene escalar la alerta si la inscripción es amplia o el cambio no fue autorizado."
+    },
+    "en": {
+      "summary": "A Certificate Authority loaded (4898) or updated (4899) a certificate template with CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT set. Anyone who can enroll can then choose the certificate's subject or SAN.",
+      "what_it_detects": "Event 4898 where TemplateContent contains CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT, or event 4899 where NewTemplateContent contains it, on an ADCS Certificate Authority.",
+      "why_it_matters": "If the template also allows client authentication and low-privileged users can enroll, an attacker can request a certificate for any account, such as a Domain Admin, and authenticate as that account. The Certified Pre-Owned research calls this ESC1. It enables privilege escalation and credential access by forging authentication certificates.",
+      "triage_steps": [
+        "Note TemplateName, TemplateOID, the CA host and the event type. A 4899 means the template changed; a 4898 only means the CA loaded a template that has this flag.",
+        "For 4899, compare OldTemplateContent with NewTemplateContent to check whether the enrollee-supplies-subject flag was just added.",
+        "Check the template's EKUs. Client Authentication, Smart Card Logon, PKINIT or Any Purpose combined with this flag lets the holder authenticate as the chosen identity.",
+        "Review the SecurityDescriptor or NewSecurityDescriptor for Enroll or AutoEnroll rights granted to broad groups such as Domain Users, Authenticated Users or Domain Computers.",
+        "Check whether the template requires manager approval or authorized signatures, because either one reduces the risk.",
+        "Find who changed the template: look for 5136 on the template object in AD and for change tickets from PKI administrators.",
+        "Review CA issuance events (4886/4887) for this template for 15 minutes around the change and afterwards, looking for SANs that name privileged accounts."
+      ],
+      "false_positives": [
+        "Planned administrator changes to a template, documented in a change ticket.",
+        "Templates for proxy or web server SSL certificates where the requester must supply the subject or SAN.",
+        "Smart card enrollment, or enrollment agent workflows that legitimately supply the subject."
+      ],
+      "response_steps": [
+        "Confirm the change with the PKI owner. If it was not authorized, treat it as an incident.",
+        "Remove the flag or restrict Enroll rights, and enable manager approval on the template. If the template is not needed, unpublish it from the CA.",
+        "Revoke certificates issued from the template with suspicious SANs, and reset the affected privileged accounts.",
+        "Investigate the account that changed the template for compromise, and audit the other templates for ESC misconfigurations."
+      ],
+      "severity_rationale": "The level is low because this flag is common in legitimate templates and the event alone does not show abuse, but the alert should be escalated if enrollment is broad or the change was not authorized."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "A template was updated to add enrollee-supplies-subject on a template that has client authentication.",
+        "event": {
+          "EventID": 4899,
+          "Channel": "Security",
+          "Computer": "CA-01.andes.example.com",
+          "TemplateName": "WebUserAuth",
+          "TemplateOID": "1.3.6.1.4.1.311.21.8.1234567.7654321.1",
+          "TemplateVersion": "100.4",
+          "OldTemplateContent": "msPKI-Certificate-Name-Flag = 0x82000000 (CT_FLAG_SUBJECT_ALT_REQUIRE_UPN | CT_FLAG_SUBJECT_REQUIRE_DIRECTORY_PATH); pKIExtendedKeyUsage = 1.3.6.1.5.5.7.3.2 Client Authentication",
+          "NewTemplateContent": "msPKI-Certificate-Name-Flag = 0x1 (CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT); pKIExtendedKeyUsage = 1.3.6.1.5.5.7.3.2 Client Authentication",
+          "NewSecurityDescriptor": "Allow ANDES\\Domain Users Enroll"
+        }
+      },
+      {
+        "description": "The CA loaded a template that has CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT.",
+        "event": {
+          "EventID": 4898,
+          "Channel": "Security",
+          "Computer": "CA-01.andes.example.com",
+          "TemplateName": "ProxySSL",
+          "TemplateOID": "1.3.6.1.4.1.311.21.8.1234567.7654321.2",
+          "TemplateContent": "msPKI-Certificate-Name-Flag = 0x1 (CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT); pKIExtendedKeyUsage = 1.3.6.1.5.5.7.3.1 Server Authentication",
+          "SecurityDescriptor": "Allow ANDES\\PKI-Admins Enroll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A template update that removes the flag. Only OldTemplateContent contains it, so selection2 does not match.",
+        "event": {
+          "EventID": 4899,
+          "Channel": "Security",
+          "Computer": "CA-01.andes.example.com",
+          "TemplateName": "WebUserAuth",
+          "OldTemplateContent": "msPKI-Certificate-Name-Flag = 0x1 (CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)",
+          "NewTemplateContent": "msPKI-Certificate-Name-Flag = 0x82000000 (CT_FLAG_SUBJECT_ALT_REQUIRE_UPN | CT_FLAG_SUBJECT_REQUIRE_DIRECTORY_PATH)"
+        }
+      },
+      {
+        "description": "The CA loaded a template whose subject is built from Active Directory.",
+        "event": {
+          "EventID": 4898,
+          "Channel": "Security",
+          "Computer": "CA-01.andes.example.com",
+          "TemplateName": "User",
+          "TemplateContent": "msPKI-Certificate-Name-Flag = 0xa6000000 (CT_FLAG_SUBJECT_ALT_REQUIRE_UPN | CT_FLAG_SUBJECT_ALT_REQUIRE_EMAIL | CT_FLAG_SUBJECT_REQUIRE_EMAIL | CT_FLAG_SUBJECT_REQUIRE_DIRECTORY_PATH)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "4508a70e-97ef-4300-b62b-ff27992990ea",
+    "title": "DotNet CLR DLL Loaded By Scripting Applications",
+    "level": "high",
+    "status": "test",
+    "author": "omkar72, oscd.community",
+    "path": "windows/image_load/image_load_susp_script_dotnet_clr_dll_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_susp_script_dotnet_clr_dll_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un host de scripting o LOLBin de Windows (wscript, cscript, mshta, msxsl, regsvr32, cmstp o wmic) cargó una DLL del CLR de .NET. Con frecuencia esto indica que un script ejecuta ensamblados .NET en memoria, como lo hacen los loaders tipo DotNetToJScript o Donut.",
+      "what_it_detects": "Eventos de carga de imagen en los que Image termina en cmstp.exe, cscript.exe, mshta.exe, msxsl.exe, regsvr32.exe, wmic.exe o wscript.exe, e ImageLoaded termina en clr.dll, mscoree.dll o mscorlib.dll.",
+      "why_it_matters": "Estos procesos normalmente no necesitan el runtime de .NET. Que lo carguen sugiere que un script deserializa o inyecta un payload .NET en memoria. Corresponde a inyección de procesos (T1055) y permite ejecutar el payload dejando poca evidencia en disco.",
+      "triage_steps": [
+        "Identifique Image, ImageLoaded, host, usuario y ProcessId. Obtenga el CommandLine completo y el ParentImage en los eventos de creación de procesos.",
+        "Revise el script o la URL que ejecutó el proceso (.js, .vbs, .hta, .xsl, .sct, .inf). Verifique su ubicación, por ejemplo Downloads, Temp o una URL remota.",
+        "Determine cómo se inició la cadena de procesos padre: Office, un navegador, explorer al abrir un adjunto, o una tarea programada o un servicio.",
+        "Pivote en el mismo host dentro de +/- 15 minutos: conexiones de red, procesos hijo, escritura de archivos y otras DLL cargadas por el mismo proceso (amsi.dll, clrjit.dll).",
+        "Recolecte el script y los archivos descargados. Calcule su hash y búsquelo en inteligencia de amenazas. Busque blobs base64 u objetos serializados dentro del script.",
+        "Busque alertas previas del mismo host o usuario, y el mismo hash del script en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Pueden darse con scripts administrativos heredados o con proveedores WMI/WMIC que usan componentes .NET.",
+        "Instaladores de proveedores o agentes de gestión que registran objetos COM .NET mediante regsvr32 o los invocan desde cscript."
+      ],
+      "response_steps": [
+        "Confirme si la actividad es maliciosa revisando el contenido del script y el proceso padre. Ciérrela como benigna solo si corresponde a software documentado.",
+        "Si es maliciosa, aísle el endpoint y detenga el árbol de procesos después de capturar la memoria.",
+        "Elimine el script, los payloads descargados y la persistencia. Bloquee los hashes y los dominios o IP contactados.",
+        "Restablezca las credenciales del usuario si el payload pudo haberlas robado. Luego reinstale o restaure el equipo y manténgalo en monitoreo."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque el runtime de .NET rara vez tiene una razón legítima en estos hosts de scripting y coincide con técnicas conocidas de carga de .NET en memoria."
+    },
+    "en": {
+      "summary": "A Windows scripting or LOLBin host (wscript, cscript, mshta, msxsl, regsvr32, cmstp or wmic) loaded a .NET CLR DLL. This often means script content is running .NET assemblies in memory, as DotNetToJScript- or Donut-style loaders do.",
+      "what_it_detects": "Image load events where Image ends with cmstp.exe, cscript.exe, mshta.exe, msxsl.exe, regsvr32.exe, wmic.exe or wscript.exe, and ImageLoaded ends with clr.dll, mscoree.dll or mscorlib.dll.",
+      "why_it_matters": "These hosts do not normally need the .NET runtime. Loading it suggests a script is deserializing or injecting a .NET payload in memory. This maps to process injection (T1055) and lets the payload run with little on-disk evidence.",
+      "triage_steps": [
+        "Identify the Image, ImageLoaded, host, user and ProcessId. Get the full CommandLine and ParentImage from process creation events.",
+        "Look at the script or URL the process ran (.js, .vbs, .hta, .xsl, .sct, .inf). Check its location, such as Downloads, Temp or a remote URL.",
+        "Check how the parent chain started: Office, a browser, explorer opening an attachment, or a scheduled task or service.",
+        "Pivot on the same host within +/- 15 minutes for network connections, child processes, file writes and other DLLs loaded by the same process (amsi.dll, clrjit.dll).",
+        "Collect the script and any dropped files. Hash them and look up the hashes in threat intelligence. Look for base64 blobs or serialized objects in the script.",
+        "Look for earlier alerts on the same host or user, and the same script hash on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. Possible causes include legacy admin scripts or WMI/WMIC providers that use .NET components.",
+        "Vendor installers or management agents that register .NET COM objects through regsvr32 or call them from cscript."
+      ],
+      "response_steps": [
+        "Confirm the activity is malicious by reviewing the script content and the parent process. Close it as benign only if it matches documented software.",
+        "If malicious, isolate the endpoint and stop the process tree after you capture memory.",
+        "Remove the script, dropped payloads and persistence. Block the hashes and any contacted domains or IPs.",
+        "Reset the user's credentials if the payload could have harvested them. Then reimage or restore the host and keep monitoring it."
+      ],
+      "severity_rationale": "High fits because the .NET runtime in these script hosts rarely has a legitimate reason and matches known in-memory .NET loader techniques."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wscript.exe running a JScript file from Downloads loads clr.dll (DotNetToJScript-style).",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\wscript.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll",
+          "ProcessId": 4312,
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      },
+      {
+        "description": "mshta.exe loads mscoree.dll.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0177.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\SysWOW64\\mshta.exe",
+          "ImageLoaded": "C:\\Windows\\SysWOW64\\mscoree.dll",
+          "ProcessId": 7720,
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "powershell.exe loads clr.dll, which is normal; the Image is not in the rule's list.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ImageLoaded": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll",
+          "ProcessId": 5120,
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      },
+      {
+        "description": "wscript.exe loads vbscript.dll, which is not a CLR DLL.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\wscript.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\vbscript.dll",
+          "ProcessId": 4400,
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

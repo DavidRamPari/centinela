@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "c462f537-a1e3-41a6-b5fc-b2c2cef9bf82",
+    "title": "Suspicious PsExec Execution",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden",
+    "path": "windows/builtin/security/win_security_susp_psexec.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_psexec.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un cliente remoto abrió named pipes al estilo PsExec (-stdin, -stdout, -stderr) a través del recurso compartido IPC$, pero el nombre del pipe no empieza con PSEXESVC. Esto sugiere un servicio de PsExec renombrado, PAExec u otra herramienta similar para ejecución remota.",
+      "what_it_detects": "El evento 5145 de Seguridad de Windows (acceso detallado a recursos compartidos) con ShareName \\\\*\\IPC$ y un RelativeTargetName que termina en -stdin, -stdout o -stderr. Se excluyen los pipes que empiezan con PSEXESVC, el servicio predeterminado de Sysinternals.",
+      "why_it_matters": "Las herramientas tipo PsExec copian un servicio al equipo destino por SMB, lo inician y transmiten la E/S mediante named pipes. Los atacantes las usan para movimiento lateral (ATT&CK T1021.002, SMB/Windows Admin Shares). Renombrar el servicio o usar un clon es una forma común de evadir las detecciones de PsExec predeterminado.",
+      "triage_steps": [
+        "Revise RelativeTargetName para obtener el prefijo del pipe (el nombre del servicio). Anote el Computer destino, SubjectUserName, SubjectDomainName y el IpAddress de origen.",
+        "Verifique si la IP y la cuenta de origen corresponden a una estación de administración o servidor de despliegue aprobado que usa PsExec renombrado o PAExec.",
+        "En el destino, busque eventos 7045 o 4697 (instalación de servicio) y 5145 de escritura en ADMIN$ desde el mismo origen en +/- 15 minutos. Obtenga la ruta y el hash del binario.",
+        "Revise los inicios de sesión 4624 (tipo 3) de la misma cuenta e IP. Busque nombres de estación inusuales o NTLM donde normalmente se usa Kerberos.",
+        "Revise la creación de procesos en el destino para ver hijos del binario del servicio, como cmd.exe, powershell.exe, volcado de credenciales o comandos de descubrimiento.",
+        "Pivote al host de origen: identifique qué lanzó la ejecución remota y busque alertas previas del mismo usuario o IP de origen."
+      ],
+      "false_positives": [
+        "Herramientas de administración o despliegue que ejecutan PsExec con un nombre de servicio personalizado (-r) o usan PAExec.",
+        "Productos de distribución de software o gestión remota que usan pipes tipo PsExec; confírmelo con el equipo responsable."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta o con un ticket de cambio si la ejecución remota estaba autorizada.",
+        "Si no estaba autorizada, aísle los hosts de origen y destino y deshabilite la cuenta usada o restablezca sus credenciales.",
+        "Detenga y elimine el servicio malicioso y su binario solo después de recolectar el binario, el hash y los registros como evidencia.",
+        "Determine qué otros hosts se alcanzaron desde la misma IP o cuenta. Luego restaure los equipos y agregue a la lista de permitidos las herramientas legítimas documentadas."
+      ],
+      "severity_rationale": "Alta, porque un pipe de PsExec renombrado o ajeno a Sysinternals descarta el ruido administrativo habitual e indica con fuerza ejecución remota de código para movimiento lateral."
+    },
+    "en": {
+      "summary": "A remote client opened PsExec-style named pipes (-stdin, -stdout, -stderr) over the IPC$ share, but the pipe name does not start with PSEXESVC. This points to a renamed PsExec service, PAExec or another PsExec-like tool used for remote execution.",
+      "what_it_detects": "Windows Security event 5145 (detailed file share access) where ShareName is \\\\*\\IPC$ and RelativeTargetName ends with -stdin, -stdout or -stderr. Pipes whose names start with PSEXESVC, the default Sysinternals service, are excluded.",
+      "why_it_matters": "PsExec-style tools copy a service to the target over SMB, start it and pass I/O through named pipes. Attackers use them for lateral movement (ATT&CK T1021.002, SMB/Windows Admin Shares). Renaming the service or using a clone is a common way to avoid default PsExec detections.",
+      "triage_steps": [
+        "Read RelativeTargetName to get the pipe prefix (the service name), and note the target Computer, SubjectUserName, SubjectDomainName and source IpAddress.",
+        "Check whether the source IP and account are an approved admin workstation or deployment server that uses a renamed PsExec service or PAExec.",
+        "On the target, look for event 7045 or 4697 (service install) and 5145 writes to ADMIN$ from the same source within +/- 15 minutes. Get the service binary path and hash.",
+        "Review 4624 logons (type 3) for the same account and IP. Look for unusual workstation names or NTLM where Kerberos is normal.",
+        "Check the target's process creation logs for children of the service binary, such as cmd.exe, powershell.exe, credential dumping or discovery commands.",
+        "Pivot on the source host: find what launched the remote execution and look for earlier alerts on the same user or source IP."
+      ],
+      "false_positives": [
+        "Admin or deployment tools that run PsExec with a custom service name (-r) or use PAExec.",
+        "Software distribution or remote management products that use PsExec-like pipes; confirm with the owning team."
+      ],
+      "response_steps": [
+        "Confirm with the account owner or change ticket whether the remote execution was authorized.",
+        "If it was not authorized, isolate the source and target hosts and disable or reset the account used.",
+        "Stop and remove the rogue service and its binary only after you collect the binary, hash and event logs as evidence.",
+        "Scope other hosts reached from the same source IP or account, then restore them and add documented legitimate tools to an allowlist."
+      ],
+      "severity_rationale": "High fits because a renamed or non-Sysinternals PsExec pipe filters out routine admin noise and strongly suggests remote code execution for lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PsExec run with a renamed service (-r UPDSVC); a stdin pipe is opened over IPC$ from a workstation.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "UPDSVC-WS-0142-5320-stdin",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "AccessMask": "0x12019f",
+          "ObjectType": "File"
+        }
+      },
+      {
+        "description": "PAExec-style client opens a stderr pipe over IPC$.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-APP02.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "PAExec-6612-WS-0207-stderr",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.23",
+          "IpPort": "49833",
+          "AccessMask": "0x12019f",
+          "ObjectType": "File"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Default Sysinternals PsExec pipe that starts with PSEXESVC, so the filter excludes it.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "PSEXESVC-WS-0142-5320-stdout",
+          "SubjectUserName": "admin_mrojas",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.10",
+          "IpPort": "50410",
+          "AccessMask": "0x12019f",
+          "ObjectType": "File"
+        }
+      },
+      {
+        "description": "Normal IPC$ access to the srvsvc pipe; the name does not end with -stdin, -stdout or -stderr.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "srvsvc",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50130",
+          "AccessMask": "0x3",
+          "ObjectType": "File"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

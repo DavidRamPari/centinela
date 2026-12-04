@@ -1,0 +1,112 @@
+{
+  "rule": {
+    "id": "779c8c12-0eb1-11eb-adc1-0242ac120002",
+    "title": "Invoke-Obfuscation STDIN+ Launcher - Powershell",
+    "level": "high",
+    "status": "test",
+    "author": "Jonathan Cheong, oscd.community",
+    "path": "windows/powershell/powershell_script/posh_ps_invoke_obfuscation_stdin.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_invoke_obfuscation_stdin.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell (evento 4104) contiene una línea de cmd que pasa código a powershell por STDIN, un patrón típico del launcher STDIN+ de Invoke-Obfuscation. Esto sugiere ejecución de PowerShell ofuscada para evadir la detección.",
+      "what_it_detects": "Usa una expresión regular sobre ScriptBlockText para buscar 'cmd' seguido de /c o /r, luego 'powershell' y después $input, ${input} o 'noexit', con una comilla doble al final. La coincidencia distingue mayúsculas y minúsculas.",
+      "why_it_matters": "El launcher STDIN+ envía el payload a powershell por la entrada estándar mediante echo y un pipe. Así el código real no aparece en la línea de comandos del proceso. Corresponde a ofuscación (T1027) y ejecución con PowerShell (T1059.001).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y busque el comando que se pasa por echo o set al pipe hacia powershell.",
+        "Reconstruya los script blocks del mismo ScriptBlockId si el script está fragmentado en varios eventos 4104.",
+        "Revise los eventos de creación de procesos del host +/- 15 minutos y ubique cmd.exe, powershell.exe y sus ParentImage.",
+        "Identifique al usuario y verifique si la cuenta suele ejecutar scripts administrativos en ese equipo.",
+        "Busque conexiones de red, archivos creados o cambios de persistencia que haya hecho powershell después del evento.",
+        "Revise si hubo alertas anteriores para el mismo host o usuario, sobre todo de documentos de Office, descargas o ejecución remota."
+      ],
+      "false_positives": [
+        "La regla declara falsos positivos desconocidos. Se espera que sean raros.",
+        "Herramientas de administración o instaladores antiguos que llaman a powershell desde cmd con -noexit o $input, validados con su propietario.",
+        "Ejercicios de red team o pruebas autorizadas con Invoke-Obfuscation."
+      ],
+      "response_steps": [
+        "Confirme con el propietario del host o del script si la ejecución era legítima.",
+        "Si es maliciosa, aísle el endpoint y conserve los logs de PowerShell y la memoria de los procesos.",
+        "Termine los procesos involucrados y elimine los artefactos o la persistencia que se hayan identificado.",
+        "Restablezca las credenciales del usuario afectado y busque el mismo patrón en otros hosts."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este patrón de ofuscación STDIN casi nunca aparece en la administración legítima y suele indicar actividad maliciosa."
+    },
+    "en": {
+      "summary": "A PowerShell script block (event 4104) contains a cmd line that sends code to powershell through STDIN, which is typical of the Invoke-Obfuscation STDIN+ launcher. This suggests obfuscated PowerShell execution meant to avoid detection.",
+      "what_it_detects": "A case-sensitive regex on ScriptBlockText that looks for 'cmd', then /c or /r, then 'powershell', then $input, ${input} or 'noexit', with a closing double quote at the end.",
+      "why_it_matters": "The STDIN+ launcher uses echo and a pipe to send the payload into powershell. This keeps the real code out of the process command line. It maps to Obfuscated Files or Information (T1027) and PowerShell execution (T1059.001).",
+      "triage_steps": [
+        "Read the full ScriptBlockText and find the command that echo or set pipes into powershell.",
+        "If the script is split across several 4104 events, rebuild it from all events with the same ScriptBlockId.",
+        "Check process creation events on the host +/- 15 minutes for cmd.exe, powershell.exe and their ParentImage.",
+        "Identify the user and check whether that account normally runs admin scripts on this host.",
+        "Look for network connections, dropped files or persistence changes made by powershell after the event.",
+        "Check for earlier alerts on the same host or user, especially Office documents, downloads or remote execution."
+      ],
+      "false_positives": [
+        "The rule lists false positives as unknown, so expect them to be rare.",
+        "Legacy admin tools or installers that call powershell from cmd with -noexit or $input. Confirm these with the owner.",
+        "Authorized red team exercises or tests that use Invoke-Obfuscation."
+      ],
+      "response_steps": [
+        "Confirm with the host or script owner whether the execution was legitimate.",
+        "If it is malicious, isolate the endpoint and keep the PowerShell logs and process memory.",
+        "Kill the processes involved and remove any artifacts or persistence you found.",
+        "Reset the affected user's credentials and search other hosts for the same pattern."
+      ],
+      "severity_rationale": "High fits because legitimate administration almost never uses this STDIN obfuscation pattern, so it usually points to malicious activity."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "STDIN+ launcher: echo pipes code to powershell, which runs ${input}",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f1c2a9e-5b7d-4e1a-9c2f-0a1b2c3d4e5f",
+          "ScriptBlockText": "cmd /c \"echo Write-Output 'stage' | powershell -NoProfile -Command $ExecutionContext.InvokeCommand.InvokeScript(${input})\""
+        }
+      },
+      {
+        "description": "cmd.exe /r variant with lowercase -noexit that reads from STDIN",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "9a8b7c6d-1e2f-4a3b-8c9d-0e1f2a3b4c5d",
+          "ScriptBlockText": "cmd.exe /r \"echo Get-Date | powershell -noexit -command -\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Start-Process call that runs a report script with -NoExit. There is no STDIN input, and the capitalized NoExit does not match the case-sensitive regex.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-REP-01.andes.example.com",
+          "ScriptBlockId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+          "ScriptBlockText": "Start-Process cmd -ArgumentList \"/c powershell.exe -NoExit -File C:\\Scripts\\report.ps1\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

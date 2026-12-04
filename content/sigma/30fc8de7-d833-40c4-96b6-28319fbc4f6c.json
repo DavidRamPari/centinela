@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "30fc8de7-d833-40c4-96b6-28319fbc4f6c",
+    "title": "UAC Bypass Using Event Viewer RecentViews",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/process_creation/proc_creation_win_uac_bypass_eventvwr_recentviews.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_uac_bypass_eventvwr_recentviews.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una línea de comandos escribió datos mediante redirección ('>') en el archivo RecentViews del Visor de eventos. Esto coincide con un bypass de UAC conocido, en el que un archivo RecentViews manipulado se deserializa al iniciar eventvwr.exe, que se eleva automáticamente.",
+      "what_it_detects": "Eventos de creación de procesos cuyo CommandLine contiene '\\Event Viewer\\RecentViews' o la forma corta '\\EventV~1\\RecentViews' junto con el carácter de redirección '>', el patrón usado para dejar un payload serializado en %LOCALAPPDATA%\\Microsoft\\Event Viewer.",
+      "why_it_matters": "El Visor de eventos se eleva automáticamente y lee RecentViews mediante deserialización .NET. Un archivo plantado puede ejecutar código con integridad alta sin aviso de UAC. Corresponde a Abuse Elevation Control Mechanism: Bypass UAC (T1548.002) y otorga privilegios de administrador en silencio.",
+      "triage_steps": [
+        "Revise el CommandLine completo: identifique el origen de los datos redirigidos y si se lanza eventvwr.exe o mmc.exe en el mismo comando.",
+        "Revise ParentImage y la cadena de procesos padre: Office, intérpretes de scripts, navegadores o binarios en rutas escribibles por el usuario aumentan la sospecha.",
+        "Identifique al usuario y confirme si es administrador local con integridad media; el bypass solo tiene sentido para administradores con token dividido.",
+        "En el mismo host, +/- 15 minutos, busque eventvwr.exe o mmc.exe generando cmd.exe, powershell.exe u otros hijos inesperados con integridad alta.",
+        "Recolecte el archivo RecentViews y su archivo de origen; calcule el hash y verifique si contiene datos serializados .NET en lugar de vistas normales.",
+        "Busque herramientas como ysoserial y alertas previas del mismo usuario o host, incluidas las reglas relacionadas de bypass de UAC con el Visor de eventos."
+      ],
+      "false_positives": [
+        "No se conocen; la regla indica Unknown. Escribir en RecentViews con una redirección de shell no es un comportamiento administrativo normal.",
+        "Ejercicios autorizados de red team o pruebas de penetración que reproducen esta técnica de bypass de UAC."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el equipo de pruebas si la actividad estaba autorizada antes de actuar.",
+        "Si es maliciosa, aísle el endpoint y termine los procesos hijos de eventvwr.exe/mmc.exe iniciados por el payload.",
+        "Preserve y luego elimine el archivo RecentViews malicioso y los archivos de preparación; busque persistencia creada con privilegios elevados.",
+        "Restablezca las credenciales del usuario afectado y revise la pertenencia a grupos de administradores; considere UAC en Notificar siempre o retirar privilegios de administrador local."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el patrón no tiene usos legítimos conocidos e indica un intento de escalamiento de privilegios con ejecución administrativa silenciosa."
+    },
+    "en": {
+      "summary": "A process command line wrote data with a redirect ('>') to the Event Viewer RecentViews file. This matches a known UAC bypass where a crafted RecentViews file is deserialized when auto-elevated eventvwr.exe starts.",
+      "what_it_detects": "Process creation events whose CommandLine contains both '\\Event Viewer\\RecentViews' or the short form '\\EventV~1\\RecentViews' and a '>' redirect character, the pattern used to plant a serialized payload in %LOCALAPPDATA%\\Microsoft\\Event Viewer.",
+      "why_it_matters": "Event Viewer auto-elevates and reads RecentViews with .NET deserialization. A planted file can run code at high integrity without a UAC prompt. This is Abuse Elevation Control Mechanism: Bypass UAC (T1548.002), giving an attacker admin rights silently.",
+      "triage_steps": [
+        "Read the full CommandLine: identify the source of the redirected data and whether eventvwr.exe or mmc.exe is launched in the same command.",
+        "Check ParentImage and the parent chain: Office, script hosts, browsers or unknown binaries in user-writable paths raise suspicion.",
+        "Identify the user and confirm they are a local administrator running at medium integrity; the bypass only matters for split-token admins.",
+        "On the same host within +/- 15 minutes, look for eventvwr.exe or mmc.exe spawning cmd.exe, powershell.exe or other unexpected children at high integrity.",
+        "Collect the RecentViews file and any staging file it came from; hash them and check whether they contain .NET serialized data rather than normal view entries.",
+        "Search for tools such as ysoserial and for earlier alerts on the same user or host, including the related Event Viewer UAC bypass rules."
+      ],
+      "false_positives": [
+        "None known; the rule lists Unknown. Writing to RecentViews with a shell redirect is not normal administrative behavior.",
+        "Authorized red team or penetration testing exercises reproducing this UAC bypass technique."
+      ],
+      "response_steps": [
+        "Confirm with the user or test team whether the activity was authorized before acting.",
+        "If malicious, isolate the endpoint and terminate eventvwr.exe/mmc.exe children started from the payload.",
+        "Preserve and then remove the malicious RecentViews file and staging files; scan for persistence created with elevated rights.",
+        "Reset credentials of the affected user and review admin group membership; consider setting UAC to Always notify or removing local admin rights."
+      ],
+      "severity_rationale": "High fits because the pattern has no known benign use and indicates a privilege escalation attempt that yields silent administrative code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "cmd.exe redirects a staged file into the full Event Viewer RecentViews path and then launches eventvwr.exe",
+        "event": {
+          "EventID": 4688,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ParentImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "CommandLine": "cmd.exe /c type C:\\Users\\Public\\rv.bin > \"C:\\Users\\jperez\\AppData\\Local\\Microsoft\\Event Viewer\\RecentViews\" & eventvwr.exe",
+          "IntegrityLevel": "Medium"
+        }
+      },
+      {
+        "description": "Short 8.3 path EventV~1 used with an output redirect",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ParentImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "CommandLine": "cmd.exe /c type %TEMP%\\payload.dat > %LOCALAPPDATA%\\Microsoft\\EventV~1\\RecentViews",
+          "IntegrityLevel": "Medium"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "File copied to RecentViews without any redirect character, so selection_redirect fails",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "CommandLine": "cmd.exe /c copy C:\\Users\\Public\\rv.bin %LOCALAPPDATA%\\Microsoft\\EventV~1\\RecentViews",
+          "IntegrityLevel": "Medium"
+        }
+      },
+      {
+        "description": "Admin lists the Event Viewer folder to a file; redirect present but the RecentViews path is not",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142",
+          "User": "ANDES\\admin.soporte",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "CommandLine": "cmd.exe /c dir \"%LOCALAPPDATA%\\Microsoft\\Event Viewer\" > C:\\Temp\\listado.txt",
+          "IntegrityLevel": "Medium"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

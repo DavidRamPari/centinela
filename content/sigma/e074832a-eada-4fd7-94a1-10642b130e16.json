@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "e074832a-eada-4fd7-94a1-10642b130e16",
+    "title": "HackTool - SafetyKatz Dump Indicator",
+    "level": "high",
+    "status": "test",
+    "author": "Markus Neis",
+    "path": "windows/file/file_event/file_event_win_hktl_safetykatz.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_hktl_safetykatz.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un archivo debug.bin dentro de una carpeta Temp. Es el nombre por defecto del volcado de memoria de LSASS que genera SafetyKatz, así que es posible que se hayan robado credenciales.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename termina en \\Temp\\debug.bin. SafetyKatz, herramienta de GhostPack, escribe en esa ruta un minidump de LSASS, lo procesa con un Mimikatz embebido y luego lo elimina.",
+      "why_it_matters": "La memoria de LSASS guarda hashes, tickets Kerberos y a veces contraseñas en texto claro. Volcarla (ATT&CK T1003.001, volcado de credenciales desde la memoria de LSASS) permite suplantar usuarios y moverse lateralmente.",
+      "triage_steps": [
+        "Revise TargetFilename y el Image y ProcessId que lo creó. ¿Es un binario .NET sin firma o renombrado, o se ejecuta desde una ruta escribible por el usuario?",
+        "Determine si la ruta Temp es C:\\Windows\\Temp o la de un perfil de usuario. Identifique la cuenta y si tenía privilegios de administrador o SeDebugPrivilege.",
+        "Pivotee a creación de procesos en el mismo host en ±15 minutos. Revise el proceso padre y el CommandLine, y busque execute-assembly o loaders en memoria.",
+        "Busque accesos a lsass.exe (Sysmon EID 10) desde el mismo proceso y un borrado rápido de debug.bin.",
+        "Si el archivo sigue en disco, obtenga su hash y verifique si empieza con la firma MDMP de un minidump.",
+        "Revise alertas previas del host y del usuario. Busque inicios de sesión nuevos en otros sistemas con las cuentas de este host después del evento."
+      ],
+      "false_positives": [
+        "Archivos legítimos poco comunes con un nombre similar, como salidas de depuración que herramientas de desarrollo o instaladores escriben en Temp.",
+        "Ejercicios autorizados de red team o pentest que usan SafetyKatz. Confírmelo con el alcance del ejercicio."
+      ],
+      "response_steps": [
+        "Confirme que el archivo es un volcado de LSASS o que el proceso corresponde a SafetyKatz. Preserve el archivo y la evidencia del proceso antes de cambiar nada.",
+        "Aísle el endpoint y detenga el proceso malicioso.",
+        "Restablezca las contraseñas de todas las cuentas con sesión en el host. Restablezca la de krbtgt si se expuso un administrador de dominio, y revoque sesiones y tickets.",
+        "Elimine la herramienta y cualquier persistencia, y busque la misma ruta y hash en todo el parque.",
+        "Reconstruya o restaure el host si no puede confirmar su integridad. Habilite Credential Guard o la protección de LSA (RunAsPPL)."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque este nombre exacto es un artefacto conocido de volcado de credenciales, poco común en uso normal, y un volcado de LSASS expone credenciales directamente."
+    },
+    "en": {
+      "summary": "A process created a file named debug.bin inside a Temp folder. That is the default LSASS memory dump filename that SafetyKatz writes, so credentials may have been dumped.",
+      "what_it_detects": "File creation events where TargetFilename ends with \\Temp\\debug.bin. SafetyKatz, a GhostPack tool, writes an LSASS minidump to this path, parses it with an embedded Mimikatz, and then deletes it.",
+      "why_it_matters": "LSASS memory holds password hashes, Kerberos tickets and sometimes cleartext credentials. Dumping it (ATT&CK T1003.001, OS Credential Dumping: LSASS Memory) lets an attacker impersonate users and move laterally.",
+      "triage_steps": [
+        "Check TargetFilename and the creating Image and ProcessId: is it an unsigned or renamed .NET binary, or one running from a user-writable path?",
+        "Check whether the Temp path is C:\\Windows\\Temp or a user profile folder. Identify the account and whether it had admin or SeDebugPrivilege.",
+        "Pivot to process creation on the same host within ±15 minutes. Review the parent process and CommandLine, and look for execute-assembly or in-memory loaders.",
+        "Search for process access to lsass.exe (Sysmon EID 10) from the same process, and for a quick delete of debug.bin.",
+        "If the file still exists, collect its hash. Check whether the file starts with the MDMP minidump signature.",
+        "Review earlier alerts for the host and user. Look for new logons from this host's accounts on other systems after the event."
+      ],
+      "false_positives": [
+        "Rare legitimate files with a similar filename structure, such as debug output written to Temp by developer tools or installers.",
+        "Authorized red team or penetration tests that use SafetyKatz. Confirm against the engagement scope."
+      ],
+      "response_steps": [
+        "Confirm the file is an LSASS dump or that the process matches SafetyKatz. Preserve the file and process evidence before you change anything.",
+        "Isolate the endpoint and stop the malicious process.",
+        "Reset passwords for every account logged on to the host. Reset the krbtgt password if a domain admin was exposed, and revoke sessions and tickets.",
+        "Remove the tool and any persistence, then hunt for the same file path and hash across the fleet.",
+        "Rebuild or restore the host if you cannot confirm its integrity. Enable Credential Guard or LSA protection (RunAsPPL)."
+      ],
+      "severity_rationale": "High fits because this exact filename is a well-known credential-dumping artifact that rarely appears in normal use, and an LSASS dump directly exposes credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in a user profile writes the SafetyKatz default dump to C:\\Windows\\Temp\\debug.bin",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svc_update.exe",
+          "ProcessId": 4812,
+          "TargetFilename": "C:\\Windows\\Temp\\debug.bin",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Dump written to the user's Temp folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\ProgramData\\sk.exe",
+          "ProcessId": 7720,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\debug.bin",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate debug.bin outside a Temp folder, written by a developer tool",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe",
+          "ProcessId": 3120,
+          "TargetFilename": "C:\\Users\\jperez\\source\\repos\\app\\bin\\Debug\\debug.bin",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "A file in Temp with a similar but different name",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "ProcessId": 2284,
+          "TargetFilename": "C:\\Windows\\Temp\\debug.bin.log",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

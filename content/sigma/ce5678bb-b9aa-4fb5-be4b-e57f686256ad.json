@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "ce5678bb-b9aa-4fb5-be4b-e57f686256ad",
+    "title": "Potential Remote Desktop Connection to Non-Domain Host",
+    "level": "medium",
+    "status": "test",
+    "author": "James Pemberton",
+    "path": "windows/builtin/ntlm/win_susp_ntlm_rdp.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/ntlm/win_susp_ntlm_rdp.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1219.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un equipo Windows usó autenticación NTLM saliente hacia un servicio TERMSRV (Escritorio remoto), lo que sugiere una conexión RDP a un host fuera del dominio o direccionado por IP.",
+      "what_it_detects": "Eventos 8001 del log Microsoft-Windows-NTLM/Operational, registrados en el cliente, cuyo TargetName empieza con TERMSRV. Esto indica una autenticación RDP saliente que no usó Kerberos.",
+      "why_it_matters": "Las conexiones RDP a hosts que no pertenecen al dominio pueden indicar acceso a infraestructura del atacante, movimiento hacia sistemas no administrados o exfiltración. La regla corresponde a ATT&CK T1219.002 (software de escritorio remoto usado como canal de comando y control).",
+      "triage_steps": [
+        "Identifica el destino en TargetName (TERMSRV/<host o IP>) y determina si es una IP o un nombre corto, y si pertenece al dominio o es un activo conocido.",
+        "Revisa ClientUserName, ClientDomainName y ProcessName (por ejemplo mstsc.exe) para confirmar qué usuario y qué proceso iniciaron la conexión.",
+        "Si el destino es una IP, consulta inventario, CMDB y reputación; pivota en logs de firewall y proxy hacia esa IP y el puerto 3389.",
+        "Busca en el mismo host, dentro de +/- 15 minutos, la creación de procesos (mstsc.exe con /v:, archivos .rdp) y logons 4648 con credenciales explícitas.",
+        "Comprueba si el mismo usuario o host generó alertas previas o conexiones RDP similares a otros destinos no administrados.",
+        "Confirma con el usuario o su responsable si la conexión era esperada y está autorizada."
+      ],
+      "false_positives": [
+        "Conexiones a hosts válidos del dominio que usan NTLM por configuración; agrégalos a exclusiones.",
+        "Conexiones a hosts del dominio por IP o nombre corto en lugar del FQDN, lo que impide Kerberos.",
+        "Conexiones RDP a dominios externos legítimos, como clientes, socios o servidores en la nube administrados por TI."
+      ],
+      "response_steps": [
+        "Verifica la legitimidad del destino y la autorización del usuario antes de actuar.",
+        "Si no está autorizado, bloquea la IP o el host de destino en el firewall perimetral y finaliza la sesión RDP activa.",
+        "Si hay indicios de compromiso, aísla el endpoint de origen y restablece las credenciales del usuario involucrado.",
+        "Revisa archivos .rdp, recursos compartidos de unidades y portapapeles redirigidos para evaluar posible exfiltración.",
+        "Documenta destinos legítimos recurrentes y ajusta exclusiones por TargetName para reducir ruido."
+      ],
+      "severity_rationale": "Nivel medio: RDP con NTLM hacia hosts fuera del dominio es inusual y potencialmente riesgoso, pero tiene causas legítimas frecuentes como el uso de IP o nombres cortos."
+    },
+    "en": {
+      "summary": "A Windows host used outgoing NTLM authentication to a TERMSRV (Remote Desktop) service, suggesting an RDP connection to a non-domain host or one addressed by IP.",
+      "what_it_detects": "Event ID 8001 in Microsoft-Windows-NTLM/Operational, logged on the client, where TargetName starts with TERMSRV. This is an outbound RDP authentication that did not use Kerberos.",
+      "why_it_matters": "RDP to hosts outside the domain can mean access to attacker infrastructure, pivoting to unmanaged systems or data exfiltration. Maps to ATT&CK T1219.002, remote desktop software used as a command-and-control channel.",
+      "triage_steps": [
+        "Read the destination in TargetName (TERMSRV/<host or IP>); determine if it is an IP or short name and whether it is a domain member or known asset.",
+        "Check ClientUserName, ClientDomainName and ProcessName (e.g. mstsc.exe) to confirm which user and process started the connection.",
+        "If the destination is an IP, check inventory, CMDB and reputation; pivot in firewall and proxy logs for that IP and port 3389.",
+        "On the same host within +/- 15 minutes, look for process creation (mstsc.exe with /v:, .rdp files) and 4648 explicit-credential logons.",
+        "Check whether the same user or host had earlier alerts or similar RDP connections to other unmanaged destinations.",
+        "Confirm with the user or their manager whether the connection was expected and authorized."
+      ],
+      "false_positives": [
+        "Connections to valid domain hosts that use NTLM by configuration; exclude them.",
+        "Connections to domain hosts by IP or short name instead of FQDN, which prevents Kerberos.",
+        "RDP to legitimate external domains, such as customer, partner or IT-managed cloud servers."
+      ],
+      "response_steps": [
+        "Verify the destination's legitimacy and the user's authorization before acting.",
+        "If unauthorized, block the destination IP or host at the perimeter firewall and end the active RDP session.",
+        "If compromise is suspected, isolate the source endpoint and reset the involved user's credentials.",
+        "Review .rdp files and redirected drives or clipboard to assess possible exfiltration.",
+        "Document recurring legitimate destinations and tune TargetName exclusions to reduce noise."
+      ],
+      "severity_rationale": "Medium: NTLM RDP to non-domain hosts is unusual and potentially risky, but has frequent benign causes such as IP or short-name addressing."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "mstsc.exe authenticates with NTLM to an external IP over RDP",
+        "event": {
+          "EventID": 8001,
+          "Channel": "Microsoft-Windows-NTLM/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "TargetName": "TERMSRV/203.0.113.45",
+          "ClientUserName": "jperez",
+          "ClientDomainName": "ANDES",
+          "ProcessName": "C:\\Windows\\System32\\mstsc.exe",
+          "CallerPID": 5120,
+          "MechanismOID": "1.3.6.1.4.1.311.2.2.10"
+        }
+      },
+      {
+        "description": "RDP via NTLM to a short hostname not in the domain, lowercase prefix",
+        "event": {
+          "EventID": 8001,
+          "Channel": "Microsoft-Windows-NTLM/Operational",
+          "Computer": "WS-0088.andes.example.com",
+          "TargetName": "termsrv/vps-remote01",
+          "ClientUserName": "mrojas",
+          "ClientDomainName": "ANDES",
+          "ProcessName": "C:\\Windows\\System32\\mstsc.exe",
+          "CallerPID": 7344
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Outgoing NTLM to an SMB file share, not Remote Desktop",
+        "event": {
+          "EventID": 8001,
+          "Channel": "Microsoft-Windows-NTLM/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "TargetName": "cifs/fileserver01",
+          "ClientUserName": "jperez",
+          "ClientDomainName": "ANDES",
+          "ProcessName": "C:\\Windows\\explorer.exe",
+          "CallerPID": 4012
+        }
+      },
+      {
+        "description": "Same TERMSRV target but a different event ID (incoming NTLM on server)",
+        "event": {
+          "EventID": 8002,
+          "Channel": "Microsoft-Windows-NTLM/Operational",
+          "Computer": "RDS-01.andes.example.com",
+          "TargetName": "TERMSRV/RDS-01",
+          "ClientUserName": "jperez",
+          "ClientDomainName": "ANDES",
+          "ProcessName": "C:\\Windows\\System32\\svchost.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

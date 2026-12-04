@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "ac8866c7-ce44-46fd-8c17-b24acff96ca8",
+    "title": "HybridConnectionManager Service Installation - Registry",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/registry/registry_event/registry_event_hybridconnectionmgr_svc_installation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_hybridconnectionmgr_svc_installation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1608"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una escritura en el registro indica que se instaló o configuró el servicio Azure Hybrid Connection Manager (HCM) en este host. Un atacante puede usarlo para que una Azure Function o un App Service tenga un canal de retransmisión hacia la red interna.",
+      "what_it_detects": "Eventos de registro donde TargetObject contiene '\\Services\\HybridConnectionManager', o eventos SetValue cuyo Details contiene 'Microsoft.HybridConnectionManager.Listener.exe'. Esto suele significar que se creó la clave del servicio o su ImagePath, posiblemente con un nombre de servicio cambiado.",
+      "why_it_matters": "HCM establece conexiones salientes de retransmisión hacia Azure, de modo que código en la nube puede alcanzar hosts y puertos internos sin abrir reglas de entrada en el firewall. Un atacante que controle un tenant de Azure puede usarlo para comando y control o ejecución remota. ATT&CK T1608: preparación de capacidades en infraestructura bajo control del atacante.",
+      "triage_steps": [
+        "Revise TargetObject y Details. Verifique el nombre del servicio, el ImagePath y si el binario está en la ruta de instalación estándar de Microsoft.",
+        "Identifique el Image y el usuario que escribió la clave. Revise si fue msiexec desde un instalador aprobado o un script, una shell remota o un proceso padre inusual.",
+        "Busque un cambio aprobado o un despliegue conocido de App Service Hybrid Connections para este host. Consulte al responsable de la aplicación.",
+        "Pivote en el mismo host dentro de +/- 15 minutos. Busque la descarga del instalador, la creación del servicio (evento 7045 de System) y la actividad de procesos y red del listener.",
+        "Revise las conexiones salientes del listener hacia *.servicebus.windows.net e identifique qué namespace de Azure Relay usa.",
+        "Revise en la configuración de HCM qué endpoints internos quedan expuestos. Consulte alertas previas de este host y de este usuario."
+      ],
+      "false_positives": [
+        "Personal de TI o desarrolladores que instalan HCM a propósito para Hybrid Connections de Azure App Service o Functions.",
+        "Herramientas de despliegue como SCCM o Intune que reinstalan o actualizan HCM en servidores aprobados.",
+        "Actualizaciones de HCM que reescriben el ImagePath del servicio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable y en los registros de cambios si la instalación está autorizada. Si lo está, documéntela y ajuste la alerta para ese host.",
+        "Si no está autorizada, aísle el host o bloquee el tráfico saliente hacia el namespace de Relay que usa, y conserve la evidencia del registro y del servicio.",
+        "Detenga y deshabilite el servicio solo después de recolectar la evidencia. Luego elimine HCM y cualquier cuenta o tarea programada relacionada.",
+        "Investigue el tenant de Azure y el namespace de retransmisión, rote las credenciales expuestas y busque movimiento lateral desde el host."
+      ],
+      "severity_rationale": "Nivel alto porque un HCM no autorizado le da a un tenant externo de Azure una vía encubierta hacia sistemas internos que pasa los firewalls, y las instalaciones legítimas son raras y planificadas."
+    },
+    "en": {
+      "summary": "A registry write shows that the Azure Hybrid Connection Manager (HCM) service was installed or configured on this host. Attackers can use it to give an Azure Function or App Service a relay channel into the internal network.",
+      "what_it_detects": "Registry events where TargetObject contains '\\Services\\HybridConnectionManager', or SetValue events whose Details contain 'Microsoft.HybridConnectionManager.Listener.exe'. This usually means the service key or its ImagePath was created, possibly under a renamed service.",
+      "why_it_matters": "HCM sets up outbound relay connections to Azure, so cloud code can reach internal hosts and ports without any inbound firewall rules. An attacker who controls an Azure tenant can use it for command and control or remote execution. ATT&CK T1608: staging capabilities on infrastructure the attacker controls.",
+      "triage_steps": [
+        "Review TargetObject and Details. Check the service name, the ImagePath and whether the binary is in the standard Microsoft install folder.",
+        "Identify the Image and user that wrote the key. Check whether it was msiexec from an approved installer or a script, a remote shell or an unusual parent process.",
+        "Look for an approved change or a known App Service Hybrid Connections deployment for this host. Ask the application owner.",
+        "Pivot on the same host within +/- 15 minutes. Look for the installer download, service creation (System event 7045), and process and network activity from the listener.",
+        "Check outbound connections from the listener to *.servicebus.windows.net and note which Azure Relay namespace it uses.",
+        "Check the HCM configuration for which internal endpoints are exposed. Review earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "IT or developers deliberately installing HCM for Azure App Service or Functions Hybrid Connections.",
+        "Software deployment tools such as SCCM or Intune reinstalling or upgrading HCM on approved servers.",
+        "Service configuration updates that rewrite the ImagePath during an HCM upgrade."
+      ],
+      "response_steps": [
+        "Confirm with the owner and the change records whether the installation is authorized. If it is, document it and tune the alert for that host.",
+        "If it is unauthorized, isolate the host or block outbound traffic to the Relay namespace it uses, and keep the registry and service evidence.",
+        "Stop and disable the service only after you have collected evidence. Then remove HCM and any related accounts or scheduled tasks.",
+        "Investigate the Azure tenant and relay namespace, rotate exposed credentials, and look for lateral movement from the host."
+      ],
+      "severity_rationale": "High fits because an unauthorized HCM gives an external Azure tenant a covert, firewall-friendly path into internal systems, and legitimate installs are rare and planned."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon event 13 (SetValue) writes the ImagePath of the HybridConnectionManager service. Matches selection1, and also selection2.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\HybridConnectionManager\\ImagePath",
+          "Details": "\"C:\\Program Files\\Microsoft\\HybridConnectionManager 0.7\\Microsoft.HybridConnectionManager.Listener.exe\"",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "SetValue on a renamed service whose ImagePath points to the HCM listener binary. Matches selection2 only.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "Image": "C:\\Windows\\System32\\sc.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\WinUpdSync\\ImagePath",
+          "Details": "C:\\ProgramData\\sync\\Microsoft.HybridConnectionManager.Listener.exe",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Azure Connected Machine agent (himds) service ImagePath. It is related Azure tooling, but it is not HCM.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\himds\\ImagePath",
+          "Details": "\"C:\\Program Files\\AzureConnectedMachineAgent\\himds.exe\"",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Registry key creation for a different service under Services. The HybridConnectionManager name is absent.",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\HybridSyncAgent",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

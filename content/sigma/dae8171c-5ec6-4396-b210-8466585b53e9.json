@@ -1,0 +1,155 @@
+{
+  "rule": {
+    "id": "dae8171c-5ec6-4396-b210-8466585b53e9",
+    "title": "SCM Database Privileged Operation",
+    "level": "medium",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g, Tim Shelton",
+    "path": "windows/builtin/security/win_security_scm_database_privileged_operation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_scm_database_privileged_operation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta que no es del sistema usó SeTakeOwnershipPrivilege sobre la base de datos del Service Control Manager (SCM) 'servicesactive'. Suele indicar que alguien abrió el SCM con acceso total o de escritura, local o remotamente, para crear o modificar servicios.",
+      "what_it_detects": "El evento de seguridad 4674 (operación sobre un objeto privilegiado) con ObjectType 'SC_MANAGER OBJECT', ObjectName 'servicesactive' y PrivilegeList 'SeTakeOwnershipPrivilege'. Solo se excluye el caso esperado de services.exe ejecutándose con el logon ID 0x3e4 (NETWORK SERVICE).",
+      "why_it_matters": "El acceso total al SCM permite crear, modificar o iniciar servicios que se ejecutan como SYSTEM. Los atacantes lo usan para escalar privilegios y ejecutar código de forma remota. ATT&CK T1548 cubre el abuso de mecanismos de control de elevación.",
+      "triage_steps": [
+        "Registre SubjectUserName, SubjectDomainName, SubjectLogonId, ProcessName y el host del evento.",
+        "Busque el evento 4624 cuyo TargetLogonId coincida con SubjectLogonId. Anote el tipo de logon, la IP de origen y la estación; el tipo 3 indica un handle remoto al SCM.",
+        "Verifique si la cuenta es de administración o despliegue autorizada y si el origen es una estación de administración o un servidor de gestión.",
+        "En el mismo host, dentro de +/- 15 minutos, busque instalación de servicios (7045/4697), cambios de inicio (7040) y procesos 4688 hijos de services.exe.",
+        "En el host de origen, busque sc.exe, herramientas tipo PsExec, PowerShell o WMI dirigidos a este host.",
+        "Revise alertas previas del mismo usuario, IP de origen y host destino, incluido el mismo patrón en varios hosts."
+      ],
+      "false_positives": [
+        "Administradores que gestionan servicios remotamente con sc.exe, services.msc o PowerShell.",
+        "Agentes de despliegue de software, parches o gestión de endpoints que instalan o reconfiguran servicios.",
+        "Herramientas de monitoreo o respaldo que consultan el SCM con permisos amplios."
+      ],
+      "response_steps": [
+        "Confirme con el dueño de la cuenta o con los registros de cambios si la actividad estaba planificada.",
+        "Si no lo estaba, revise y deshabilite los servicios nuevos o modificados tras confirmar qué ejecutan. Conserve sus binarios y hashes como evidencia.",
+        "Contenga los hosts de origen y destino, y restablezca o deshabilite la cuenta involucrada.",
+        "Busque la misma cuenta o IP en otros hosts y luego restaure la configuración de servicios alterada."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la administración remota legítima también genera este evento, pero una cuenta inesperada con acceso total al SCM puede ejecutar código como SYSTEM."
+    },
+    "en": {
+      "summary": "A non-system account used SeTakeOwnershipPrivilege against the Service Control Manager (SCM) database 'servicesactive'. This often means someone opened the SCM with full or write access, locally or remotely, to create or change services.",
+      "what_it_detects": "Security event 4674 (operation on a privileged object) where ObjectType is 'SC_MANAGER OBJECT', ObjectName is 'servicesactive' and PrivilegeList is 'SeTakeOwnershipPrivilege'. The rule excludes only the expected case where services.exe runs under logon ID 0x3e4 (NETWORK SERVICE).",
+      "why_it_matters": "Full access to the SCM lets an account create, change or start services that run as SYSTEM. Attackers use this for privilege escalation and remote execution. ATT&CK T1548 covers abuse of elevation control mechanisms.",
+      "triage_steps": [
+        "Record SubjectUserName, SubjectDomainName, SubjectLogonId, ProcessName and the host from the event.",
+        "Find the 4624 logon with the same TargetLogonId as SubjectLogonId. Note the logon type, source IP and workstation; type 3 means a remote SCM handle.",
+        "Check whether the account is an approved admin or deployment account and whether the source host is an admin workstation or management server.",
+        "On the same host within +/- 15 minutes, look for 7045/4697 service installs, 7040 start-type changes and 4688 processes started by services.exe.",
+        "On the source host, look for sc.exe, PsExec-like tools, PowerShell or WMI that targets this host.",
+        "Check earlier alerts for the same user, source IP and target host, including the same pattern on many hosts."
+      ],
+      "false_positives": [
+        "Administrators managing services remotely with sc.exe, services.msc or PowerShell.",
+        "Software deployment, patching or endpoint management agents that install or reconfigure services.",
+        "Monitoring or backup tools that query the SCM with broad access rights."
+      ],
+      "response_steps": [
+        "Confirm with the account owner or change records whether the activity was planned.",
+        "If not, review and disable any new or changed services after confirming what they run. Keep their binaries and hashes as evidence.",
+        "Contain the source and target hosts and reset or disable the account involved.",
+        "Hunt for the same account or source IP on other hosts, then restore any altered service configuration."
+      ],
+      "severity_rationale": "Medium fits because legitimate remote administration also triggers this event, but unexpected accounts that gain full SCM access can run code as SYSTEM."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Domain user opens SCM remotely via network logon; services.exe handles the request under the user's logon ID (not 0x3e4), so the filter does not apply.",
+        "event": {
+          "EventID": 4674,
+          "Channel": "Security",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "SubjectUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1142",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5a3f2c1",
+          "ObjectServer": "SC Manager",
+          "ObjectType": "SC_MANAGER OBJECT",
+          "ObjectName": "servicesactive",
+          "HandleId": "0xffffe0012a3b4c50",
+          "AccessMask": "0xf003f",
+          "PrivilegeList": "SeTakeOwnershipPrivilege",
+          "ProcessId": "0x2a4",
+          "ProcessName": "C:\\Windows\\System32\\services.exe"
+        }
+      },
+      {
+        "description": "Local admin uses a non-services.exe process with the privilege on the SCM database.",
+        "event": {
+          "EventID": 4674,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "admin.local",
+          "SubjectDomainName": "WS-0142",
+          "SubjectLogonId": "0x3e7a12",
+          "ObjectServer": "SC Manager",
+          "ObjectType": "SC_MANAGER OBJECT",
+          "ObjectName": "servicesactive",
+          "AccessMask": "0xf003f",
+          "PrivilegeList": "SeTakeOwnershipPrivilege",
+          "ProcessId": "0x1b8c",
+          "ProcessName": "C:\\Users\\Public\\svcmgr.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Expected system activity: services.exe under logon ID 0x3e4 (NETWORK SERVICE) is excluded by the filter.",
+        "event": {
+          "EventID": 4674,
+          "Channel": "Security",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "SubjectUserSid": "S-1-5-20",
+          "SubjectUserName": "SRV-FILE01$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e4",
+          "ObjectServer": "SC Manager",
+          "ObjectType": "SC_MANAGER OBJECT",
+          "ObjectName": "servicesactive",
+          "AccessMask": "0xf003f",
+          "PrivilegeList": "SeTakeOwnershipPrivilege",
+          "ProcessId": "0x2a4",
+          "ProcessName": "C:\\Windows\\System32\\services.exe"
+        }
+      },
+      {
+        "description": "Privileged operation by a user on a different object type (file), not the SCM database.",
+        "event": {
+          "EventID": 4674,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5a3f2c1",
+          "ObjectServer": "Security",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Data\\report.xlsx",
+          "PrivilegeList": "SeTakeOwnershipPrivilege",
+          "ProcessId": "0x1f40",
+          "ProcessName": "C:\\Windows\\System32\\takeown.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

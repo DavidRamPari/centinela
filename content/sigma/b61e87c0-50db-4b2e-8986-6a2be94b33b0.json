@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "b61e87c0-50db-4b2e-8986-6a2be94b33b0",
+    "title": "Directory Service Restore Mode(DSRM) Registry Value Tampering",
+    "level": "high",
+    "status": "test",
+    "author": "Nischal Khadgi",
+    "path": "windows/registry/registry_set/registry_set_dsrm_tampering.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_dsrm_tampering.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1556"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Alguien cambió el valor de registro DsrmAdminLogonBehavior en un host a algo distinto del valor por defecto 0. Con ese cambio, la cuenta local Administrator de DSRM puede iniciar sesión fuera del modo de restauración, por ejemplo por red.",
+      "what_it_detects": "Eventos de escritura de registro (Sysmon EventID 13 o equivalente) donde TargetObject termina en \\Control\\Lsa\\DsrmAdminLogonBehavior y Details no es 'DWORD (0x00000000)'. En la práctica suele ser 1 (inicio de sesión permitido con AD DS detenido) o 2 (inicio de sesión siempre permitido).",
+      "why_it_matters": "La contraseña DSRM se define al promover el DC y casi nunca se cambia. Con el valor 2, un atacante que conozca esa contraseña o su hash puede entrar al DC como Administrator local en cualquier momento. Así obtiene una persistencia sigilosa que sobrevive a los cambios de contraseñas del dominio (T1556, modificación del proceso de autenticación).",
+      "triage_steps": [
+        "Confirme que el host es un Domain Controller y anote el nuevo valor en Details. El valor 2 es el más grave.",
+        "Identifique el Image y el User que escribieron el valor. Considere sospechoso el uso de reg.exe, powershell.exe o registro remoto (svchost/RemoteRegistry) desde una cuenta no administrativa o inusual.",
+        "Revise el proceso padre y la línea de comandos en el mismo host en +/- 15 minutos. Busque herramientas tipo Mimikatz, lsadump o cambios de contraseña DSRM (ntdsutil 'set dsrm password').",
+        "Busque inicios de sesión de red del Administrator local DSRM (evento 4624 con el nombre del DC como dominio) después del cambio.",
+        "Verifique si hay tickets de cambio o tareas de recuperación del DC que expliquen el cambio.",
+        "Busque alertas previas del mismo usuario, host e IP de origen, en especial volcado de credenciales o DCSync."
+      ],
+      "false_positives": [
+        "Trabajos documentados de recuperación o hardening de AD por administradores de dominio que fijan a propósito el valor 1 o 2. Son poco frecuentes, así que confírmelos con un registro de cambio.",
+        "Herramientas de respaldo o DR de un proveedor que cambian el comportamiento de DSRM. Valide el proveedor y el proceso."
+      ],
+      "response_steps": [
+        "Confirme con los responsables de los DC si el cambio estaba autorizado.",
+        "Si no estaba autorizado, regrese DsrmAdminLogonBehavior a 0 (o elimine el valor) y restablezca la contraseña DSRM en todos los DC con ntdsutil.",
+        "Investigue la cuenta que hizo el cambio: deshabilítela o restablezca sus credenciales, y busque volcado de credenciales en el DC.",
+        "Busque inicios de sesión de la cuenta DSRM en todos los DC y, si encuentra alguno, trate el dominio como posiblemente comprometido.",
+        "Agregue DsrmAdminLogonBehavior a las líneas base de configuración y al monitoreo."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque un cambio no autorizado da acceso administrativo persistente a un Domain Controller, y este valor casi nunca se modifica de forma legítima."
+    },
+    "en": {
+      "summary": "Someone set the DsrmAdminLogonBehavior registry value on a host to something other than the default 0. With that change, the DSRM local Administrator account can log on outside Directory Services Restore Mode, for example over the network.",
+      "what_it_detects": "Registry set events (Sysmon EventID 13 or equivalent) where TargetObject ends with \\Control\\Lsa\\DsrmAdminLogonBehavior and Details is not 'DWORD (0x00000000)'. In practice this is usually 1 (logon allowed while AD DS is stopped) or 2 (logon always allowed).",
+      "why_it_matters": "The DSRM password is set at DC promotion and rarely changed. With value 2, an attacker who knows that password or its hash can log on to the DC as local Administrator at any time. This gives persistent, stealthy access that survives domain password resets (T1556, Modify Authentication Process).",
+      "triage_steps": [
+        "Confirm the host is a Domain Controller and record the new Details value. A value of 2 is the most serious.",
+        "Identify the Image and User that wrote the value. Treat reg.exe, powershell.exe or remote registry (svchost/RemoteRegistry) used by a non-admin or unusual account as suspicious.",
+        "Review the parent process and command line on the same host within +/- 15 minutes. Look for Mimikatz-style tooling, lsadump or DSRM password changes (ntdsutil 'set dsrm password').",
+        "Look for network logons by the local DSRM Administrator (event 4624 with the DC's hostname as the domain) after the change.",
+        "Check for change tickets or DC recovery work that would explain the change.",
+        "Search earlier alerts for the same user, host and source IPs, especially credential dumping or DCSync activity."
+      ],
+      "false_positives": [
+        "Documented AD recovery or hardening work by domain admins that intentionally sets value 1 or 2. Rare, so confirm it with a change record.",
+        "Vendor backup or DR tooling that changes DSRM behavior. Validate the vendor and the process."
+      ],
+      "response_steps": [
+        "Confirm with the DC owners whether the change was authorized.",
+        "If it was not authorized, set DsrmAdminLogonBehavior back to 0 (or delete the value) and reset the DSRM password on every DC using ntdsutil.",
+        "Investigate the account that made the change: disable it or reset its credentials, and check for credential dumping on the DC.",
+        "Hunt for DSRM account logons across all DCs and treat the domain as possibly compromised if any are found.",
+        "Add DsrmAdminLogonBehavior to configuration baselines and monitoring."
+      ],
+      "severity_rationale": "High fits because an unauthorized change gives persistent administrator access to a Domain Controller, and this value is almost never changed legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets DsrmAdminLogonBehavior to 2 on a DC",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DsrmAdminLogonBehavior",
+          "Details": "DWORD (0x00000002)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell sets the value to 1",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DsrmAdminLogonBehavior",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\mrodriguez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Value set back to the default 0, which the filter excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\DsrmAdminLogonBehavior",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\admin.ad"
+        }
+      },
+      {
+        "description": "Different value under the Lsa key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\RunAsPPL",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\admin.ad"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

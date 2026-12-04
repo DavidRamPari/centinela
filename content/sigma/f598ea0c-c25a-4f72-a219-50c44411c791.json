@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "f598ea0c-c25a-4f72-a219-50c44411c791",
+    "title": "Possible Shadow Credentials Added",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems), Elastic (idea)",
+    "path": "windows/builtin/security/win_security_susp_possible_shadow_credentials_added.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_possible_shadow_credentials_added.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1556"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró un cambio (evento 5136) en el atributo msDS-KeyCredentialLink de un objeto de AD. Quien puede escribir este atributo puede agregar una clave y autenticarse como ese usuario o equipo sin conocer su contraseña.",
+      "what_it_detects": "Eventos de cambios en el servicio de directorio (EventID 5136) donde AttributeLDAPDisplayName es msDS-KeyCredentialLink, en objetos con SACL bajo la directiva 'Audit Directory Service Changes'.",
+      "why_it_matters": "Shadow credentials (ATT&CK T1556, modificación del proceso de autenticación): agregar una key credential permite pedir tickets Kerberos vía PKINIT como el objetivo y obtener su hash NTLM, logrando persistencia y acceso a credenciales. Herramientas como Whisker, pyWhisker y Certipy lo automatizan.",
+      "triage_steps": [
+        "Revise SubjectUserName/SubjectDomainName y ObjectDN: ¿quién modificó qué objeto? Priorice cuentas privilegiadas, controladores de dominio o casos donde el sujeto no es el propio objeto.",
+        "Verifique OperationType: %%14674 (valor agregado) es lo relevante; %%14675 (valor eliminado) puede indicar limpieza posterior.",
+        "Inspeccione AttributeValue: el prefijo 'B:828' indica una key credential cruda; compárelo con registros de Windows Hello for Business o de dispositivos.",
+        "Confirme si SubjectUserName es la cuenta de sincronización de Azure AD Connect, la cuenta de servicio de ADFS o el propio usuario durante el enrolamiento WHfB.",
+        "Ubique el inicio de sesión del sujeto (4624, mismo SubjectLogonId) para obtener IP y equipo de origen; revise sus procesos +/- 15 minutos.",
+        "Busque eventos 4768 de la cuenta objetivo con preautenticación por certificado (PKINIT) posteriores al cambio.",
+        "Revise alertas previas y otros 5136 del mismo sujeto u objetivo, incluidos cambios de DACL que otorguen permisos de escritura."
+      ],
+      "false_positives": [
+        "Cuenta de sincronización de Azure AD Connect escribiendo key credentials durante el writeback de dispositivos o Hello for Business.",
+        "Cuenta de servicio de ADFS administrando claves de registro de dispositivos.",
+        "Enrolamiento de Windows Hello for Business del usuario sobre su propia cuenta o dispositivo."
+      ],
+      "response_steps": [
+        "Valide con el equipo de identidad si el cambio es esperado; de ser así, agregue la cuenta como excepción documentada.",
+        "Si no está autorizado, guarde como evidencia el valor y el DeviceID, y luego elimine la entrada maliciosa de msDS-KeyCredentialLink.",
+        "Deshabilite o restablezca la cuenta sujeto, revoque sus sesiones y aísle el equipo de origen.",
+        "Restablezca la contraseña de la cuenta objetivo (o la cuenta de equipo) y revise los tickets emitidos.",
+        "Retire permisos de escritura excesivos sobre msDS-KeyCredentialLink y busque otros objetos modificados."
+      ],
+      "severity_rationale": "Nivel alto porque una escritura inesperada en este atributo permite tomar el control de cuentas y persistir sigilosamente, y los escritores legítimos son pocos y filtrables."
+    },
+    "en": {
+      "summary": "A domain controller logged a change (event 5136) to the msDS-KeyCredentialLink attribute of an AD object. An attacker who can write this attribute can add a key and authenticate as that user or computer without its password.",
+      "what_it_detects": "Directory Service change events (EventID 5136) where AttributeLDAPDisplayName is msDS-KeyCredentialLink, on objects covered by a SACL under the 'Audit Directory Service Changes' policy.",
+      "why_it_matters": "Shadow credentials (ATT&CK T1556, Modify Authentication Process): adding a key credential lets the writer request Kerberos tickets via PKINIT as the target, and obtain its NTLM hash, giving persistence and credential access. Tools such as Whisker, pyWhisker and Certipy automate this.",
+      "triage_steps": [
+        "Read SubjectUserName/SubjectDomainName and ObjectDN: who changed which object? Flag a user or computer that is privileged, a DC, or not itself the subject.",
+        "Check OperationType: %%14674 (value added) is the concern; %%14675 (value deleted) may indicate cleanup.",
+        "Inspect AttributeValue: 'B:828' prefix indicates a raw key credential; compare with Windows Hello for Business or device registration formats.",
+        "Confirm whether SubjectUserName is the Azure AD Connect sync account, the ADFS service account, or the target's own account during WHfB enrollment.",
+        "Find the subject's logon (4624, same SubjectLogonId) to get the source IP and workstation, then review that host's processes +/- 15 minutes.",
+        "Search DC logs for event 4768 for the target account with certificate-based pre-authentication (PKINIT) after the change.",
+        "Review earlier alerts and 5136 events for the same subject or target, including DACL changes granting write rights."
+      ],
+      "false_positives": [
+        "Azure AD Connect synchronization account writing key credentials during device or Hello for Business writeback.",
+        "ADFS service account managing device registration keys.",
+        "Windows Hello for Business enrollment by a user on their own account or device."
+      ],
+      "response_steps": [
+        "Verify with the identity team whether the change is expected; if so, add the account as a documented exception.",
+        "If unauthorized, remove the rogue entry from msDS-KeyCredentialLink after recording its value and DeviceID as evidence.",
+        "Disable or reset the subject account, revoke its sessions, and isolate the source host.",
+        "Reset the target account's password (twice for krbtgt-level risk is unnecessary; for computers reset the machine account) and review tickets issued.",
+        "Remove excessive write permissions on msDS-KeyCredentialLink and hunt for other modified objects."
+      ],
+      "severity_rationale": "High fits because an unexpected write to this attribute enables account takeover and stealthy persistence, while legitimate writers are few and can be filtered."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Non-admin user adds a key credential to a domain admin object (Whisker-style)",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectDN": "CN=Admin Backup,OU=Admins,DC=andes,DC=example,DC=com",
+          "ObjectClass": "user",
+          "AttributeLDAPDisplayName": "msDS-KeyCredentialLink",
+          "AttributeSyntaxOID": "2.5.5.7",
+          "AttributeValue": "B:828:0002000020000108A1B2C3D4E5F60718293A4B5C6D7E8F:CN=Admin Backup,OU=Admins,DC=andes,DC=example,DC=com",
+          "OperationType": "%%14674"
+        }
+      },
+      {
+        "description": "Key credential added to a computer account",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=WS-0142,OU=Workstations,DC=andes,DC=example,DC=com",
+          "ObjectClass": "computer",
+          "AttributeLDAPDisplayName": "msDS-KeyCredentialLink",
+          "AttributeValue": "B:828:00020000200001F0E1D2C3B4A5968778695A4B3C2D1E0F:CN=WS-0142,OU=Workstations,DC=andes,DC=example,DC=com",
+          "OperationType": "%%14674"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same event ID but a different attribute (description) is modified",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "helpdesk01",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=Juan Perez,OU=Users,DC=andes,DC=example,DC=com",
+          "ObjectClass": "user",
+          "AttributeLDAPDisplayName": "description",
+          "AttributeValue": "Finance team laptop user",
+          "OperationType": "%%14674"
+        }
+      },
+      {
+        "description": "Directory object access event 4662 on the same object, not a 5136 attribute change",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectName": "%{bf967aba-0de6-11d0-a285-00aa003049e2}",
+          "AccessMask": "0x20",
+          "Properties": "%%7685 {5b47d60f-6090-40b2-9f37-2a4de88f3063}"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

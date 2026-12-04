@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "b3e6418f-7c7a-4fad-993a-93b65027a9f1",
+    "title": "DNS Query To Visual Studio Code Tunnels Domain",
+    "level": "medium",
+    "status": "test",
+    "author": "citron_ninja",
+    "path": "windows/dns_query/dns_query_win_vscode_tunnel_communication.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/dns_query/dns_query_win_vscode_tunnel_communication.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1071.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso del endpoint resolvió un subdominio de *.tunnels.api.visualstudio.com, el servicio de relay de los túneles remotos de Visual Studio Code. Puede ser trabajo legítimo de desarrollo o un canal remoto de acceso y persistencia abierto por un atacante.",
+      "what_it_detects": "Eventos DNS de Windows (por ejemplo, Sysmon EventID 22) en los que QueryName termina en '.tunnels.api.visualstudio.com'. Esto indica que en el host se está iniciando o usando un túnel de VS Code.",
+      "why_it_matters": "Con un túnel de VS Code se obtienen una terminal y acceso a archivos desde cualquier navegador a través de infraestructura de Microsoft. Es tráfico HTTPS confiable que se usa como C2 (T1071.001, protocolos web) y que facilita la persistencia y la exfiltración.",
+      "triage_steps": [
+        "Identifique en el evento el Image, el ProcessId, el User y el host. Verifique si el binario es code.exe o code-tunnel.exe y si está en una ruta estándar o en Temp, Downloads o ProgramData.",
+        "Revise el CommandLine del proceso y del ParentImage en la telemetría de procesos. Busque 'tunnel', 'tunnel service install', '--accept-server-license-terms' o '--name'.",
+        "Valide la firma y el hash del binario. Un code.exe renombrado, sin firma o lanzado por cmd, powershell, wscript o Office es sospechoso.",
+        "Pivote sobre el mismo host en una ventana de +/- 15 minutos: consultas a github.com/login/device o microsoft.com/devicelogin, procesos hijos de shell y creación de servicios.",
+        "Busque persistencia en el host: un servicio o tarea programada que ejecute 'code tunnel' y el directorio %USERPROFILE%\\.vscode-cli con code_tunnel.json.",
+        "Confirme con el usuario o su responsable si es desarrollador y si el uso de túneles está autorizado. Revise alertas anteriores del mismo usuario y del mismo host."
+      ],
+      "false_positives": [
+        "Desarrolladores que usan VS Code Remote Tunnels de forma legítima para trabajar a distancia en su equipo o en un servidor de desarrollo.",
+        "Laboratorios, entornos de formación o scripts de aprovisionamiento aprobados que configuran túneles de VS Code."
+      ],
+      "response_steps": [
+        "Si el uso no está autorizado, aísle el endpoint y conserve la memoria y los artefactos del proceso antes de terminarlo.",
+        "Termine el proceso del túnel y, tras verificarlo, elimine el servicio o la tarea programada y el binario malicioso.",
+        "Revoque las sesiones de la cuenta de GitHub o Microsoft vinculada al túnel y restablezca las credenciales del usuario afectado.",
+        "Revise qué comandos se ejecutaron y qué archivos se accedieron a través del túnel, y busque el mismo indicador en otros hosts.",
+        "Si la política lo permite, bloquee *.tunnels.api.visualstudio.com en el proxy o en el DNS para los equipos que no lo necesitan."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque los túneles tienen un uso legítimo frecuente entre desarrolladores, pero en hosts que no son de desarrollo dan acceso remoto completo."
+    },
+    "en": {
+      "summary": "A process on the endpoint resolved a *.tunnels.api.visualstudio.com subdomain, which is the relay service for Visual Studio Code remote tunnels. This can be legitimate development work or an attacker opening a remote access and persistence channel.",
+      "what_it_detects": "Windows DNS query events (for example Sysmon EventID 22) where QueryName ends with '.tunnels.api.visualstudio.com'. This shows that a VS Code tunnel is being started or used on the host.",
+      "why_it_matters": "A VS Code tunnel gives a terminal and file access from any browser through Microsoft infrastructure. This trusted HTTPS traffic is used as C2 (T1071.001, web protocols) and helps with persistence and exfiltration.",
+      "triage_steps": [
+        "From the event, note the Image, ProcessId, User and host. Check whether the binary is code.exe or code-tunnel.exe and whether it runs from a standard path or from Temp, Downloads or ProgramData.",
+        "Pull the CommandLine of the process and of its ParentImage from process telemetry. Look for 'tunnel', 'tunnel service install', '--accept-server-license-terms' or '--name'.",
+        "Validate the binary's signature and hash. A renamed or unsigned code.exe, or one spawned by cmd, powershell, wscript or Office, is suspicious.",
+        "Pivot on the same host within +/- 15 minutes: queries to github.com/login/device or microsoft.com/devicelogin, shell child processes and service creation.",
+        "Look for persistence on the host: a service or scheduled task that runs 'code tunnel', and the %USERPROFILE%\\.vscode-cli folder containing code_tunnel.json.",
+        "Confirm with the user or their manager whether they are a developer and whether tunnel use is approved. Review earlier alerts for the same user and host."
+      ],
+      "false_positives": [
+        "Developers who legitimately use VS Code Remote Tunnels to reach their workstation or a development server remotely.",
+        "Approved labs, training environments or provisioning scripts that set up VS Code tunnels."
+      ],
+      "response_steps": [
+        "If the use is unauthorized, isolate the endpoint and preserve memory and process artifacts before you kill the process.",
+        "Kill the tunnel process. After verification, remove the service or scheduled task and the malicious binary.",
+        "Revoke sessions for the GitHub or Microsoft account tied to the tunnel and reset the affected user's credentials.",
+        "Review which commands ran and which files were accessed through the tunnel, and hunt for the same indicator on other hosts.",
+        "Where policy allows, block *.tunnels.api.visualstudio.com at the proxy or DNS for hosts that do not need it."
+      ],
+      "severity_rationale": "Medium fits because tunnels are often used legitimately by developers, but on hosts that are not used for development they give full remote access."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Renamed VS Code CLI in a Temp folder resolves the global tunnel relay domain",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchelper.exe",
+          "ProcessId": 6420,
+          "QueryName": "global.rel.tunnels.api.visualstudio.com",
+          "QueryStatus": "0",
+          "QueryResults": "type:  5 tunnels-prod-rel-tm.trafficmanager.net;::ffff:203.0.113.25;"
+        }
+      },
+      {
+        "description": "Official code.exe resolves a regional tunnel cluster endpoint",
+        "event": {
+          "EventID": 22,
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Users\\mrodriguez\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+          "ProcessId": 11208,
+          "QueryName": "usw2.rel.tunnels.api.visualstudio.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:198.51.100.40;"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "VS Code queries the extension marketplace, which is not a tunnel domain",
+        "event": {
+          "EventID": 22,
+          "Computer": "DEV-0031.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Users\\mrodriguez\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+          "ProcessId": 11208,
+          "QueryName": "marketplace.visualstudio.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:198.51.100.41;"
+        }
+      },
+      {
+        "description": "Query for the bare apex tunnels.api.visualstudio.com, which has no subdomain and so does not end with '.tunnels.api.visualstudio.com'",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "ProcessId": 4012,
+          "QueryName": "tunnels.api.visualstudio.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:203.0.113.30;"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

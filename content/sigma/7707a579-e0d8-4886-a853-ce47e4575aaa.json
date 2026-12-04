@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "7707a579-e0d8-4886-a853-ce47e4575aaa",
+    "title": "Wmiprvse Wbemcomn DLL Hijack",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/image_load/image_load_wmiprvse_wbemcomn_dll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_wmiprvse_wbemcomn_dll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1047"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso WMI Provider Host (wmiprvse.exe) cargó una DLL llamada wbemcomn.dll desde la carpeta \\wbem\\. La copia legítima reside en C:\\Windows\\System32\\ y no en el subdirectorio wbem, por lo que esto indica un posible DLL hijack.",
+      "what_it_detects": "Eventos de carga de imagen en los que Image termina en \\wmiprvse.exe e ImageLoaded termina en \\wbem\\wbemcomn.dll, que es la técnica de colocar una DLL maliciosa por SMB y activarla mediante WMI remoto.",
+      "why_it_matters": "Un atacante con credenciales administrativas copia la DLL por SMB al recurso ADMIN$ (T1021.002) y luego invoca WMI de forma remota (T1047). Así wmiprvse.exe ejecuta su código como SYSTEM, lo que le permite moverse lateralmente sin crear servicios ni procesos evidentes.",
+      "triage_steps": [
+        "Confirme la ruta completa de ImageLoaded y revise los campos Signed, Signature y Hashes; la wbemcomn.dll legítima está firmada por Microsoft y se encuentra en System32.",
+        "Calcule el hash del archivo en C:\\Windows\\System32\\wbem\\wbemcomn.dll y consúltelo en sus fuentes de threat intelligence.",
+        "Busque la creación de ese archivo (Sysmon 11 o auditoría de archivos) y el acceso SMB a ADMIN$ (eventos 5140 y 5145) para identificar la IP de origen y el usuario.",
+        "Revise los inicios de sesión de red (4624, tipo 3) en el host dentro de +/- 15 minutos y relaciónelos con la cuenta que escribió la DLL.",
+        "Analice los procesos hijos de wmiprvse.exe, sus conexiones de red y las inyecciones en otros procesos después de la carga.",
+        "Pivote a la IP o al host de origen y verifique si hay alertas anteriores o escrituras similares en otros endpoints."
+      ],
+      "false_positives": [
+        "Desconocidos según la regla; ningún software legítimo conocido coloca wbemcomn.dll en el directorio wbem.",
+        "Ejercicios de red team o pruebas de emulación autorizadas que reproducen esta técnica."
+      ],
+      "response_steps": [
+        "Valide con el dueño del sistema si hubo una prueba autorizada antes de escalar.",
+        "Aísle el endpoint de la red y conserve la DLL, la memoria del proceso wmiprvse.exe y los registros relevantes.",
+        "Deshabilite o restablezca las credenciales usadas para el acceso SMB y WMI, y revise su uso en otros hosts.",
+        "Después de preservar la evidencia, elimine la DLL maliciosa de \\wbem\\, reinicie el servicio WMI y busque mecanismos de persistencia.",
+        "Restringa el acceso a ADMIN$ y a WMI remoto solo a los hosts de administración."
+      ],
+      "severity_rationale": "La severidad alta corresponde porque esta carga casi nunca es legítima y suele significar ejecución de código como SYSTEM y movimiento lateral."
+    },
+    "en": {
+      "summary": "WMI Provider Host (wmiprvse.exe) loaded a wbemcomn.dll from a \\wbem\\ folder. The genuine DLL lives in C:\\Windows\\System32\\, not in the wbem subfolder, so this points to a possible DLL hijack.",
+      "what_it_detects": "Image load events where Image ends with \\wmiprvse.exe and ImageLoaded ends with \\wbem\\wbemcomn.dll. This matches the technique of planting a malicious DLL over SMB and triggering it through remote WMI.",
+      "why_it_matters": "An attacker with admin credentials copies the DLL over SMB to the ADMIN$ share (T1021.002) and then calls WMI remotely (T1047). wmiprvse.exe then runs their code as SYSTEM, giving lateral movement without new services or obvious processes.",
+      "triage_steps": [
+        "Confirm the full ImageLoaded path and check Signed, Signature and Hashes. The genuine wbemcomn.dll is Microsoft-signed and sits in System32.",
+        "Hash C:\\Windows\\System32\\wbem\\wbemcomn.dll and look the hash up in your threat intelligence sources.",
+        "Find the file creation (Sysmon 11 or file auditing) and the SMB access to ADMIN$ (events 5140/5145) to get the source IP and user.",
+        "Review network logons (4624 type 3) on the host within +/- 15 minutes and match them to the account that wrote the DLL.",
+        "Check wmiprvse.exe child processes, network connections and injection into other processes after the load.",
+        "Pivot on the source IP or host and look for earlier alerts or similar DLL writes on other endpoints."
+      ],
+      "false_positives": [
+        "Unknown per the rule; no known legitimate software places wbemcomn.dll in the wbem directory.",
+        "Authorized red team or adversary emulation exercises that reproduce this technique."
+      ],
+      "response_steps": [
+        "Check with the system owner whether an authorized test was running before you escalate.",
+        "Isolate the endpoint and preserve the DLL, the wmiprvse.exe memory and the relevant logs.",
+        "Disable or reset the credentials used for SMB and WMI access, and review their use on other hosts.",
+        "After evidence is preserved, remove the malicious DLL from \\wbem\\, restart the WMI service and hunt for persistence.",
+        "Limit ADMIN$ and remote WMI access to management hosts only."
+      ],
+      "severity_rationale": "High fits because this load is almost never legitimate and usually means SYSTEM-level code execution and lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wmiprvse.exe loads an unsigned wbemcomn.dll planted in the wbem folder",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\wbem\\wbemcomn.dll",
+          "Signed": "false",
+          "Signature": "",
+          "SignatureStatus": "Unavailable",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "64-bit WMI host on a server loads wbemcomn.dll from the wbem folder, path in mixed case",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\WINDOWS\\system32\\wbem\\wmiprvse.exe",
+          "ImageLoaded": "C:\\WINDOWS\\System32\\WBEM\\WBEMCOMN.DLL",
+          "Signed": "false",
+          "Signature": "",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000002",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "wmiprvse.exe loads the genuine Microsoft-signed wbemcomn.dll from System32",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\wbemcomn.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid",
+          "User": "NT AUTHORITY\\NETWORK SERVICE"
+        }
+      },
+      {
+        "description": "A different process loads a DLL from the wbem folder",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\wbem\\wbemcomn.dll",
+          "Signed": "false",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "rule": {
+    "id": "9a4ff3b8-6187-4fd2-8e8b-e0eae1129495",
+    "title": "SysKey Registry Keys Access",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g",
+    "path": "windows/builtin/security/win_security_syskey_registry_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_syskey_registry_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1012"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso solicitó un handle o accedió a una de las claves de registro Lsa\\JD, Lsa\\Skew1, Lsa\\GBG o Lsa\\Data. Estas son las claves que se usan para calcular la SysKey (boot key) del equipo.",
+      "what_it_detects": "Eventos de Seguridad 4656 (solicitud de handle) o 4663 (acceso a objeto) con ObjectType 'key' y un ObjectName que termina en Lsa\\JD, Lsa\\GBG, Lsa\\Skew1 o Lsa\\Data. Requiere una SACL de auditoría configurada en esas claves.",
+      "why_it_matters": "La SysKey se obtiene de los class names de esas cuatro claves y sirve para descifrar los hashes de la SAM y los secretos LSA. Herramientas como Mimikatz (lsadump) o secretsdump la leen antes de volcar credenciales. ATT&CK T1012, consulta del registro, como paso previo al robo de credenciales.",
+      "triage_steps": [
+        "Revise ProcessName, ProcessId, SubjectUserName, SubjectDomainName y SubjectLogonId del evento. Si el proceso no es del sistema operativo ni de un agente de seguridad conocido, considérelo sospechoso.",
+        "Compruebe si el mismo proceso accedió a las cuatro claves (JD, Skew1, GBG, Data) en pocos segundos. Ese patrón es típico del cálculo de la SysKey.",
+        "Revise AccessMask y AccessList. La lectura de valores o de class names refuerza la sospecha.",
+        "Busque el evento 4688 o Sysmon 1 del proceso para obtener la línea de comandos, el proceso padre y el hash.",
+        "En el mismo host, dentro de +/- 15 minutos, busque accesos a las claves SAM o SECURITY, comandos 'reg save', uso de shadow copies o accesos a lsass.",
+        "Correlacione el SubjectLogonId con el evento 4624 para identificar el tipo de logon y la IP de origen. Luego busque alertas previas del usuario y del host."
+      ],
+      "false_positives": [
+        "Software de backup o de imagen de disco que lee el hive SYSTEM completo.",
+        "Antivirus o EDR que inspeccionan claves sensibles del registro.",
+        "Herramientas forenses o de respuesta a incidentes ejecutadas por el equipo de seguridad.",
+        "Auditorías de configuración o pentests autorizados."
+      ],
+      "response_steps": [
+        "Valide con el dueño del sistema si el proceso y el usuario tienen una justificación legítima.",
+        "Si no hay justificación, aísle el endpoint y conserve evidencia: memoria, binario sospechoso y logs.",
+        "Asuma que las credenciales locales y los secretos LSA están comprometidos. Rote las contraseñas de las cuentas locales y de servicio, y las credenciales en caché.",
+        "Elimine el binario o la persistencia del atacante después de confirmar el hallazgo, y busque movimiento lateral con los hashes robados.",
+        "Restablezca el equipo a un estado confiable y refuerce el monitoreo del host y de las cuentas afectadas."
+      ],
+      "severity_rationale": "El nivel high se justifica porque leer estas claves casi siempre precede al volcado de hashes de la SAM o de secretos LSA, y los usos legítimos son raros."
+    },
+    "en": {
+      "summary": "A process requested a handle to, or accessed, one of the registry keys Lsa\\JD, Lsa\\Skew1, Lsa\\GBG or Lsa\\Data. These are the keys used to compute the system SysKey (boot key).",
+      "what_it_detects": "Security events 4656 (handle request) or 4663 (object access) where ObjectType is 'key' and ObjectName ends with Lsa\\JD, Lsa\\GBG, Lsa\\Skew1 or Lsa\\Data. A SACL must be set on those keys for the events to be logged.",
+      "why_it_matters": "The SysKey is derived from the class names of these four keys and decrypts SAM hashes and LSA secrets. Tools such as Mimikatz (lsadump) or secretsdump read it before dumping credentials. ATT&CK T1012, registry query, as a step toward credential theft.",
+      "triage_steps": [
+        "Review ProcessName, ProcessId, SubjectUserName, SubjectDomainName and SubjectLogonId. Treat the process as suspicious unless it is a known OS or security-agent process.",
+        "Check whether the same process touched all four keys (JD, Skew1, GBG, Data) within seconds. That pattern is typical of SysKey computation.",
+        "Review AccessMask and AccessList. Reads of values or class names strengthen suspicion.",
+        "Find the 4688 or Sysmon 1 event for the process to get its command line, parent process and hash.",
+        "On the same host, within +/- 15 minutes, look for access to the SAM or SECURITY keys, 'reg save' commands, shadow copy use or lsass access.",
+        "Correlate SubjectLogonId with event 4624 to get the logon type and source IP. Then check earlier alerts for that user and host."
+      ],
+      "false_positives": [
+        "Backup or disk-imaging software that reads the whole SYSTEM hive.",
+        "Antivirus or EDR agents scanning sensitive registry keys.",
+        "Forensic or incident response tools run by the security team.",
+        "Authorized configuration audits or penetration tests."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the process and user have a legitimate reason.",
+        "If there is no reason, isolate the endpoint and preserve evidence: memory, the suspicious binary and logs.",
+        "Assume local credentials and LSA secrets are compromised. Rotate local and service account passwords and cached credentials.",
+        "After confirming the findings, remove the attacker's binary or persistence and hunt for lateral movement that uses the stolen hashes.",
+        "Restore the host to a trusted state and increase monitoring of the host and the affected accounts."
+      ],
+      "severity_rationale": "High fits because reading these keys almost always comes before dumping SAM hashes or LSA secrets, and legitimate use is rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in a user temp folder reads the Lsa\\JD key (4663)",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\JD",
+          "HandleId": "0x2a4",
+          "AccessList": "%%4432",
+          "AccessMask": "0x1",
+          "ProcessId": "0x1b3c",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updt.exe"
+        }
+      },
+      {
+        "description": "Handle request to the Lsa\\Skew1 key (4656)",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "SRV-FS01.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5C1D02",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\Skew1",
+          "HandleId": "0x0",
+          "AccessList": "%%4432 %%4435",
+          "AccessMask": "0x9",
+          "ProcessId": "0x22f0",
+          "ProcessName": "C:\\Windows\\System32\\reg.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Access to a different Lsa subkey (MSV1_0), which is not a SysKey component",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\MSV1_0",
+          "HandleId": "0x1f8",
+          "AccessList": "%%4432",
+          "AccessMask": "0x1",
+          "ProcessId": "0x2c4",
+          "ProcessName": "C:\\Windows\\System32\\lsass.exe"
+        }
+      },
+      {
+        "description": "Lsa\\JD key, but the event is a 4657 value modification, not 4656 or 4663",
+        "event": {
+          "EventID": 4657,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\JD",
+          "ObjectValueName": "Lookup",
+          "ProcessId": "0x1b3c",
+          "ProcessName": "C:\\Windows\\regedit.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

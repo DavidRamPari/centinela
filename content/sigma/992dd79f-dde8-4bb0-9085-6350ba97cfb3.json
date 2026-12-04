@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "992dd79f-dde8-4bb0-9085-6350ba97cfb3",
+    "title": "New BgInfo.EXE Custom VBScript Registry Configuration",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_bginfo_custom_vbscript.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_bginfo_custom_vbscript.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un campo personalizado de BgInfo cuyo valor empieza con '4', el prefijo de tipo de un campo VBScript. La próxima vez que se ejecute BgInfo.exe, ese script puede ejecutarse.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\Software\\Winternals\\BGInfo\\UserFields\\ y Details empieza con '4', lo que define un campo de BgInfo basado en VBScript. El comentario de la regla dice 'WMI', pero la descripción y la regla relacionada de WMI indican VBScript.",
+      "why_it_matters": "BgInfo es una herramienta firmada de Sysinternals que suele iniciarse al hacer logon. Si un campo de usuario apunta a un VBScript, un atacante puede ejecutar código mediante un binario confiable para lograr persistencia o evadir controles. Esto corresponde a la modificación del registro (T1112).",
+      "triage_steps": [
+        "Revise Details: identifique la ruta del script o el código inline después del prefijo '4' y el nombre del campo al final de TargetObject.",
+        "Identifique el Image que hizo la escritura y el usuario. ¿Es BgInfo.exe, reg.exe, PowerShell o un proceso inesperado? Revise su proceso padre y su línea de comandos.",
+        "Si se referencia un archivo de script, recopílelo, obtenga su hash y revise si contiene descargas, ejecución de shell o payloads codificados.",
+        "Verifique cómo se inicia BgInfo en el equipo: claves Run, carpeta Startup, tareas programadas, scripts de logon por GPO y archivos .bgi.",
+        "En el mismo equipo, dentro de +/- 15 minutos, busque actividad de wscript/cscript, procesos hijos de BgInfo.exe y conexiones de red.",
+        "Revise si otros equipos recibieron el mismo valor en UserFields y si el cambio coincide con un despliegue conocido de TI."
+      ],
+      "false_positives": [
+        "Administradores que agregan campos VBScript legítimos para mostrar datos de inventario en el escritorio, como la etiqueta del activo o el responsable.",
+        "Configuraciones estándar de BgInfo distribuidas por GPO, SCCM o scripts de imagen."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de soporte o de TI si el campo y el script están autorizados.",
+        "Si no están autorizados, aísle el endpoint y preserve la clave de registro, el script y los archivos .bgi.",
+        "Una vez preservada la evidencia, elimine el valor malicioso de UserFields y el script, y luego quite la persistencia que inicia BgInfo.",
+        "Busque el mismo valor o el hash del script en todo el parque y, si se confirma el compromiso, restablezca las credenciales del usuario involucrado."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque los campos VBScript son poco comunes pero legítimos, así que hace falta contexto para distinguir una personalización administrativa de una ejecución por proxy."
+    },
+    "en": {
+      "summary": "A process wrote a BgInfo custom user field whose value starts with '4', the type prefix for a VBScript field. When BgInfo.exe next runs, it can execute that script.",
+      "what_it_detects": "Registry set events where TargetObject contains \\Software\\Winternals\\BGInfo\\UserFields\\ and Details starts with '4', which defines a VBScript-backed BgInfo field. The rule's inline comment says 'WMI', but the description and the related WMI rule indicate VBScript.",
+      "why_it_matters": "BgInfo is a signed Sysinternals tool that is often launched at logon. Pointing a user field to a VBScript lets an attacker run code through a trusted binary for persistence or evasion. This is registry modification (T1112).",
+      "triage_steps": [
+        "Read Details: identify the script path or inline code after the '4' prefix and the field name at the end of TargetObject.",
+        "Identify the writing Image and user. Is it BgInfo.exe, reg.exe, PowerShell or an unexpected process? Review its parent and command line.",
+        "If a script file is referenced, collect it, hash it and review its content for downloads, shell execution or encoded payloads.",
+        "Check how BgInfo is launched on the host: Run keys, Startup folder, scheduled tasks, GPO logon scripts and any .bgi files.",
+        "Pivot on the same host within +/- 15 minutes for wscript/cscript activity, child processes of BgInfo.exe and network connections.",
+        "Check whether other hosts got the same UserFields value and whether the change matches a known IT deployment."
+      ],
+      "false_positives": [
+        "Administrators adding legitimate VBScript fields to show inventory data such as asset tag or owner on the desktop.",
+        "Standard BgInfo configurations pushed by GPO, SCCM or imaging scripts."
+      ],
+      "response_steps": [
+        "Confirm with the desktop or IT team whether the field and script are authorized.",
+        "If not authorized, isolate the endpoint and preserve the registry key, the script file and the .bgi files.",
+        "Remove the malicious UserFields value and the script once evidence is collected, then remove the persistence that launches BgInfo.",
+        "Hunt for the same value or script hash fleet-wide and reset credentials of the involved user if compromise is confirmed."
+      ],
+      "severity_rationale": "Medium fits because VBScript fields are rare but legitimate, so the alert needs context to separate admin customization from proxy execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe adds a BgInfo UserFields value that points to a VBScript in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Winternals\\BGInfo\\UserFields\\AssetInfo",
+          "Details": "4C:\\ProgramData\\bginfo\\asset.vbs"
+        }
+      },
+      {
+        "description": "PowerShell writes a VBScript-type BgInfo field in the HKCU hive",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKCU\\Software\\Winternals\\BGInfo\\UserFields\\Updater",
+          "Details": "4C:\\Users\\mrojas\\AppData\\Local\\Temp\\u.vbs"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A WMI-query BgInfo field whose type prefix is '6' rather than '4'",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Tools\\Bginfo64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Winternals\\BGInfo\\UserFields\\OSBuild",
+          "Details": "6SELECT BuildNumber FROM Win32_OperatingSystem"
+        }
+      },
+      {
+        "description": "A normal BgInfo setting outside UserFields, such as accepting the EULA",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Tools\\Bginfo64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Sysinternals\\BGInfo\\EulaAccepted",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

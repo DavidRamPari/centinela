@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "53330955-dc52-487f-a3a2-da24dcff99b5",
+    "title": "New BgInfo.EXE Custom DB Path Registry Configuration",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_bginfo_custom_db.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_bginfo_custom_db.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió el valor de registro BGInfo\\Database, que define dónde BgInfo guarda los resultados que recopila. Puede indicar un uso administrativo legítimo o un intento de recolectar y exfiltrar información del sistema.",
+      "what_it_detects": "Eventos registry_set cuyo TargetObject termina en \\Software\\Winternals\\BGInfo\\Database. Este valor contiene la ruta de la base de datos (archivo, Access o SQL) donde BgInfo de Sysinternals registra la información del equipo.",
+      "why_it_matters": "BgInfo puede ejecutar consultas WMI y scripts personalizados. Si un atacante apunta la base de datos a un recurso compartido o ruta que controla, los resultados se guardan ahí y facilitan la exfiltración. Es una modificación del registro (T1112) usada para persistencia y evasión.",
+      "triage_steps": [
+        "Revisar Details para ver la ruta configurada: ¿es local, un recurso compartido UNC interno aprobado o un host externo o desconocido?",
+        "Identificar Image y el usuario que escribió el valor; confirmar si fue Bginfo.exe, reg.exe, powershell.exe o un proceso inesperado.",
+        "Revisar el proceso padre y la línea de comandos del proceso escritor en el mismo host dentro de +/- 15 minutos.",
+        "Buscar archivos .bgi recientes y la tarea programada o clave Run que lanza BgInfo; revisar campos personalizados con scripts o consultas WMI.",
+        "Verificar conexiones de red desde el host hacia la ruta configurada y accesos SMB a ese destino.",
+        "Comprobar si otros hosts recibieron el mismo valor (despliegue por GPO) y si hay alertas previas para el host o el usuario."
+      ],
+      "false_positives": [
+        "Uso legítimo de una base de datos externa para guardar resultados de BgInfo, configurado por TI.",
+        "Despliegue por GPO o herramientas de gestión que configuran BgInfo en toda la flota.",
+        "Administradores que prueban la opción de base de datos de BgInfo de forma manual."
+      ],
+      "response_steps": [
+        "Confirmar con el equipo de TI si el cambio y la ruta de destino están autorizados.",
+        "Si no está autorizado, aislar el endpoint y bloquear el acceso al destino configurado.",
+        "Respaldar y luego eliminar el valor Database y los archivos .bgi o tareas maliciosos, tras verificar su contenido.",
+        "Revisar qué datos se enviaron al destino y evaluar exposición; restablecer credenciales si hubo recolección sensible."
+      ],
+      "severity_rationale": "Media porque el valor tiene usos administrativos legítimos, pero un destino no autorizado puede permitir recolección y exfiltración de datos."
+    },
+    "en": {
+      "summary": "The BGInfo\\Database registry value, which defines where BgInfo stores the data it collects, was written. It may be legitimate administration or an attempt to collect and exfiltrate system information.",
+      "what_it_detects": "registry_set events whose TargetObject ends with \\Software\\Winternals\\BGInfo\\Database. This value holds the path of the database (file, Access or SQL) where Sysinternals BgInfo records host information.",
+      "why_it_matters": "BgInfo can run WMI queries and custom scripts. If an attacker points the database at a share or path they control, the results land there, easing exfiltration. It is a registry modification (T1112) used for persistence and defense impairment.",
+      "triage_steps": [
+        "Read Details for the configured path: local, an approved internal UNC share, or an unknown or external host?",
+        "Identify Image and the user that wrote the value; confirm whether it was Bginfo.exe, reg.exe, powershell.exe or something unexpected.",
+        "Review the writing process's parent and command line on the same host within +/- 15 minutes.",
+        "Look for recent .bgi files and the scheduled task or Run key launching BgInfo; inspect custom fields using scripts or WMI queries.",
+        "Check network connections and SMB access from the host to the configured destination.",
+        "Check whether other hosts got the same value (GPO rollout) and review earlier alerts for the host or user."
+      ],
+      "false_positives": [
+        "Legitimate use of an external database to store BgInfo results, configured by IT.",
+        "GPO or management tooling configuring BgInfo across the fleet.",
+        "Administrators manually testing BgInfo's database option."
+      ],
+      "response_steps": [
+        "Confirm with IT whether the change and destination path are authorized.",
+        "If unauthorized, isolate the endpoint and block access to the configured destination.",
+        "Back up, then remove the Database value and malicious .bgi files or tasks after verifying their content.",
+        "Review what data reached the destination and assess exposure; reset credentials if sensitive data was collected."
+      ],
+      "severity_rationale": "Medium because the value has legitimate admin uses, but an unauthorized destination can enable data collection and exfiltration."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets BgInfo database path to an external UNC share",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Winternals\\BGInfo\\Database",
+          "Details": "\\\\198.51.100.23\\share\\bginfo.txt"
+        }
+      },
+      {
+        "description": "Bginfo.exe writes database path in HKLM",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "User": "ANDES\\admin.mlopez",
+          "Image": "C:\\Tools\\Sysinternals\\Bginfo64.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Winternals\\BGInfo\\Database",
+          "Details": "C:\\ProgramData\\bginfo\\results.mdb"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "BgInfo EULA acceptance value, not the Database value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Tools\\Sysinternals\\Bginfo64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Sysinternals\\BGInfo\\EulaAccepted",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "Other BgInfo setting under the same key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0187.andes.example.com",
+          "User": "ANDES\\rgomez",
+          "Image": "C:\\Tools\\Sysinternals\\Bginfo64.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1210\\Software\\Winternals\\BGInfo\\Wallpaper",
+          "Details": "C:\\Windows\\Web\\Wallpaper\\Windows\\img0.jpg"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

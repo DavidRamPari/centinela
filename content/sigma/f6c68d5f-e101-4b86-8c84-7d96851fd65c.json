@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "f6c68d5f-e101-4b86-8c84-7d96851fd65c",
+    "title": "T1047 Wmiprvse Wbemcomn DLL Hijack",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g, Open Threat Research (OTR)",
+    "path": "windows/builtin/security/win_security_wmiprvse_wbemcomn_dll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_wmiprvse_wbemcomn_dll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1047"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta que no es de equipo accedió por un recurso compartido SMB a un archivo wbemcomn.dll en la carpeta \\wbem\\. Esto coincide con la preparación de un DLL hijack del host de proveedores WMI (WmiPrvSE.exe).",
+      "what_it_detects": "Evento de seguridad 5145 (acceso detallado a recurso compartido) en el que RelativeTargetName termina en \\wbem\\wbemcomn.dll y SubjectUserName no termina en '$', es decir, se excluyen las cuentas de equipo.",
+      "why_it_matters": "El wbemcomn.dll legítimo está en System32. Una copia en System32\\wbem puede ser cargada por WmiPrvSE.exe al usar WMI de forma remota, lo que permite ejecutar código como SYSTEM. Corresponde a WMI (T1047) y a recursos compartidos administrativos SMB (T1021.002).",
+      "triage_steps": [
+        "Revise SubjectUserName, SubjectDomainName, IpAddress, ShareName (C$ o ADMIN$) y AccessMask/AccessList para confirmar si hubo escritura (WriteData, AppendData) y no solo lectura.",
+        "Verifique si la IP de origen es un jump host administrativo o una estación inesperada, y si el usuario suele administrar este equipo.",
+        "En el equipo destino, compruebe si existe C:\\Windows\\System32\\wbem\\wbemcomn.dll. Obtenga su hash, firmante, tamaño y fecha de creación. El archivo legítimo solo debe estar en System32.",
+        "Busque actividad WMI remota desde el mismo origen en +/- 15 minutos: logons 4624 tipo 3, inicio de WmiPrvSE.exe y eventos WMI-Activity.",
+        "Busque si WmiPrvSE.exe cargó wbemcomn.dll desde \\wbem\\, si tuvo procesos hijos inusuales o si abrió conexiones salientes nuevas.",
+        "Pivote por el mismo usuario e IP de origen en busca de eventos 5145/5140 en otros equipos y de alertas previas."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. Posibles causas: un administrador o una herramienta de despliegue que copia archivos del sistema para reparar WMI, o pruebas autorizadas de red team."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta o con los registros de cambios. Si la escritura no estaba autorizada, trátela como una intrusión confirmada.",
+        "Aísle el equipo destino y el de origen, y preserve el DLL y la memoria antes de hacer cambios.",
+        "Deshabilite la cuenta usada o restablezca su contraseña, y revise sus sesiones en el dominio.",
+        "Después de recolectar la evidencia, elimine el wbemcomn.dll malicioso, reinicie el servicio WMI y verifique la integridad de los archivos del sistema.",
+        "Busque el hash del DLL en otros equipos y bloquéelo en el EDR."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque escribir este DLL en la carpeta wbem por SMB casi no tiene usos legítimos y apunta directamente a ejecución remota como SYSTEM y a movimiento lateral."
+    },
+    "en": {
+      "summary": "A non-machine account accessed a file named wbemcomn.dll under \\wbem\\ over an SMB share, which matches staging a DLL for a WMI provider host (WmiPrvSE.exe) hijack.",
+      "what_it_detects": "Security event 5145 (detailed file share access) where RelativeTargetName ends with \\wbem\\wbemcomn.dll and SubjectUserName does not end with '$', so computer accounts are excluded.",
+      "why_it_matters": "The real wbemcomn.dll lives in System32. A copy placed in System32\\wbem can be loaded by WmiPrvSE.exe when WMI runs remotely, giving code execution as SYSTEM. It maps to WMI (T1047) and SMB admin shares (T1021.002).",
+      "triage_steps": [
+        "Review SubjectUserName, SubjectDomainName, IpAddress, ShareName (C$ or ADMIN$) and AccessMask/AccessList to confirm write access (WriteData, AppendData) rather than a read.",
+        "Check whether the source IP is an admin jump host or an unexpected workstation, and whether the user normally administers this host.",
+        "On the target, check whether C:\\Windows\\System32\\wbem\\wbemcomn.dll exists. Record its hash, signer, size and creation time. A legitimate file is only expected in System32.",
+        "Look for remote WMI activity from the same source within +/- 15 minutes: logon events 4624 type 3, WmiPrvSE.exe starting, and WMI-Activity events.",
+        "Look for WmiPrvSE.exe loading wbemcomn.dll from \\wbem\\, unusual child processes of WmiPrvSE.exe, and new outbound connections from it.",
+        "Pivot on the same user and source IP for 5145/5140 events on other hosts and for earlier alerts."
+      ],
+      "false_positives": [
+        "The rule lists none. Possible causes are an administrator or deployment tool copying system files to repair WMI, or authorized red team testing."
+      ],
+      "response_steps": [
+        "Confirm with the account owner or change records. If the write was not authorized, treat it as a confirmed intrusion.",
+        "Isolate the target host and the source host, and preserve the DLL and memory before you make any change.",
+        "Disable or reset the account that was used and review its sessions across the domain.",
+        "After you collect evidence, remove the rogue wbemcomn.dll, restart the WMI service and verify system file integrity.",
+        "Hunt for the DLL hash on other hosts and block it in EDR."
+      ],
+      "severity_rationale": "High fits because writing this DLL into the wbem folder over SMB has little legitimate use and points directly to remote SYSTEM code execution and lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "A domain user writes wbemcomn.dll into System32\\wbem through the C$ share from a workstation.",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Windows\\System32\\wbem\\wbemcomn.dll",
+          "ObjectType": "File",
+          "AccessMask": "0x2",
+          "AccessList": "%%4417"
+        }
+      },
+      {
+        "description": "The same DLL is written through the ADMIN$ share by another user.",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.23",
+          "ShareName": "\\\\*\\ADMIN$",
+          "ShareLocalPath": "\\??\\C:\\Windows",
+          "RelativeTargetName": "System32\\wbem\\WBEMCOMN.DLL",
+          "ObjectType": "File",
+          "AccessMask": "0x6",
+          "AccessList": "%%4417 %%4418"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A computer account (ending with '$') accesses the path, so the filter excludes it.",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.60",
+          "ShareName": "\\\\*\\C$",
+          "RelativeTargetName": "Windows\\System32\\wbem\\wbemcomn.dll",
+          "ObjectType": "File",
+          "AccessMask": "0x1"
+        }
+      },
+      {
+        "description": "A user reads the legitimate wbemcomn.dll in System32, outside the wbem folder.",
+        "event": {
+          "EventID": 5145,
+          "Channel": "Security",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "ShareName": "\\\\*\\C$",
+          "RelativeTargetName": "Windows\\System32\\wbemcomn.dll",
+          "ObjectType": "File",
+          "AccessMask": "0x1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "rule": {
+    "id": "def8b624-e08f-4ae1-8612-1ba21190da6b",
+    "title": "Outgoing Logon with New Credentials",
+    "level": "low",
+    "status": "test",
+    "author": "Max Altgelt (Nextron Systems)",
+    "path": "windows/builtin/security/account_management/win_security_susp_logon_newcredentials.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/account_management/win_security_susp_logon_newcredentials.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1550"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso en este equipo inició una sesión de logon tipo 9 (NewCredentials). La identidad local no cambia, pero las conexiones de red de esa sesión usan otras credenciales.",
+      "what_it_detects": "Evento 4624 de Windows Security con LogonType 9. Lo generan runas /netonly, LogonUser con LOGON32_LOGON_NEW_CREDENTIALS y herramientas que usan la misma API para suplantar tokens o hacer pass-the-hash.",
+      "why_it_matters": "Los atacantes usan sesiones NewCredentials para llegar a sistemas remotos con contraseñas o hashes robados sin perder su contexto local (T1550, Use Alternate Authentication Material). Así se mueven lateralmente sin un logon interactivo.",
+      "triage_steps": [
+        "Revise el evento 4624: SubjectUserName, TargetOutboundUserName/TargetOutboundDomainName, ProcessName, LogonProcessName y TargetLogonId.",
+        "Compare la cuenta de origen con la cuenta saliente. Verifique si se espera que el usuario use esa cuenta alterna, como su propia cuenta administrativa.",
+        "Analice ProcessName y su proceso padre. runas.exe lanzado por un administrador no es igual que rundll32, powershell o un binario desconocido.",
+        "Pivotee por TargetLogonId: busque procesos (4688) y conexiones de red salientes de esa sesión en +/- 15 minutos.",
+        "Busque eventos 4648, 4624 tipo 3 o 4776 en otros equipos con la cuenta saliente para ver dónde se usaron las credenciales.",
+        "Consulte alertas previas del mismo equipo y usuario, sobre todo de acceso a credenciales, como acceso a LSASS o actividad similar a Mimikatz."
+      ],
+      "false_positives": [
+        "Administración remota legítima con runas /netonly, como abrir MMC, SSMS o RSAT contra otro dominio.",
+        "Software de gestión, respaldo o despliegue que suplanta credenciales de servicio para acceder a la red.",
+        "Administradores que cambian a una cuenta privilegiada separada para tareas de red."
+      ],
+      "response_steps": [
+        "Confirme la actividad con el usuario o el responsable del sistema y documente la justificación.",
+        "Si no está autorizada, aísle el endpoint y detenga el proceso que creó la sesión.",
+        "Restablezca la contraseña de la cuenta saliente y revoque sus sesiones activas.",
+        "Busque movimiento lateral con la cuenta saliente en los equipos destino y elimine cualquier persistencia que encuentre.",
+        "Si el uso es legítimo y recurrente, documente una exclusión ajustada por cuenta y proceso."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque LogonType 9 es común en la administración normal y solo resulta sospechoso con contexto, como cuentas que no coinciden o el proceso que lo generó."
+    },
+    "en": {
+      "summary": "A process on this host started a logon session of type 9 (NewCredentials). The local identity stays the same, but network connections from that session use different credentials.",
+      "what_it_detects": "Windows Security event 4624 with LogonType 9. This is produced by runas /netonly, by LogonUser with LOGON32_LOGON_NEW_CREDENTIALS, and by tools that use the same API for token impersonation or pass-the-hash.",
+      "why_it_matters": "Attackers use NewCredentials sessions to reach remote systems with stolen passwords or hashes while keeping their local context (T1550, Use Alternate Authentication Material). This lets them move laterally without an interactive logon.",
+      "triage_steps": [
+        "Read the 4624 event: SubjectUserName, TargetOutboundUserName/TargetOutboundDomainName, ProcessName, LogonProcessName and TargetLogonId.",
+        "Compare the subject and outbound accounts. Check whether this user is expected to use that alternate account, such as their own admin account.",
+        "Check ProcessName and its parent. Treat runas.exe launched by an admin differently from rundll32, powershell or an unknown binary.",
+        "Pivot on TargetLogonId: find 4688 process creations and outbound network connections from that session within +/- 15 minutes.",
+        "Look for 4648, 4624 type 3 or 4776 events on other hosts that use the outbound account, which would show where the credentials were used.",
+        "Review earlier alerts for this host and user, especially credential access such as LSASS access or Mimikatz-like activity."
+      ],
+      "false_positives": [
+        "Legitimate remote administration with runas /netonly, such as launching MMC, SSMS or RSAT against another domain.",
+        "Management, backup or deployment software that impersonates service credentials for network access.",
+        "Administrators who switch to a separate privileged account for network tasks."
+      ],
+      "response_steps": [
+        "Confirm the activity with the user or system owner and record the business reason.",
+        "If it is not authorized, isolate the host and stop the process that created the session.",
+        "Reset the outbound account's password, or rotate it twice for krbtgt-style exposure, and revoke its active sessions.",
+        "Hunt for lateral movement with the outbound account on target hosts and remove any persistence you find.",
+        "If the usage is legitimate and recurring, document a tuned exclusion by account and process."
+      ],
+      "severity_rationale": "Low fits because LogonType 9 is common in normal administration and needs context such as account mismatch or the process to become suspicious."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "runas /netonly NewCredentials logon using a different domain account for outbound access",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 9,
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "TargetOutboundUserName": "adm-svc",
+          "TargetOutboundDomainName": "ANDES",
+          "LogonProcessName": "seclogo",
+          "AuthenticationPackageName": "Negotiate",
+          "ProcessName": "C:\\Windows\\System32\\runas.exe",
+          "TargetLogonId": "0x3e7a1f2",
+          "IpAddress": "::1"
+        }
+      },
+      {
+        "description": "Type 9 logon started by rundll32, consistent with token impersonation tooling",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0217.andes.example.com",
+          "LogonType": 9,
+          "SubjectUserName": "mgomez",
+          "SubjectDomainName": "ANDES",
+          "TargetOutboundUserName": "Administrator",
+          "TargetOutboundDomainName": "ANDES",
+          "LogonProcessName": "seclogo",
+          "AuthenticationPackageName": "Negotiate",
+          "ProcessName": "C:\\Windows\\System32\\rundll32.exe",
+          "TargetLogonId": "0x51c0a9"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Regular network logon (type 3) from a file server access",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "FS-01.andes.example.com",
+          "LogonType": 3,
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "LogonProcessName": "NtLmSsp",
+          "AuthenticationPackageName": "NTLM",
+          "IpAddress": "192.0.2.45"
+        }
+      },
+      {
+        "description": "Explicit credential logon event 4648, not a 4624 type 9",
+        "event": {
+          "EventID": 4648,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "TargetUserName": "adm-svc",
+          "TargetServerName": "srv-app01.andes.example.com",
+          "ProcessName": "C:\\Windows\\System32\\runas.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

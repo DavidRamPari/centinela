@@ -1,0 +1,137 @@
+{
+  "rule": {
+    "id": "af4c87ce-bdda-4215-b998-15220772e993",
+    "title": "Suspicious Process Discovery With Get-Process",
+    "level": "low",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_get_process.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_get_process.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1057"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un bloque de script de PowerShell que contiene el cmdlet Get-Process (Event ID 4104). Puede indicar descubrimiento de procesos, aunque el cmdlet es habitual en administración legítima.",
+      "what_it_detects": "Cualquier bloque de script de PowerShell cuyo ScriptBlockText contenga la cadena 'Get-Process', registrado por Script Block Logging. No detecta el alias 'gps' ni otras invocaciones indirectas.",
+      "why_it_matters": "Los atacantes listan procesos para encontrar herramientas de seguridad, procesos con credenciales como lsass u objetivos de inyección (ATT&CK T1057, Process Discovery). Suele ser un paso temprano de reconocimiento, sin impacto por sí mismo.",
+      "triage_steps": [
+        "Leer el ScriptBlockText completo; reconstruir bloques divididos con ScriptBlockId, MessageNumber y MessageTotal.",
+        "Revisar qué se consulta: lsass, procesos de EDR/antivirus, -IncludeUserName o -Module, y si la salida se envía a archivos o a la red.",
+        "Revisar el campo Path: script administrativo conocido frente a ruta vacía (interactivo) o carpeta temporal o escribible por el usuario.",
+        "Identificar usuario y host; confirmar si ese usuario suele ejecutar PowerShell en ese endpoint.",
+        "Pivotar en el mismo host +/- 15 minutos: otros 4104, comandos codificados, descargas, whoami/net/systeminfo.",
+        "Verificar el proceso padre de powershell.exe en logs de creación de procesos (Office, wscript o sesión remota vía wsmprovhost).",
+        "Buscar alertas previas del mismo usuario o host."
+      ],
+      "false_positives": [
+        "Scripts de PowerShell legítimos de administradores para monitoreo o diagnóstico.",
+        "Agentes de despliegue de software, inventario o RMM que revisan procesos en ejecución.",
+        "Instaladores y scripts de actualización que esperan o detienen un proceso de la aplicación.",
+        "Personal de TI o desarrollo que ejecuta Get-Process de forma interactiva."
+      ],
+      "response_steps": [
+        "Si el script y el usuario son conocidos y esperados, cerrar como benigno y evaluar ajustar la regla por Path o script firmado.",
+        "Si es sospechoso, recolectar el bloque de script completo, los logs de PowerShell relacionados y el árbol de procesos de la sesión.",
+        "Si se confirma actividad maliciosa, aislar el endpoint y deshabilitar o restablecer la cuenta involucrada.",
+        "Eliminar scripts o persistencia encontrados y buscar el mismo contenido de script en otros hosts."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque Get-Process es un cmdlet común y de solo lectura; solo cobra relevancia junto con otra actividad sospechosa."
+    },
+    "en": {
+      "summary": "A PowerShell script block containing the Get-Process cmdlet was logged (Event ID 4104). This may be process discovery, but the cmdlet is common in legitimate administration.",
+      "what_it_detects": "Any PowerShell script block whose ScriptBlockText contains the string 'Get-Process', as recorded by Script Block Logging. The alias 'gps' and other indirect calls are not matched.",
+      "why_it_matters": "Attackers list running processes to find security tools, credential-rich processes such as lsass, or injection targets (ATT&CK T1057, Process Discovery). It is usually an early reconnaissance step, not an impact by itself.",
+      "triage_steps": [
+        "Read the full ScriptBlockText; rebuild multi-part blocks using ScriptBlockId, MessageNumber and MessageTotal.",
+        "Check what is queried: names like lsass, EDR/AV processes, -IncludeUserName, or -Module output piped to files or network.",
+        "Review the Path field: a known admin script in a managed share versus an empty path (interactive) or a temp/user-writable folder.",
+        "Identify the user and host; confirm whether the user normally runs PowerShell on that endpoint.",
+        "Pivot on the same host +/- 15 minutes for other 4104 blocks, encoded commands, downloads, whoami/net/systeminfo discovery.",
+        "Check the parent process of powershell.exe in process creation logs (for example Office, wscript, or a remote session via wsmprovhost).",
+        "Look for earlier alerts on the same user or host."
+      ],
+      "false_positives": [
+        "Legitimate PowerShell scripts used by administrators for monitoring or troubleshooting.",
+        "Software deployment, inventory and RMM agents that check running processes.",
+        "Installers and update scripts that wait for or stop an application process.",
+        "Developer and IT staff running Get-Process interactively."
+      ],
+      "response_steps": [
+        "If the script and user are known and expected, close as benign and consider tuning by script Path or signed script.",
+        "If suspicious, collect the full script block, related PowerShell logs and the process tree for the session.",
+        "If malicious activity is confirmed, isolate the endpoint and disable or reset the involved account.",
+        "Remove dropped scripts or persistence found during the investigation and hunt for the same script content on other hosts."
+      ],
+      "severity_rationale": "Low fits because Get-Process is a common, read-only cmdlet; it becomes meaningful only together with other suspicious activity."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Interactive script block enumerating security and lsass processes with Get-Process",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Get-Process | Where-Object { $_.ProcessName -match 'lsass|MsMpEng|Sysmon' } | Select-Object Id,ProcessName,Path",
+          "ScriptBlockId": "5b2f1c3e-8a4d-4f6b-9e21-3c7d0a1b2e44",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": ""
+        }
+      },
+      {
+        "description": "Script in a temp folder using lowercase get-process with -IncludeUserName (matching is case-insensitive)",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0217.andes.example.com",
+          "ScriptBlockText": "$p = get-process -IncludeUserName; $p | Out-File C:\\Users\\jperez\\AppData\\Local\\Temp\\p.txt",
+          "ScriptBlockId": "9c41e7a2-0d3b-4e8f-a6c5-71b2d9e04f13",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\enum.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Process listing via the gps alias; the literal string Get-Process is absent",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "gps | Sort-Object CPU -Descending | Select-Object -First 10",
+          "ScriptBlockId": "1e8d4b7a-6c2f-4a90-b3d1-0f5e9a7c2b61",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": ""
+        }
+      },
+      {
+        "description": "Admin script checking services with Get-Service, a near-miss cmdlet",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP01.andes.example.com",
+          "ScriptBlockText": "Get-Service -Name Spooler,W32Time | Select-Object Name,Status",
+          "ScriptBlockId": "7f3a2c91-4b5e-4d08-8e6a-2b9c1d0e5f37",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "\\\\fs01.andes.example.com\\scripts\\check-services.ps1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

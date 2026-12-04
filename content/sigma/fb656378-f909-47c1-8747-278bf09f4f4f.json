@@ -1,0 +1,140 @@
+{
+  "rule": {
+    "id": "fb656378-f909-47c1-8747-278bf09f4f4f",
+    "title": "Potential Credential Dumping Attempt Via PowerShell Remote Thread",
+    "level": "high",
+    "status": "test",
+    "author": "oscd.community, Natalia Shornikova",
+    "path": "windows/create_remote_thread/create_remote_thread_win_powershell_lsass.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_powershell_lsass.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso de PowerShell (powershell.exe o pwsh.exe) creó un hilo dentro de lsass.exe. Es un indicio fuerte de robo de credenciales en memoria de LSASS.",
+      "what_it_detects": "Eventos Sysmon ID 8 (CreateRemoteThread) donde SourceImage termina en \\powershell.exe o \\pwsh.exe y TargetImage termina en \\lsass.exe.",
+      "why_it_matters": "LSASS guarda material de credenciales como hashes NTLM, tickets Kerberos y a veces contraseñas en texto claro. Inyectar un hilo desde PowerShell suele indicar carga de código para volcar o manipular credenciales (ATT&CK T1003.001, LSASS Memory), lo que facilita el movimiento lateral y el compromiso del dominio.",
+      "triage_steps": [
+        "Confirmar en el evento SourceImage, SourceProcessId, la ruta de TargetImage (C:\\Windows\\System32\\lsass.exe), StartAddress, StartModule y StartFunction.",
+        "Ubicar la creación del proceso PowerShell (Sysmon 1 / 4688) y revisar CommandLine, ParentImage, usuario y nivel de integridad.",
+        "Revisar Script Block Logging (4104) del host en +/- 15 minutos buscando código de volcado de credenciales o carga reflectiva.",
+        "Revisar en el mismo host, +/- 15 minutos, accesos a lsass (Sysmon 10), archivos nuevos como .dmp y conexiones de red.",
+        "Pivotar por el usuario: inicios de sesión recientes, otros hosts con alertas y cuentas administrativas o de servicio con sesión en este host.",
+        "Revisar alertas previas del host y del usuario, y si el EDR bloqueó o marcó la actividad."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno; los casos legítimos son poco frecuentes.",
+        "Ejercicios autorizados de red team o pentesting que usan herramientas de credenciales basadas en PowerShell.",
+        "Herramientas de seguridad o diagnóstico ejecutadas en PowerShell que interactúan con LSASS; validar script y proveedor antes de excluir."
+      ],
+      "response_steps": [
+        "Confirmar con el responsable del sistema y los registros de cambios si se trató de una prueba autorizada.",
+        "Si no está autorizada, aislar el host mediante el EDR y preservar memoria y logs relevantes antes de cualquier limpieza.",
+        "Considerar comprometidas todas las credenciales en caché del host: restablecer contraseñas y krbtgt dos veces si se expusieron cuentas de administrador de dominio.",
+        "Buscar reutilización de esas credenciales en otros hosts, eliminar persistencia y remediar o reinstalar el host antes de devolverlo a producción."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque PowerShell casi nunca tiene motivo legítimo para crear hilos en LSASS y el éxito expone credenciales que permiten un compromiso mayor."
+    },
+    "en": {
+      "summary": "A PowerShell process (powershell.exe or pwsh.exe) created a thread inside lsass.exe. This is a strong indicator of in-memory credential theft from LSASS.",
+      "what_it_detects": "Sysmon Event ID 8 (CreateRemoteThread) events where SourceImage ends with \\powershell.exe or \\pwsh.exe and TargetImage ends with \\lsass.exe.",
+      "why_it_matters": "LSASS holds credential material such as NTLM hashes, Kerberos tickets and sometimes cleartext passwords. Injecting a thread into it from PowerShell usually means a script loaded code into LSASS to dump or tamper with credentials (ATT&CK T1003.001, LSASS Memory), which can lead to lateral movement and domain compromise.",
+      "triage_steps": [
+        "Confirm SourceImage, SourceProcessId, TargetImage path (C:\\Windows\\System32\\lsass.exe), StartAddress, StartModule and StartFunction from the event.",
+        "Find the PowerShell process creation event (Sysmon 1 / 4688) and review its CommandLine, ParentImage, user and integrity level.",
+        "Pull PowerShell Script Block Logging (4104) for that host within +/- 15 minutes for credential-dumping or reflective loading code.",
+        "Check the same host within +/- 15 minutes for process access to lsass (Sysmon 10), new files such as .dmp files, and network connections.",
+        "Pivot on the user: recent logons, other hosts with alerts, and any admin or service accounts logged on to this host.",
+        "Review earlier alerts for the host and user, and check whether EDR blocked or flagged the activity."
+      ],
+      "false_positives": [
+        "The rule lists none; benign occurrences are rare.",
+        "Authorized red team or penetration tests that use PowerShell-based credential tools.",
+        "Security or diagnostic tooling hosted in PowerShell that interacts with LSASS; verify the script and vendor before excluding."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and change records whether the activity was an authorized test.",
+        "If unauthorized, isolate the host through EDR and preserve memory and relevant logs before any cleanup.",
+        "Treat all credentials cached on the host as compromised: reset passwords, and reset krbtgt twice if domain admin credentials were exposed.",
+        "Hunt for reuse of those credentials on other hosts, remove persistence, and reimage or remediate the host before returning it to service."
+      ],
+      "severity_rationale": "High fits because PowerShell has almost no legitimate reason to create threads in LSASS, and success exposes credentials that enable wider compromise."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Windows PowerShell creates a remote thread in lsass.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "NewThreadId": 7344,
+          "StartAddress": "0x00007FF8A1B20000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell 7 (pwsh.exe) creates a remote thread in lsass.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "SRV-APP-03.andes.example.com",
+          "SourceProcessId": 4412,
+          "SourceImage": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "NewThreadId": 5120,
+          "StartAddress": "0x000001D4C3A10000",
+          "StartModule": "",
+          "StartFunction": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "PowerShell creates a remote thread in explorer.exe, not lsass",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetProcessId": 3988,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "NewThreadId": 7350,
+          "StartAddress": "0x00007FF8A2C10000"
+        }
+      },
+      {
+        "description": "csrss.exe creates a thread in lsass.exe; source is not PowerShell",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 512,
+          "SourceImage": "C:\\Windows\\System32\\csrss.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "NewThreadId": 1024,
+          "StartAddress": "0x00007FF8B3D40000",
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "CtrlRoutine"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

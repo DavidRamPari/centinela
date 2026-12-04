@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "4fdc44df-bfe9-4fcc-b041-68f5a2d3031c",
+    "title": "Powershell LocalAccount Manipulation",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_localuser.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_localuser.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó un cmdlet de LocalAccounts para consultar, crear, habilitar, deshabilitar, renombrar, modificar o eliminar una cuenta local. Puede ser administración rutinaria o un atacante creando o manteniendo acceso.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene Disable-, Enable-, Get-, Set-, New-, Rename- o Remove-LocalUser.",
+      "why_it_matters": "La manipulación de cuentas (ATT&CK T1098) permite persistir o escalar privilegios, por ejemplo creando un administrador local oculto, rehabilitando el Administrator integrado o restableciendo una contraseña. Get-LocalUser solo suele indicar descubrimiento de cuentas.",
+      "triage_steps": [
+        "Lea ScriptBlockText: identifique el cmdlet, la cuenta objetivo y parámetros como -Password, -PasswordNeverExpires o un nuevo -Name.",
+        "Identifique el usuario y el host que lo ejecutaron; verifique si esa cuenta administra normalmente ese endpoint.",
+        "Use el ScriptBlock ID o ProcessId para reconstruir el script completo y ubique el proceso padre (4688/Sysmon 1) que inició PowerShell.",
+        "Busque en el mismo host +/- 15 minutos eventos 4720, 4722, 4724, 4738, 4781 y 4732 (creación, habilitación, reseteo, cambio, renombre, alta en grupo).",
+        "Busque acciones posteriores: Add-LocalGroupMember Administrators, habilitación de RDP, comandos codificados o descargas.",
+        "Compare con tickets de cambio, herramientas de despliegue (SCCM, Intune, scripts de GPO) y alertas previas del mismo usuario o host."
+      ],
+      "false_positives": [
+        "Scripts legítimos de administración o aprovisionamiento que gestionan cuentas locales.",
+        "Herramientas de gestión de endpoints, tipo LAPS o de hardening que ejecutan Get-LocalUser o Disable-LocalUser de forma programada.",
+        "Escaneos de inventario y cumplimiento que enumeran usuarios locales."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta o el registro de cambios si la acción estaba autorizada.",
+        "Si no lo estaba, deshabilite la cuenta creada o modificada y restablezca contraseñas afectadas tras preservar evidencia.",
+        "Aísle el host si hay otra actividad maliciosa y revoque las sesiones del usuario ejecutor.",
+        "Elimine la persistencia, revise el grupo Administrators local y agregue exclusiones para scripts administrativos verificados."
+      ],
+      "severity_rationale": "Medium es adecuado porque estos cmdlets son comunes en administración legítima, pero crear o modificar cuentas es una vía directa de persistencia y escalamiento de privilegios."
+    },
+    "en": {
+      "summary": "A PowerShell script block used a LocalAccounts cmdlet to query, create, enable, disable, rename, modify or remove a local user account. This may be routine administration or an attacker establishing or keeping access.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains Disable-, Enable-, Get-, Set-, New-, Rename- or Remove-LocalUser.",
+      "why_it_matters": "Account manipulation (ATT&CK T1098) lets adversaries persist or escalate privileges, for example by creating a hidden local admin, re-enabling the built-in Administrator or resetting a password. Get-LocalUser alone usually means account discovery.",
+      "triage_steps": [
+        "Read ScriptBlockText: identify the cmdlet, target account, and parameters such as -Password, -PasswordNeverExpires or a new -Name.",
+        "Identify the user and host that ran it; check whether this account normally administers this endpoint.",
+        "Pivot on the script block ID or ProcessId to rebuild the full script, and find the parent process (4688/Sysmon 1) that started PowerShell.",
+        "Search the same host +/- 15 minutes for 4720, 4722, 4724, 4738, 4781 and 4732 events (user created, enabled, password reset, changed, renamed, added to group).",
+        "Look for follow-up actions: Add-LocalGroupMember Administrators, RDP enablement, encoded commands or downloads.",
+        "Compare against change tickets, deployment tools (SCCM, Intune, GPO scripts) and earlier alerts for the same user or host."
+      ],
+      "false_positives": [
+        "Legitimate administrative or provisioning scripts that manage local accounts.",
+        "Endpoint management, LAPS-like or hardening tools that run Get-LocalUser or Disable-LocalUser on a schedule.",
+        "Inventory and compliance scans that enumerate local users."
+      ],
+      "response_steps": [
+        "Confirm with the account owner or change record whether the action was authorized.",
+        "If unauthorized, disable the created or modified account and reset affected passwords after preserving evidence.",
+        "Isolate the host if other malicious activity is found, and revoke sessions of the executing user.",
+        "Remove persistence, review local Administrators membership, and add tuning exclusions for verified admin scripts."
+      ],
+      "severity_rationale": "Medium fits because these cmdlets are common in legitimate administration, yet account creation or modification is a direct persistence and privilege-escalation path."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Creation of a local user with a non-expiring password via New-LocalUser",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$p = ConvertTo-SecureString 'Placeholder#2024' -AsPlainText -Force; New-LocalUser -Name 'svc_backup' -Password $p -PasswordNeverExpires; Add-LocalGroupMember -Group Administrators -Member 'svc_backup'",
+          "ScriptBlockId": "6b1f2c3a-1d2e-4f5a-9b8c-0a1b2c3d4e5f",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Re-enabling and renaming the built-in Administrator account",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockText": "Enable-LocalUser -Name Administrator; Rename-LocalUser -Name Administrator -NewName 'helpdesk'",
+          "ScriptBlockId": "0c9d8e7f-6a5b-4c3d-2e1f-0a9b8c7d6e5f",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\fix.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Script that only reviews local group membership, no LocalUser cmdlet",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Get-LocalGroupMember -Group Administrators | Select-Object Name, PrincipalSource",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": "C:\\Scripts\\audit_admins.ps1"
+        }
+      },
+      {
+        "description": "Domain user query with the ActiveDirectory module, not a local account cmdlet",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-ADM-01.andes.example.com",
+          "ScriptBlockText": "Get-ADUser -Identity jperez -Properties LastLogonDate",
+          "ScriptBlockId": "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

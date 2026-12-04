@@ -1,0 +1,150 @@
+{
+  "rule": {
+    "id": "08249dc0-a28d-4555-8ba5-9255a198e08c",
+    "title": "Local Network Connection Initiated By Script Interpreter",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/network_connection/net_connection_win_wscript_cscript_local_connection.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_wscript_cscript_local_connection.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1105"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "wscript.exe o cscript.exe inició una conexión de red hacia una dirección loopback, privada o link-local. Es posible que un script esté descargando o ejecutando otro script o payload desde un recurso compartido o un equipo interno.",
+      "what_it_detects": "Eventos de conexión de red de Sysmon (Event ID 3) con Initiated en true, Image terminado en \\wscript.exe o \\cscript.exe y DestinationIp en 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, ::1, fe80::/10 o fc00::/7.",
+      "why_it_matters": "Los atacantes usan Windows Script Host para transferir herramientas desde equipos internos comprometidos o recursos SMB (ATT&CK T1105, Ingress Tool Transfer). Esto facilita el movimiento lateral y la preparación de herramientas dentro de la red.",
+      "triage_steps": [
+        "Identifique en la alerta Image, User, el equipo, DestinationIp, DestinationPort (445 para SMB, 80/443 para HTTP) y DestinationHostname.",
+        "Busque el evento de creación del mismo ProcessId y revise en CommandLine la ruta del script (por ejemplo, una ruta UNC) y el ParentImage.",
+        "Considere sospechosos los procesos padre como Office, mshta.exe o explorer.exe al abrir adjuntos, y los scripts en Downloads, Temp o AppData.",
+        "Determine qué es el equipo de destino: un servidor de archivos o controlador de dominio autorizado, o una estación de trabajo que normalmente no actúa como servidor.",
+        "En el mismo equipo, +/- 15 minutos, revise procesos hijos, archivos escritos y otras conexiones del intérprete.",
+        "Busque alertas previas del usuario, del equipo y de la IP de destino, y verifique si otros endpoints accedieron al mismo recurso con el mismo script."
+      ],
+      "false_positives": [
+        "Scripts legítimos, como los de inicio de sesión o GPO en NETLOGON/SYSVOL ejecutados con cscript o wscript.",
+        "Scripts de administración o inventario que consultan servicios internos por WMI, HTTP o SMB.",
+        "Herramientas de despliegue de software que ejecutan instaladores VBS/JS desde recursos compartidos internos."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del script o con TI que el script y el destino son esperados. Si lo son, documente una exclusión acotada.",
+        "Si es malicioso, aísle el endpoint mediante el EDR y detenga el proceso del script.",
+        "Recolecte el script y los archivos descargados, calcule sus hashes y búsquelos en todo el parque.",
+        "Investigue y contenga el equipo o recurso compartido interno de origen, ya que también podría estar comprometido.",
+        "Elimine los artefactos y la persistencia, restablezca las credenciales afectadas y evalúe restringir WSH donde no sea necesario."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque el tráfico interno de scripts suele ser legítimo, pero puede indicar transferencia interna de herramientas y requiere una revisión rápida del contexto."
+    },
+    "en": {
+      "summary": "wscript.exe or cscript.exe opened an outbound network connection to a loopback, private or link-local address. A script may be fetching or running another script or payload from an internal share or host.",
+      "what_it_detects": "Sysmon network connection events (Event ID 3) where Initiated is true, Image ends with \\wscript.exe or \\cscript.exe, and DestinationIp is in 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, ::1, fe80::/10 or fc00::/7.",
+      "why_it_matters": "Attackers use Windows Script Host to transfer tools from compromised internal hosts or SMB shares (ATT&CK T1105, Ingress Tool Transfer), which supports lateral movement and staging inside the network.",
+      "triage_steps": [
+        "Identify Image, User, host, DestinationIp, DestinationPort (445 for SMB, 80/443 for HTTP) and DestinationHostname from the alert.",
+        "Get the process creation event for the same ProcessId: check CommandLine for the script path, such as a UNC path, and the ParentImage.",
+        "Flag suspicious parents such as Office apps, mshta.exe, explorer.exe opening an email attachment, or scripts in Downloads, Temp or AppData.",
+        "Find out what the destination host is: an approved file server or domain controller, or a workstation that is not normally a server.",
+        "On the same host within +/- 15 minutes, check for child processes, files written, and other connections the script interpreter made.",
+        "Look up earlier alerts for this user, host and destination IP, and check whether other endpoints reached the same share with the same script."
+      ],
+      "false_positives": [
+        "Legitimate scripts, such as logon or GPO scripts in NETLOGON/SYSVOL run with cscript or wscript.",
+        "Admin or inventory scripts that query internal WMI, HTTP or SMB services.",
+        "Software deployment tools that run VBS/JS installers from internal shares."
+      ],
+      "response_steps": [
+        "Verify with the script owner or IT that the script and the destination are expected, and if they are, document a narrow exclusion.",
+        "If it is malicious, isolate the endpoint through EDR and stop the script process.",
+        "Collect the script and any downloaded files, compute their hashes, and search for them across the fleet.",
+        "Investigate and contain the internal source host or share. It may also be compromised.",
+        "Remove the dropped artifacts and persistence, reset affected credentials, and consider restricting WSH where it is not needed."
+      ],
+      "severity_rationale": "Medium fits because internal script traffic is often legitimate, but it can mean internal tool transfer and needs a quick check of context."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wscript.exe running a VBS from a UNC path connects over SMB to an internal host",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\wscript.exe",
+          "ProcessId": 6120,
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.20.5.42",
+          "SourcePort": 51544,
+          "DestinationIp": "10.20.8.17",
+          "DestinationHostname": "WS-0388.andes.example.com",
+          "DestinationPort": 445
+        }
+      },
+      {
+        "description": "cscript.exe connecting to a 192.168.x.x web server on port 8080",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\SysWOW64\\cscript.exe",
+          "ProcessId": 4388,
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "192.168.10.55",
+          "SourcePort": 50211,
+          "DestinationIp": "192.168.10.200",
+          "DestinationPort": 8080
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "cscript.exe connecting to a public address (out of scope for this rule, covered by the related rule)",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cscript.exe",
+          "ProcessId": 7012,
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.20.5.42",
+          "SourcePort": 51600,
+          "DestinationIp": "203.0.113.25",
+          "DestinationHostname": "updates.example.org",
+          "DestinationPort": 443
+        }
+      },
+      {
+        "description": "Internal SMB connection initiated by explorer.exe, not a script interpreter",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 3304,
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.20.5.42",
+          "SourcePort": 51710,
+          "DestinationIp": "10.20.1.10",
+          "DestinationHostname": "FS-01.andes.example.com",
+          "DestinationPort": 445
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

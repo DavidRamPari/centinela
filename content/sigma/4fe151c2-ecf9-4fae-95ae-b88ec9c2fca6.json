@@ -1,0 +1,119 @@
+{
+  "rule": {
+    "id": "4fe151c2-ecf9-4fae-95ae-b88ec9c2fca6",
+    "title": "MSExchange Transport Agent Installation - Builtin",
+    "level": "medium",
+    "status": "test",
+    "author": "Tobias Michalski (Nextron Systems)",
+    "path": "windows/builtin/msexchange/win_exchange_transportagent.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/msexchange/win_exchange_transportagent.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1505.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Alguien ejecutó el cmdlet Install-TransportAgent en un servidor Exchange y registró una nueva DLL de transport agent que procesará el correo que pasa por el servidor.",
+      "what_it_detects": "Cualquier evento del registro MSExchange Management que contenga la cadena 'Install-TransportAgent', es decir, la ejecución del cmdlet desde Exchange Management Shell o PowerShell remoto.",
+      "why_it_matters": "Los transport agents se ejecutan dentro del servicio de transporte de Exchange y pueden leer, modificar, copiar o descartar todos los mensajes. Un atacante puede usar un agente malicioso como persistencia en software de servidor (ATT&CK T1505.002, Transport Agent) para exfiltrar correo o ejecutar comandos.",
+      "triage_steps": [
+        "Lea el mensaje completo: anote los parámetros Name, TransportAgentFactory y AssemblyPath, el usuario que ejecutó el cmdlet y el servidor.",
+        "Verifique si AssemblyPath apunta a una carpeta de instalación de un proveedor conocido; marque rutas temporales, perfiles de usuario, ProgramData o directorios web de Exchange.",
+        "Calcule el hash de la DLL en AssemblyPath, revise su firma y editor, y busque el hash en threat intelligence.",
+        "Confirme con el equipo de Exchange o en los registros de cambios si se estaba desplegando un producto antispam, de archivado, DLP o de firmas.",
+        "Revise eventos de MSExchange Management del mismo usuario y servidor en +/- 15 minutos: Enable-TransportAgent, Set-TransportAgent o cambios de roles.",
+        "Pivote al mismo host: creación de procesos, escritura de la DLL e inicios de sesión de la cuenta; revise alertas previas de ese usuario y servidor.",
+        "Ejecute Get-TransportAgent en todos los servidores de transporte para listar agentes, prioridad y estado."
+      ],
+      "false_positives": [
+        "Instalación o actualización legítima de transport agents de terceros como antispam, antivirus, DLP, archivado o firmas de correo; un AssemblyPath en la carpeta del proveedor es buen indicador.",
+        "Cumulative updates de Exchange o administradores que reinstalan agentes integrados durante mantenimiento."
+      ],
+      "response_steps": [
+        "Si no está aprobado, preserve la DLL, su hash y el registro de eventos antes de modificar algo.",
+        "Deshabilite el agente con Disable-TransportAgent; tras confirmar que es malicioso, desinstálelo y reinicie MSExchangeTransport.",
+        "Restablezca las credenciales de la cuenta ejecutora y revise sus roles RBAC de Exchange.",
+        "Determine el alcance: busque el mismo agente o hash en otros servidores Exchange y revise el flujo de correo por posible exfiltración.",
+        "Recupere validando la lista de agentes contra una línea base conocida y monitoree reinstalaciones."
+      ],
+      "severity_rationale": "Medium es adecuado porque la acción otorga persistencia potente en servidores de correo, pero existen instalaciones legítimas de proveedores que deben descartarse primero."
+    },
+    "en": {
+      "summary": "Someone ran the Install-TransportAgent cmdlet on an Exchange server, registering a new transport agent DLL that will process mail flowing through the server.",
+      "what_it_detects": "Any MSExchange Management event log entry that contains the string 'Install-TransportAgent', meaning the cmdlet was executed through the Exchange Management Shell or remote PowerShell.",
+      "why_it_matters": "Transport agents run inside the Exchange transport service and can read, change, copy or drop every message. Attackers use a malicious agent as server-software persistence (ATT&CK T1505.002, Transport Agent) to exfiltrate mail or run commands.",
+      "triage_steps": [
+        "Read the full message: note the agent Name, TransportAgentFactory and AssemblyPath parameters, the executing user and the server.",
+        "Check whether AssemblyPath points to a known vendor install folder; flag temp, user profile, ProgramData or Exchange web directories.",
+        "Hash the DLL at AssemblyPath, check its signature and publisher, and look up the hash in threat intelligence.",
+        "Confirm with the Exchange team or change records whether an anti-spam, archiving, DLP or signature product was being deployed.",
+        "Review MSExchange Management events from the same user and server within +/- 15 minutes for Enable-TransportAgent, Set-TransportAgent or role assignment changes.",
+        "Pivot to the same host: process creation, file writes of the DLL and logons for the executing account; check earlier alerts for that user and server.",
+        "Run Get-TransportAgent on all transport servers to list agents, priorities and enabled state."
+      ],
+      "false_positives": [
+        "Legitimate installation or upgrade of third-party transport agents such as anti-spam, antivirus, DLP, archiving or email signature products; AssemblyPath under the vendor's folder is a good indicator.",
+        "Exchange cumulative updates or administrators reinstalling built-in agents during maintenance."
+      ],
+      "response_steps": [
+        "If unapproved, preserve the DLL, its hash and the event log before changing anything.",
+        "Disable the agent with Disable-TransportAgent, then uninstall it and restart MSExchangeTransport once verified malicious.",
+        "Reset credentials of the executing account and review its Exchange RBAC roles.",
+        "Scope impact: search other Exchange servers for the same agent or DLL hash and review mail flow for exfiltration.",
+        "Recover by validating the agent list against a known-good baseline and monitoring for reinstallation."
+      ],
+      "severity_rationale": "Medium fits because the action enables powerful persistence on mail servers, yet legitimate vendor agent installations occur and must be ruled out first."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Install-TransportAgent executed with a DLL in a temporary folder (suspicious AssemblyPath)",
+        "event": {
+          "message": "Cmdlet succeeded. Cmdlet: Install-TransportAgent -Name \"MailFilterSvc\" -TransportAgentFactory \"MailFilter.AgentFactory\" -AssemblyPath \"C:\\Windows\\Temp\\mailfilter.dll\" Caller: ANDES\\jperez Server: EXCH-01",
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com"
+        }
+      },
+      {
+        "description": "Install-TransportAgent run by an admin for a vendor product (would still alert, legitimate on review)",
+        "event": {
+          "message": "Cmdlet: Install-TransportAgent Parameters: -Name \"Example AntiSpam Agent\" -TransportAgentFactory \"Example.AntiSpam.Factory\" -AssemblyPath \"C:\\Program Files\\Example\\AntiSpam\\Agent.dll\" User: ANDES\\exadmin",
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-02.andes.example.com"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Administrator lists agents with Get-TransportAgent; no install",
+        "event": {
+          "message": "Cmdlet: Get-TransportAgent Parameters: -TransportService FrontEnd User: ANDES\\exadmin",
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com"
+        }
+      },
+      {
+        "description": "Existing agent enabled with Enable-TransportAgent; string does not contain Install-TransportAgent",
+        "event": {
+          "message": "Cmdlet: Enable-TransportAgent Parameters: -Identity \"Example AntiSpam Agent\" User: ANDES\\exadmin",
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-02.andes.example.com"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

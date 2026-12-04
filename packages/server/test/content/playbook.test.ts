@@ -11,8 +11,12 @@ import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
 
 /** `proc_creation_win_discovery_via_reg_queries.yml`, which has content. */
 const WITH_CONTENT = '0022869c-49f7-4ff2-ba03-85ac42ddac58';
-/** `proc_creation_win_hktl_dinjector.yml`: the generator's safety filter refused it. */
-const WITHOUT_CONTENT = 'd78b5d61-187d-44b6-bf02-93486a80de5a';
+/**
+ * `proc_creation_win_hktl_dinjector.yml`, a vendored rule. Every vendored rule has content
+ * since the second generation run (content/README.md), so a test that needs a rule without
+ * content leaves this one's file out of a content folder of its own.
+ */
+const LEFT_OUT = 'd78b5d61-187d-44b6-bf02-93486a80de5a';
 /** `centinela-ssh-auth-failure`, a Centinela base rule. */
 const CENTINELA_RULE = '5ab518e4-b4bf-44a2-9874-a8e86a590287';
 
@@ -140,13 +144,30 @@ describe('GET /api/rules/:id/playbook', () => {
     expect(byDefault.ruleId).toBe(WITH_CONTENT);
   });
 
-  it.each([
-    ['a rule without content', WITHOUT_CONTENT, 'No playbook for this rule'],
-    ['an unknown rule', '00000000-0000-4000-8000-00000000abcd', 'Rule not found'],
-  ])('answers 404 problem+json for %s', async (_label, id, detail) => {
-    const res = await request(app).get(`/api/rules/${id}/playbook?lang=es`).expect(404);
+  it('answers 404 problem+json for an unknown rule', async () => {
+    const res = await request(app)
+      .get('/api/rules/00000000-0000-4000-8000-00000000abcd/playbook?lang=es')
+      .expect(404);
     expect(res.headers['content-type']).toMatch(/^application\/problem\+json/);
-    expect(problemSchema.parse(res.body).detail).toBe(detail);
+    expect(problemSchema.parse(res.body).detail).toBe('Rule not found');
+  });
+
+  it('answers 404 problem+json for a vendored rule whose content file is missing', async () => {
+    const contentDir = mkdtempSync(join(tmpdir(), 'centinela-content-dir-'));
+    try {
+      mkdirSync(join(contentDir, 'sigma'));
+      writeFileSync(
+        join(contentDir, 'sigma', `${WITH_CONTENT}.json`),
+        JSON.stringify(contentFile(WITH_CONTENT)),
+      );
+      const { app: partial } = createTestApp({ pool: db.pool, env: { CONTENT_DIR: contentDir } });
+      await request(partial).get(`/api/rules/${WITH_CONTENT}/playbook`).expect(200);
+      const res = await request(partial).get(`/api/rules/${LEFT_OUT}/playbook?lang=es`).expect(404);
+      expect(res.headers['content-type']).toMatch(/^application\/problem\+json/);
+      expect(problemSchema.parse(res.body).detail).toBe('No playbook for this rule');
+    } finally {
+      rmSync(contentDir, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -165,12 +186,12 @@ describe('content pack loading', () => {
 
   it('loads every vendored playbook once per folder', () => {
     const pack = loadContentPack(join(repoRoot, 'content'));
-    // 1,221 SigmaHQ rules, plus Centinela's own rules once content/centinela is generated.
-    expect(pack.size).toBeGreaterThanOrEqual(1221);
+    // 2,416 SigmaHQ rules and 20 of Centinela's (content/README.md).
+    expect(pack.size).toBeGreaterThanOrEqual(2436);
     expect(pack.errors).toEqual([]);
     expect(loadContentPack(join(repoRoot, 'content'))).toBe(pack);
     expect(pack.get(WITH_CONTENT.toUpperCase())?.playbooks.es.summary).toMatch(/^reg\.exe/);
-    expect(pack.get(WITHOUT_CONTENT)).toBeUndefined();
+    expect(pack.get('00000000-0000-4000-8000-00000000abcd')).toBeUndefined();
   });
 
   it('treats a missing folder as an empty pack', () => {

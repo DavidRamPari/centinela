@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "3a8da4e0-36c1-40d2-8b29-b3e890d5172a",
+    "title": "NTDS Exfiltration Filename Patterns",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_ntds_exfil_tools.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_ntds_exfil_tools.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó un archivo que termina en \\All.cab o .ntds.cleartext. Estos nombres coinciden con la salida de herramientas que extraen o empaquetan la base de datos de Active Directory (NTDS.DIT) para exfiltrarla.",
+      "what_it_detects": "Eventos de creación de archivos donde TargetFilename termina en '\\All.cab' (el archivo que NTDSgrab.ps1 de Metasploit genera con una copia de NTDS.DIT y del hive SYSTEM) o en '.ntds.cleartext' (salida de secretsdump de Impacket con contraseñas en texto claro).",
+      "why_it_matters": "NTDS.DIT contiene los hashes de contraseña de todas las cuentas del dominio. Robarlo (ATT&CK T1003.003, OS Credential Dumping: NTDS) puede darle al atacante control total del dominio, incluidas las credenciales de krbtgt y de los administradores.",
+      "triage_steps": [
+        "Registre TargetFilename, el host, Image y el usuario. Verifique si el host es un controlador de dominio o un equipo desde el cual un atacante podría ejecutar herramientas.",
+        "Revise el proceso (Image) que escribió el archivo. PowerShell, python.exe o un binario desconocido resultan sospechosos.",
+        "Busque en el mismo host, en un rango de ±15 minutos, ntdsutil 'ifm', shadow copies con vssadmin o diskshadow, makecab o reg save del hive SYSTEM.",
+        "Revise la carpeta en busca de ntds.dit, copias del hive SYSTEM o directorios IFM temporales, y obtenga el tamaño y el hash de los archivos.",
+        "Pivote por el usuario: inicios de sesión en controladores de dominio, eventos 4662 de replicación (DCSync) y cambios recientes en grupos.",
+        "Busque transferencias salientes del archivo por SMB, HTTP o carga a la nube, y revise alertas previas de este host y de este usuario."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. Es posible, aunque poco común, que un script de empaquetado o de soporte genere un archivo legítimo llamado All.cab.",
+        "Una prueba de penetración o un ejercicio de red team autorizado que use Metasploit o Impacket."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema y con el calendario de pentest si la actividad estaba autorizada.",
+        "Si no lo estaba, aísle el host, preserve la evidencia del archivo y del proceso, y deshabilite la cuenta involucrada.",
+        "Considere el dominio comprometido: restablezca las contraseñas de las cuentas privilegiadas, restablezca krbtgt dos veces y rote las credenciales de las cuentas de servicio.",
+        "Busque movimiento lateral y persistencia que usen las credenciales extraídas. Después de preservar la evidencia, elimine los archivos y las herramientas."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque estos nombres de archivo indican credenciales del dominio exportadas y casi nunca aparecen en actividad legítima."
+    },
+    "en": {
+      "summary": "A file ending in \\All.cab or .ntds.cleartext was created. These names match output from tools that dump or package the Active Directory database (NTDS.DIT) for exfiltration.",
+      "what_it_detects": "File creation events where TargetFilename ends with '\\All.cab' (the archive Metasploit's NTDSgrab.ps1 builds from an NTDS.DIT and SYSTEM hive copy) or '.ntds.cleartext' (Impacket secretsdump output holding cleartext passwords).",
+      "why_it_matters": "NTDS.DIT holds password hashes for every domain account. Stealing it (ATT&CK T1003.003, OS Credential Dumping: NTDS) can give an attacker full control of the domain, including krbtgt and administrator credentials.",
+      "triage_steps": [
+        "Record TargetFilename, host, Image and user. Check whether the host is a domain controller or a machine an attacker could be using to run tools.",
+        "Look at the process (Image) that wrote the file. PowerShell, python.exe or an unknown binary is suspicious.",
+        "Within ±15 minutes on the same host, look for ntdsutil 'ifm', vssadmin or diskshadow shadow copies, makecab, or reg save of SYSTEM.",
+        "Check the folder for ntds.dit, SYSTEM hive copies or temporary IFM directories, and get file sizes and hashes.",
+        "Pivot on the user: logons to domain controllers, 4662 replication (DCSync) events and recent group membership changes.",
+        "Look for outbound transfers of the file through SMB, HTTP or cloud uploads, and review earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "The rule lists none. A file legitimately named All.cab from a packaging or support script is possible but uncommon.",
+        "An authorized penetration test or red-team exercise that uses Metasploit or Impacket."
+      ],
+      "response_steps": [
+        "Check with the system owner and the pentest schedule whether the activity was authorized.",
+        "If it was not, isolate the host, keep the file and process evidence, and disable the account involved.",
+        "Treat the domain as compromised: reset privileged account passwords, reset krbtgt twice and rotate service account credentials.",
+        "Hunt for lateral movement and persistence that use the dumped credentials, then remove the files and tools after you have kept the evidence."
+      ],
+      "severity_rationale": "High fits because these filenames point to exported domain credentials and rarely appear in legitimate activity."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell running NTDSgrab.ps1 creates All.cab on a domain controller",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\All.cab",
+          "User": "ANDES\\jperez",
+          "ProcessId": 4512
+        }
+      },
+      {
+        "description": "Impacket secretsdump run with Python writes cleartext output",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Python311\\python.exe",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\dc01.ntds.cleartext",
+          "User": "ANDES\\jperez",
+          "ProcessId": 7720
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A CAB file whose name only starts with 'All' does not match endswith '\\All.cab'",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\makecab.exe",
+          "TargetFilename": "C:\\Support\\AllLogs.cab",
+          "User": "ANDES\\soporte",
+          "ProcessId": 3304
+        }
+      },
+      {
+        "description": "secretsdump hash output (.ntds) without the .cleartext suffix",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Python311\\python.exe",
+          "TargetFilename": "C:\\Temp\\dc01.ntds",
+          "User": "ANDES\\jperez",
+          "ProcessId": 7720
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

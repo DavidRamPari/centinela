@@ -1,0 +1,124 @@
+{
+  "rule": {
+    "id": "7280c9f3-a5af-45d0-916a-bc01cb4151c9",
+    "title": "Suspicious MSExchangeMailboxReplication ASPX Write",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_susp_exchange_aspx_write.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_susp_exchange_aspx_write.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1190",
+      "T1505.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso MSExchangeMailboxReplication.exe de Exchange escribió un archivo .aspx o .asp en disco. Esto puede indicar que se explotó ProxyShell y se dejó un webshell mediante una exportación de buzón.",
+      "what_it_detects": "Eventos de creación de archivos (file_event) donde Image termina en \\MSExchangeMailboxReplication.exe y TargetFilename termina en .aspx o .asp.",
+      "why_it_matters": "En ProxyShell, el atacante abusa de la exportación de buzones (New-MailboxExportRequest) para escribir un webshell en una ruta web de IIS. Esto le da acceso inicial (T1190, explotación de aplicación expuesta) y persistencia (T1505.003, web shell) con privilegios de SYSTEM en Exchange.",
+      "triage_steps": [
+        "Revise TargetFilename: ¿está en rutas web como \\FrontEnd\\HttpProxy\\owa\\auth\\, \\ecp\\ o \\inetpub\\wwwroot\\aspnet_client\\? Si la ruta es web, trátelo como un incidente probable.",
+        "Obtenga el archivo y su hash. Los webshells creados con exportación de buzón suelen ser archivos PST con contenido ASPX incrustado; busque etiquetas <script runat=server> o eval.",
+        "En los logs de MSExchange Management y en el PowerShell de Exchange, busque New-MailboxExportRequest y New-ManagementRoleAssignment (rol Mailbox Import Export) en las 24 horas previas.",
+        "En los logs de IIS, busque solicitudes a /autodiscover/autodiscover.json que incluyan /mapi/ o /powershell/ en cs-uri-query, e identifique las IP de origen.",
+        "Busque solicitudes HTTP posteriores al nombre del archivo creado y revise qué procesos hijos generó w3wp.exe (cmd.exe, powershell.exe) en el mismo host, en una ventana de +/- 15 minutos.",
+        "Revise si hay alertas previas para el servidor Exchange, el nivel de parches y si se crearon cuentas o buzones nuevos."
+      ],
+      "false_positives": [
+        "La regla indica que no se conocen falsos positivos. Una exportación legítima rara vez genera archivos .asp o .aspx.",
+        "Un administrador que exporta buzones a una ruta con una extensión inusual, por ejemplo durante pruebas. Confirme la solicitud con el equipo de mensajería."
+      ],
+      "response_steps": [
+        "Verifique el contenido del archivo antes de actuar. Si es malicioso, aísle el servidor Exchange o bloquee su publicación externa.",
+        "Conserve el archivo, los logs de IIS y de Exchange y una imagen de memoria; luego elimine el webshell y las solicitudes de exportación (Remove-MailboxExportRequest).",
+        "Quite las asignaciones del rol Mailbox Import Export que no estén autorizadas, restablezca las credenciales comprometidas y busque otros webshells en las rutas web.",
+        "Aplique los parches acumulativos de Exchange y busque movimiento lateral o indicios de ransomware antes de volver a exponer el servicio."
+      ],
+      "severity_rationale": "Nivel alto porque este proceso no tiene un motivo legítimo para escribir páginas ASP o ASPX, y esto coincide directamente con la colocación de un webshell mediante ProxyShell."
+    },
+    "en": {
+      "summary": "The Exchange process MSExchangeMailboxReplication.exe wrote an .aspx or .asp file to disk. This may mean ProxyShell was exploited and a webshell was dropped through a mailbox export.",
+      "what_it_detects": "File creation events (file_event) where Image ends with \\MSExchangeMailboxReplication.exe and TargetFilename ends with .aspx or .asp.",
+      "why_it_matters": "In ProxyShell, attackers abuse mailbox export (New-MailboxExportRequest) to write a webshell into an IIS web path. This gives them initial access (T1190, exploiting a public-facing application) and persistence (T1505.003, web shell) with SYSTEM privileges on Exchange.",
+      "triage_steps": [
+        "Check TargetFilename: is it under a web path such as \\FrontEnd\\HttpProxy\\owa\\auth\\, \\ecp\\ or \\inetpub\\wwwroot\\aspnet_client\\? If it is web-reachable, treat this as a likely compromise.",
+        "Collect the file and its hash. Mailbox-export webshells are usually PST files with embedded ASPX; look for <script runat=server> or eval.",
+        "In MSExchange Management logs and Exchange PowerShell logs, look for New-MailboxExportRequest and New-ManagementRoleAssignment (Mailbox Import Export role) in the previous 24 hours.",
+        "In IIS logs, look for /autodiscover/autodiscover.json requests that contain /mapi/ or /powershell/ in cs-uri-query, and note the source IPs.",
+        "Look for later HTTP requests to the dropped file name, and check w3wp.exe child processes (cmd.exe, powershell.exe) on the same host within +/- 15 minutes.",
+        "Check earlier alerts for this Exchange server, its patch level, and any newly created accounts or mailboxes."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. A legitimate export rarely produces .asp or .aspx files.",
+        "An administrator exporting mailboxes to a path with an unusual extension, for example during testing. Confirm the request with the messaging team."
+      ],
+      "response_steps": [
+        "Verify the file contents before acting. If malicious, isolate the Exchange server or block its external publishing.",
+        "Preserve the file, IIS and Exchange logs, and a memory image. Then remove the webshell and the export requests (Remove-MailboxExportRequest).",
+        "Remove unauthorized Mailbox Import Export role assignments, reset compromised credentials and hunt for other webshells in web paths.",
+        "Apply Exchange cumulative updates and hunt for lateral movement or ransomware precursors before re-exposing the service."
+      ],
+      "severity_rationale": "High, because this process has no legitimate reason to write ASP or ASPX pages, and the behavior directly matches ProxyShell webshell placement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Mailbox replication service writes an ASPX webshell into the OWA auth directory",
+        "event": {
+          "EventID": 11,
+          "Computer": "EXCH-01.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\Bin\\MSExchangeMailboxReplication.exe",
+          "TargetFilename": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\FrontEnd\\HttpProxy\\owa\\auth\\zxcvb.aspx",
+          "ProcessId": 4120,
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Same process writes an .asp file into the IIS aspnet_client folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "EXCH-02.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\Bin\\MSExchangeMailboxReplication.exe",
+          "TargetFilename": "C:\\inetpub\\wwwroot\\aspnet_client\\system_web\\errorpage.asp",
+          "ProcessId": 3988,
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate mailbox export to a PST file on a file share",
+        "event": {
+          "EventID": 11,
+          "Computer": "EXCH-01.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\Bin\\MSExchangeMailboxReplication.exe",
+          "TargetFilename": "\\\\FS-01\\exports\\jperez.pst",
+          "ProcessId": 4120,
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Exchange setup process writes a legitimate ASPX page during a cumulative update",
+        "event": {
+          "EventID": 11,
+          "Computer": "EXCH-01.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\Bin\\ExSetup.exe",
+          "TargetFilename": "C:\\Program Files\\Microsoft\\Exchange Server\\V15\\FrontEnd\\HttpProxy\\owa\\auth\\logon.aspx",
+          "ProcessId": 5520,
+          "User": "ANDES\\exadmin"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

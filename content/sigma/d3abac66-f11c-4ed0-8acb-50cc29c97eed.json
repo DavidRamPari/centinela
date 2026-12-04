@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "d3abac66-f11c-4ed0-8acb-50cc29c97eed",
+    "title": "NetNTLM Downgrade Attack",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), wagga",
+    "path": "windows/builtin/security/win_security_net_ntlm_downgrade.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_net_ntlm_downgrade.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó una configuración de seguridad NTLM en la clave de registro de LSA (LmCompatibilityLevel, NtlmMinClientSec o RestrictSendingNTLMTraffic). Puede ser un intento de degradar el equipo a una autenticación NetNTLM más débil.",
+      "what_it_detects": "Evento de seguridad 4657 (valor de registro modificado) donde ObjectName contiene \\REGISTRY\\MACHINE\\SYSTEM, ControlSet y \\Control\\Lsa, y ObjectValueName es LmCompatibilityLevel, NtlmMinClientSec o RestrictSendingNTLMTraffic. Requiere auditoría de registro con SACL en esas claves.",
+      "why_it_matters": "Debilitar estos valores hace que el equipo envíe respuestas LM/NetNTLMv1 o elimina restricciones de NTLM. El atacante puede capturar respuestas mucho más fáciles de crackear o reenviar (Modify Registry, T1112; deterioro de defensas, T1685).",
+      "triage_steps": [
+        "Revise OldValue y NewValue: LmCompatibilityLevel menor a 3, NtlmMinClientSec sin flags NTLMv2/128 bits (p. ej. 0) o RestrictSendingNTLMTraffic en 0 indican degradación.",
+        "Identifique ProcessName y SubjectUserName/SubjectLogonId; reg.exe, powershell.exe o binarios desconocidos son más sospechosos que svchost.exe de GPO o agentes de gestión.",
+        "Pivote en el mismo host +/- 15 minutos sobre creación de procesos (4688/Sysmon 1) para obtener el proceso padre y la línea de comandos.",
+        "Verifique si un ticket de cambio o una actualización de GPO (gpupdate, evento 1502) explica la modificación.",
+        "Busque una reversión posterior del mismo valor, patrón típico de herramientas que degradan, capturan y restauran.",
+        "Busque autenticaciones NTLM desde este host (4624 con paquete NTLM V1/LM) y alertas previas del mismo usuario o equipo."
+      ],
+      "false_positives": [
+        "Directivas de grupo o baselines de seguridad que aplican configuraciones NTLM, especialmente endurecimiento a valores más altos.",
+        "Administradores que bajan temporalmente la configuración por compatibilidad con aplicaciones o dispositivos legacy.",
+        "Herramientas de gestión de configuración (SCCM, Intune, DSC) que imponen el estado del registro."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el cambio estaba autorizado; si no, trátelo como actividad de acceso a credenciales.",
+        "Restaure valores seguros (p. ej. LmCompatibilityLevel 5) mediante GPO y verifique que se mantengan.",
+        "Aísle el equipo si el proceso o la cuenta no tienen explicación, y recolecte memoria y artefactos de procesos.",
+        "Restablezca credenciales de cuentas que se autenticaron desde el equipo durante la ventana de degradación y busque el mismo cambio en otros hosts."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque debilitar NTLM sin justificación es un paso previo deliberado al robo de credenciales y requiere privilegios administrativos."
+    },
+    "en": {
+      "summary": "A process modified an NTLM security setting under the LSA registry key (LmCompatibilityLevel, NtlmMinClientSec or RestrictSendingNTLMTraffic). This may be an attempt to downgrade the host to weaker NetNTLM authentication.",
+      "what_it_detects": "Security event 4657 (registry value modified) where ObjectName contains \\REGISTRY\\MACHINE\\SYSTEM, ControlSet and \\Control\\Lsa, and ObjectValueName is LmCompatibilityLevel, NtlmMinClientSec or RestrictSendingNTLMTraffic. Needs registry auditing with SACLs on these keys.",
+      "why_it_matters": "Weakening these values makes the host send LM/NetNTLMv1 responses or lifts NTLM restrictions. An attacker can then capture responses that are much easier to crack or relay (Modify Registry, T1112; defense impairment, T1685).",
+      "triage_steps": [
+        "Read OldValue and NewValue: LmCompatibilityLevel below 3, NtlmMinClientSec lacking NTLMv2/128-bit flags (e.g. 0), or RestrictSendingNTLMTraffic dropping to 0 indicates a downgrade.",
+        "Identify ProcessName and SubjectUserName/SubjectLogonId; reg.exe, powershell.exe or unknown binaries are more suspicious than gpsvc-related svchost.exe or management agents.",
+        "Pivot on the same host +/- 15 minutes for process creation (4688/Sysmon 1) to get the parent process and full command line.",
+        "Check whether a change ticket or GPO update (gpupdate, Event 1502) explains the change.",
+        "Look for a later revert of the same value, a common pattern of tools that downgrade, capture and restore.",
+        "Search for NTLM authentication from this host (4624 with NTLM V1/LM package) and earlier alerts for the same user or host."
+      ],
+      "false_positives": [
+        "Group Policy or security baselines applying NTLM settings, especially hardening to higher values.",
+        "Administrators temporarily lowering settings for legacy application or device compatibility.",
+        "Configuration management tools (SCCM, Intune, DSC) enforcing registry state."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the change was authorized; if not, treat it as credential-access activity.",
+        "Restore secure values (e.g. LmCompatibilityLevel 5) via GPO and verify they persist.",
+        "Isolate the host if the modifying process or account is unexplained, and collect memory and process artifacts.",
+        "Reset credentials of accounts that authenticated from the host during the downgrade window and hunt for the same change elsewhere."
+      ],
+      "severity_rationale": "High fits because unexplained weakening of NTLM settings is a deliberate credential-theft precursor that requires administrative rights on the host."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe lowers LmCompatibilityLevel from 5 to 0 under ControlSet001",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa",
+          "ObjectValueName": "LmCompatibilityLevel",
+          "OperationType": "%%1905",
+          "OldValueType": "%%1876",
+          "OldValue": "5",
+          "NewValueType": "%%1876",
+          "NewValue": "0",
+          "ProcessName": "C:\\Windows\\System32\\reg.exe"
+        }
+      },
+      {
+        "description": "PowerShell sets RestrictSendingNTLMTraffic to 0 under the MSV1_0 subkey",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\MSV1_0",
+          "ObjectValueName": "RestrictSendingNTLMTraffic",
+          "OperationType": "%%1905",
+          "OldValue": "2",
+          "NewValue": "0",
+          "ProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Modification of a different LSA value (LimitBlankPasswordUse) not in the rule's list",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa",
+          "ObjectValueName": "LimitBlankPasswordUse",
+          "OperationType": "%%1905",
+          "OldValue": "0",
+          "NewValue": "1",
+          "ProcessName": "C:\\Windows\\System32\\svchost.exe"
+        }
+      },
+      {
+        "description": "LmCompatibilityLevel change in a user-hive path outside HKLM\\SYSTEM",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectName": "\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Policies\\Lsa",
+          "ObjectValueName": "LmCompatibilityLevel",
+          "OperationType": "%%1905",
+          "OldValue": "5",
+          "NewValue": "5",
+          "ProcessName": "C:\\Windows\\regedit.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

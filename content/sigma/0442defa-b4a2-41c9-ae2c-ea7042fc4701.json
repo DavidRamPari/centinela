@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "0442defa-b4a2-41c9-ae2c-ea7042fc4701",
+    "title": "Potential Credential Dumping Attempt Using New NetworkProvider - REG",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_new_network_provider.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_new_network_provider.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor bajo la clave NetworkProvider de un servicio que no es uno de los proveedores de red integrados de Windows. Este es el mecanismo que usa NPPSpy para registrar una DLL que recibe las contraseñas en texto claro en cada inicio de sesión.",
+      "what_it_detects": "Eventos registry_set donde TargetObject contiene \\System\\CurrentControlSet\\Services\\<servicio>\\NetworkProvider. Se excluyen WebClient, LanmanWorkstation y RDPNP, y también las escrituras hechas por poqexec.exe durante la instalación de actualizaciones.",
+      "why_it_matters": "Windows llama a la función NPLogonNotify de cada proveedor de red registrado y le pasa el usuario y la contraseña en texto claro. Una DLL maliciosa puede guardarlas o exfiltrarlas en cada inicio de sesión (T1003, OS Credential Dumping).",
+      "triage_steps": [
+        "Revise TargetObject: identifique el nombre del servicio y el valor modificado (ProviderPath, Name, Class). Anote la ruta de la DLL que aparece en Details.",
+        "Verifique la DLL de ProviderPath: firma, hash, fecha de creación y ubicación. Una DLL sin firma o ubicada en una ruta escribible por usuarios es muy sospechosa.",
+        "Identifique Image y el usuario que hizo el cambio. Las escrituras hechas con reg.exe, powershell.exe o scripts son más sospechosas que las de un instalador firmado.",
+        "Busque en el mismo host, dentro de +/- 15 minutos, cambios en HKLM\\SYSTEM\\CurrentControlSet\\Control\\NetworkProvider\\Order\\ProviderOrder y la creación de archivos DLL en System32.",
+        "Revise el árbol de procesos del Image (proceso padre y procesos hijos) y busque alertas previas del mismo host o del mismo usuario.",
+        "Confirme si existe software legítimo instalado que registre un proveedor de red, como clientes VPN, clientes NFS o WSL (P9NP)."
+      ],
+      "false_positives": [
+        "Proveedores de red legítimos que la regla no filtra, como P9NP de WSL, clientes NFS, clientes VPN o software de almacenamiento empresarial.",
+        "Instaladores o actualizaciones de software de terceros que registran su propio proveedor de red mediante GPO o SCCM."
+      ],
+      "response_steps": [
+        "Valide con el responsable del activo si el proveedor de red y su DLL corresponden a software autorizado.",
+        "Si es malicioso, aísle el endpoint y conserve la DLL y la clave de registro como evidencia antes de eliminarlas.",
+        "Quite la entrada de ProviderOrder y la clave del servicio, elimine la DLL y reinicie el equipo de forma controlada.",
+        "Restablezca las contraseñas de todos los usuarios que iniciaron sesión en el host desde el cambio y revise si hubo exfiltración."
+      ],
+      "severity_rationale": "Es medium porque la técnica permite robar credenciales en texto claro, pero algunos productos legítimos registran proveedores de red que la regla no excluye."
+    },
+    "en": {
+      "summary": "A process wrote a value under the NetworkProvider key of a service that is not one of the built-in Windows network providers. This is how NPPSpy registers a DLL that receives plaintext passwords at every logon.",
+      "what_it_detects": "registry_set events where TargetObject contains \\System\\CurrentControlSet\\Services\\<service>\\NetworkProvider. WebClient, LanmanWorkstation and RDPNP are excluded, as are writes made by poqexec.exe during update servicing.",
+      "why_it_matters": "Windows calls NPLogonNotify in every registered network provider and passes it the username and plaintext password. A malicious DLL can save or exfiltrate these credentials at each logon (T1003, OS Credential Dumping).",
+      "triage_steps": [
+        "Check TargetObject to find the service name and the value that was set (ProviderPath, Name, Class). Note the DLL path shown in Details.",
+        "Inspect the ProviderPath DLL: signature, hash, creation time and location. An unsigned DLL or one in a user-writable path is highly suspicious.",
+        "Identify the Image and the user that made the change. Writes from reg.exe, powershell.exe or scripts are more suspicious than writes from a signed installer.",
+        "On the same host within +/- 15 minutes, look for changes to HKLM\\SYSTEM\\CurrentControlSet\\Control\\NetworkProvider\\Order\\ProviderOrder and for new DLL files in System32.",
+        "Review the Image's process tree (parent and child processes) and check for earlier alerts on the same host or user.",
+        "Confirm whether any installed legitimate software registers a network provider, such as VPN clients, NFS clients or WSL (P9NP)."
+      ],
+      "false_positives": [
+        "Legitimate network providers that the rule does not filter, such as WSL P9NP, NFS clients, VPN clients or enterprise storage software.",
+        "Third-party software installs or upgrades, including GPO or SCCM deployments, that register their own network provider."
+      ],
+      "response_steps": [
+        "Check with the asset owner whether the provider and its DLL belong to authorized software.",
+        "If it is malicious, isolate the endpoint and preserve the DLL and the registry key as evidence before you remove them.",
+        "Remove the ProviderOrder entry and the service key, delete the DLL, then reboot the host in a controlled way.",
+        "Reset passwords for all users who logged on to the host since the change, and check for exfiltration."
+      ],
+      "severity_rationale": "Medium fits because the technique steals plaintext credentials, but some legitimate products register network providers that the rule does not exclude."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe registers a new NPPSpy-style network provider DLL path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\NPPSpy\\NetworkProvider\\ProviderPath",
+          "Details": "%SystemRoot%\\System32\\NPPSpy.dll"
+        }
+      },
+      {
+        "description": "PowerShell sets the Class value of a custom network provider",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\logonsvc\\NetworkProvider\\Class",
+          "Details": "DWORD (0x00000002)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Built-in LanmanWorkstation network provider value, excluded by the filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\LanmanWorkstation\\NetworkProvider\\ProviderPath",
+          "Details": "%SystemRoot%\\System32\\ntlanman.dll"
+        }
+      },
+      {
+        "description": "Windows servicing (poqexec.exe) writes a network provider value during an update",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\poqexec.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\P9NP\\NetworkProvider\\ProviderPath",
+          "Details": "%SystemRoot%\\System32\\p9np.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

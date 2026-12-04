@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "c3e5c1b1-45e9-4632-b242-27939c170239",
+    "title": "Sysmon Blocked File Shredding",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/sysmon/sysmon_file_block_shredding.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/sysmon/sysmon_file_block_shredding.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Sysmon bloqueó a un proceso que intentaba triturar (shredding) un archivo, porque violaba la política configurada (Event ID 28, FileBlockShredding). Alguien intentó sobrescribir el contenido de un archivo antes de borrarlo, lo que suele indicar destrucción de evidencia.",
+      "what_it_detects": "Cualquier evento Sysmon con ID 28. Sysmon lo registra cuando impide que un proceso sobrescriba o borre de forma segura un archivo que coincide con las reglas FileBlockShredding de su configuración, por ejemplo al usar herramientas como SDelete.",
+      "why_it_matters": "Triturar archivos impide que el análisis forense recupere datos. Los atacantes lo usan para eliminar herramientas, logs o datos preparados para exfiltrar, lo que debilita las defensas (eliminación de indicadores). El intento se bloqueó, pero es probable que el actor siga activo.",
+      "triage_steps": [
+        "Revise Image, User, ProcessId y TargetFilename. ¿El proceso es una herramienta de borrado conocida, un intérprete de scripts o un binario desconocido? ¿El objetivo era un log, un script, un archivo comprimido o una herramienta descargada?",
+        "Busque el evento de creación de proceso (Event ID 1) por ProcessGuid. Analice CommandLine, ParentImage, hashes y toda la cadena de procesos padre.",
+        "Compare el hash de Image con inteligencia de amenazas y con su allowlist. Verifique si el binario está firmado y en qué ruta del disco se encuentra.",
+        "En el mismo host, revise la actividad desde 15 minutos antes hasta 15 minutos después de la alerta: creación de archivos, conexiones de red, otros eventos 28, 23 y 26, y borrado de logs (Security 1102).",
+        "Pivote por User: busque otros inicios de sesión y alertas en otros equipos, y confirme si la cuenta debería ejecutar herramientas de limpieza.",
+        "Busque alertas anteriores en el host que el borrado podría intentar ocultar."
+      ],
+      "false_positives": [
+        "Administradores o herramientas de privacidad que usan borrado seguro de forma legítima (SDelete, utilidades de limpieza), cuando la política de Sysmon es demasiado amplia.",
+        "Tareas aprobadas de sanitización de datos, por baja de equipos o por cumplimiento normativo, que se ejecutan en hosts donde el shredding está bloqueado."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable del activo si la acción estaba autorizada. Si lo estaba, documéntela y ajuste la configuración de Sysmon.",
+        "Si no estaba autorizada, aísle el host y preserve TargetFilename, el directorio de archivo de Sysmon, el binario del proceso y la memoria.",
+        "Si sospecha compromiso de la cuenta, deshabilite o restablezca sus credenciales y busque el mismo hash o la misma línea de comandos en todo el parque de equipos.",
+        "Elimine las herramientas maliciosas y la persistencia, y restaure los archivos afectados desde un respaldo o desde el archivo de Sysmon."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el shredding es poco común en el uso normal y representa un intento deliberado de destruir evidencia, y la regla debería generar pocos falsos positivos."
+    },
+    "en": {
+      "summary": "Sysmon blocked a process from shredding a file (Event ID 28, FileBlockShredding) because it broke the configured shredding policy. Someone or something tried to overwrite file contents before deletion, which often means evidence destruction.",
+      "what_it_detects": "Any Sysmon Event ID 28. Sysmon logs it when it stops a process from overwriting or wiping a file in a way that matches the FileBlockShredding rules in its config. Typical triggers are secure-delete tools such as SDelete.",
+      "why_it_matters": "Shredding files destroys data that forensics could otherwise recover. Attackers use it to remove tools, logs or staged data and so impair defenses (indicator removal). The block stopped this attempt, but the actor is probably still active.",
+      "triage_steps": [
+        "Read Image, User, ProcessId and TargetFilename. Is the process a known wiping tool, a script host or an unknown binary? Was the target a log, a script, an archive or a dropped tool?",
+        "Find the matching process creation event (Event ID 1) by ProcessGuid. Review CommandLine, ParentImage, hashes and the full parent chain.",
+        "Check the Image hash against threat intel and your allowlist. Check whether the binary is signed and where it is stored on disk.",
+        "On the same host, review all activity from 15 minutes before to 15 minutes after the alert: file creates, network connections, other Event ID 28, 23 and 26 events, and log clearing (Security 1102).",
+        "Pivot on User: look for other logons and alerts on other hosts, and check whether the account should be running cleanup tools.",
+        "Look for earlier alerts on this host that the shredding might be trying to hide."
+      ],
+      "false_positives": [
+        "Administrators or privacy tools that use secure deletion legitimately (SDelete, disk-cleanup utilities), when the Sysmon policy is too broad.",
+        "Approved data-sanitization jobs for decommissioning or compliance that run on hosts where shredding is blocked."
+      ],
+      "response_steps": [
+        "Confirm with the user or the asset owner whether the action was authorized. Record it and tune the Sysmon config if it was.",
+        "If it was not authorized, isolate the host and preserve TargetFilename, the Sysmon archive directory, the process binary and memory.",
+        "Disable or reset the user's credentials if you suspect compromise, then hunt for the same hash or command line across the fleet.",
+        "Remove the malicious tooling and persistence, then restore any affected files from backup or the Sysmon archive."
+      ],
+      "severity_rationale": "High fits because shredding is rare in normal use and is a deliberate attempt to destroy evidence, and the rule is expected to produce few false positives."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon blocks SDelete from shredding a dropped archive in a user profile",
+        "event": {
+          "EventID": 28,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "RuleName": "-",
+          "UtcTime": "2024-05-14 13:22:41.118",
+          "ProcessGuid": "{6f1c2a3b-4d5e-6f70-8190-a1b2c3d4e5f6}",
+          "ProcessId": 6120,
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\sdelete64.exe",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\stage.7z",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000000",
+          "IsExecutable": "false"
+        }
+      },
+      {
+        "description": "PowerShell blocked from shredding a script file",
+        "event": {
+          "EventID": 28,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "UtcTime": "2024-05-14 14:05:09.502",
+          "ProcessId": 4432,
+          "User": "ANDES\\svc_backup",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\ProgramData\\tools\\run.ps1",
+          "IsExecutable": "false"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Sysmon FileDeleteDetected (Event ID 26) for a normal deletion, not a blocked shred",
+        "event": {
+          "EventID": 26,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-05-14 13:20:00.000",
+          "ProcessId": 3880,
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Downloads\\report.docx",
+          "IsExecutable": "false"
+        }
+      },
+      {
+        "description": "Sysmon FileBlockExecutable (Event ID 27), a different block type",
+        "event": {
+          "EventID": 27,
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-05-14 13:21:10.000",
+          "ProcessId": 5012,
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Downloads\\setup.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

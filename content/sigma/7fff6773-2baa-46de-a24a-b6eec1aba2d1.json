@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "7fff6773-2baa-46de-a24a-b6eec1aba2d1",
+    "title": "UAC Bypass Using NTFS Reparse Point - File",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_uac_bypass_ntfs_reparse_point.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_uac_bypass_ntfs_reparse_point.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió api-ms-win-core-kernel32-legacy-l1.DLL en la carpeta AppData\\Local\\Temp de un usuario. Esa escritura coincide con el método 36 de UACMe, una evasión de UAC que combina un punto de reanálisis NTFS (reparse point) con el secuestro de DLL de wusa.exe.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename empieza por C:\\Users\\ y termina en \\AppData\\Local\\Temp\\api-ms-win-core-kernel32-legacy-l1.DLL, la ruta donde el método 36 de UACMe prepara la DLL maliciosa.",
+      "why_it_matters": "Si la evasión de UAC funciona, el malware que corre con integridad media ejecuta código con integridad alta sin mostrar el aviso de consentimiento (T1548.002, Bypass User Account Control). Normalmente significa que el atacante ya controla la sesión y está escalando privilegios.",
+      "triage_steps": [
+        "Registre el host, el perfil de usuario que aparece en TargetFilename y el proceso que escribió el archivo (Image, ProcessId). Verifique su ruta, firma y hash.",
+        "Obtenga el hash y la firma de la DLL. Una DLL legítima de API set no se escribe en el Temp de un usuario.",
+        "En el mismo host, busque ejecuciones de wusa.exe y sus procesos hijos en +/- 15 minutos, sobre todo procesos de integridad alta que corran desde rutas inusuales.",
+        "Busque la creación de reparse points o junctions en ese mismo lapso, por ejemplo mklink /J o eventos de archivo en C:\\Windows\\System32 o en subcarpetas de Temp.",
+        "Recorra el árbol de procesos del proceso escritor hasta su padre y busque el vector inicial, como un documento, un script o una descarga.",
+        "Revise alertas previas del mismo usuario y host, y busque servicios, tareas programadas o cuentas administrativas creadas después."
+      ],
+      "false_positives": [
+        "La regla no documenta ninguno (Unknown). Puede dispararse en ejercicios de red team o pruebas de penetración autorizadas que usen UACMe; confírmelo con el calendario del ejercicio.",
+        "Laboratorios de análisis de malware o de pruebas de detección que ejecutan muestras de UACMe."
+      ],
+      "response_steps": [
+        "Confirme si es malicioso a partir del proceso escritor, el hash de la DLL y la actividad de wusa.exe. Si lo es, escale a respuesta a incidentes.",
+        "Aísle el endpoint de la red sin apagarlo para conservar la evidencia volátil.",
+        "Recolecte la DLL, el binario escritor y la memoria. Luego termine los procesos maliciosos y elimine los artefactos y la persistencia que encuentre.",
+        "Restablezca las credenciales del usuario, revise la actividad privilegiada del host y reinstale el endpoint si se confirma un compromiso con integridad alta.",
+        "Configure UAC en 'Notificar siempre' y quite los permisos de administrador local a los usuarios estándar cuando sea posible."
+      ],
+      "severity_rationale": "Corresponde a nivel alto porque esta ruta exacta es propia de una evasión de UAC conocida, casi no aparece en actividad legítima y una coincidencia apunta a una escalada de privilegios en curso."
+    },
+    "en": {
+      "summary": "A process wrote api-ms-win-core-kernel32-legacy-l1.DLL into a user's AppData\\Local\\Temp folder. This file drop matches UACMe method 36, a UAC bypass that combines an NTFS reparse point with DLL hijacking of wusa.exe.",
+      "what_it_detects": "File creation events where TargetFilename starts with C:\\Users\\ and ends with \\AppData\\Local\\Temp\\api-ms-win-core-kernel32-legacy-l1.DLL, the staging path for the planted DLL in UACMe method 36.",
+      "why_it_matters": "A successful UAC bypass lets malware running at medium integrity execute code at high integrity without a consent prompt (T1548.002, Bypass User Account Control). This usually means an attacker already controls the session and is escalating privileges.",
+      "triage_steps": [
+        "Note the host, user profile in TargetFilename, and the process (Image, ProcessId) that wrote the file; check the writer's path, signer and hash.",
+        "Get the dropped DLL's hash and signature. A genuine API set DLL would not be written to a user Temp folder.",
+        "On the same host, search for wusa.exe executions and any child processes within +/- 15 minutes, especially high-integrity processes running from unusual paths.",
+        "Look for reparse point or junction creation (for example mklink /J, or file events under C:\\Windows\\System32 or Temp subfolders) around the same time.",
+        "Walk the process tree of the writing process up to its parent, and look for the initial access vector, such as a document, script or download.",
+        "Review earlier alerts for the same user and host, plus any new services, scheduled tasks or admin accounts created afterward."
+      ],
+      "false_positives": [
+        "None documented in the rule (Unknown). Authorized red team or penetration tests that use UACMe can trigger it; confirm with the engagement schedule.",
+        "Malware analysis or detection testing labs that run UACMe samples."
+      ],
+      "response_steps": [
+        "Confirm the drop is malicious using the writer process, DLL hash and wusa.exe activity. Escalate to incident response if it is.",
+        "Isolate the endpoint from the network while keeping it running so volatile evidence is preserved.",
+        "Collect the DLL, the writer binary and memory, then kill the malicious processes and remove the artifacts and persistence you find.",
+        "Reset the user's credentials, review privileged activity from the host, and reimage the endpoint if high-integrity compromise is confirmed.",
+        "Set UAC to 'Always notify' and remove local admin rights from standard users where you can."
+      ],
+      "severity_rationale": "High fits because this exact file path is specific to a known UAC bypass and rarely appears in legitimate activity, and a match points to active privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in the user's Temp folder drops the hijack DLL into AppData\\Local\\Temp.",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd4721.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\api-ms-win-core-kernel32-legacy-l1.DLL",
+          "CreationUtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "Same DLL with a lowercase file name written by PowerShell. Sigma matching is case-insensitive, so it still matches.",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 4388,
+          "TargetFilename": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\api-ms-win-core-kernel32-legacy-l1.dll",
+          "CreationUtcTime": "2024-10-25 16:41:05.022"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate API set DLL in System32 written by TrustedInstaller. The path does not start with C:\\Users\\.",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\servicing\\TrustedInstaller.exe",
+          "ProcessId": 3012,
+          "TargetFilename": "C:\\Windows\\System32\\downlevel\\api-ms-win-core-kernel32-legacy-l1-1-0.dll",
+          "CreationUtcTime": "2024-10-25 03:15:44.100"
+        }
+      },
+      {
+        "description": "A different api-ms DLL name in a user Temp folder, unpacked by an installer. The file name suffix does not match.",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\Downloads\\setup.exe",
+          "ProcessId": 7720,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\api-ms-win-crt-runtime-l1-1-0.dll",
+          "CreationUtcTime": "2024-10-25 10:22:31.900"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

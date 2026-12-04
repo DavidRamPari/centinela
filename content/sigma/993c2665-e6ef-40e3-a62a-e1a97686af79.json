@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "993c2665-e6ef-40e3-a62a-e1a97686af79",
+    "title": "Certificate Use With No Strong Mapping",
+    "level": "medium",
+    "status": "test",
+    "author": "@br4dy5",
+    "path": "windows/builtin/system/microsoft_windows_kerberos_key_distribution_center/win_system_kdcsvc_cert_use_no_strong_mapping.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/microsoft_windows_kerberos_key_distribution_center/win_system_kdcsvc_cert_use_no_strong_mapping.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio (KDC) aceptó un certificado de usuario válido para autenticación Kerberos (PKINIT), pero no pudo asociarlo a una cuenta mediante un mapeo fuerte. Puede ser un certificado heredado o un intento de suplantación mediante certificados.",
+      "what_it_detects": "Eventos 39 o 41 (este último en Windows Server 2008/2008 R2) del proveedor Kerberos-Key-Distribution-Center en el log System. Indican que el certificado no tiene mapeo explícito, de confianza de clave ni extensión de SID.",
+      "why_it_matters": "Sin mapeo fuerte, un atacante puede pedir un certificado con un nombre falsificado (por ejemplo, el dNSHostName de un DC) y autenticarse como otra cuenta. Es la escalada de privilegios asociada a CVE-2022-26923, CVE-2022-26931 y CVE-2022-34691.",
+      "triage_steps": [
+        "Revise AccountName, Subject, Issuer, SerialNumber y Thumbprint del evento 39/41 en el DC que lo registró.",
+        "Compare AccountName con el CN del Subject; si no coinciden, o si el CN termina en '$' (cuenta de máquina), trátelo como posible suplantación.",
+        "Busque el certificado por SerialNumber en la CA emisora: plantilla, solicitante, fecha y si incluye la extensión de SID (szOID_NTDS_CA_SECURITY_EXT).",
+        "Revise cambios recientes de dNSHostName o userPrincipalName (eventos 4738/4742) y creación de cuentas de máquina (4741) por el solicitante.",
+        "Correlacione los eventos 4768 del mismo DC con un margen de +/- 15 minutos para obtener la IP de origen y la cuenta que recibió el TGT.",
+        "Busque alertas previas sobre la misma cuenta, el mismo host o la misma IP, como DCSync o uso inusual de Certify o Certipy."
+      ],
+      "false_positives": [
+        "Certificados emitidos antes de las actualizaciones de KB5014754 o por CAs sin extensión de SID, donde AccountName y el CN corresponden a la misma cuenta.",
+        "Certificados de máquina legítimos (CN terminado en '$') que coinciden con la cuenta autenticada, como los de dispositivos o smart cards inscritos por autoenrollment.",
+        "CAs de terceros o certificados de smart card sin mapeo explícito configurado."
+      ],
+      "response_steps": [
+        "Valide con el dueño de la cuenta y con el equipo de PKI si el certificado y la autenticación son esperados.",
+        "Si hay suplantación, revoque el certificado en la CA, restablezca credenciales de las cuentas afectadas y deshabilite cuentas de máquina sospechosas.",
+        "Investigue el uso del TGT obtenido: accesos al DC, replicación y cambios en grupos privilegiados.",
+        "Reemita certificados con la extensión de SID o con mapeos explícitos, corrija plantillas vulnerables y avance a Full Enforcement según KB5014754."
+      ],
+      "severity_rationale": "Media: muchos eventos provienen de certificados heredados sin mapeo fuerte, pero una discrepancia entre la cuenta y el CN puede indicar una escalada de privilegios en el dominio."
+    },
+    "en": {
+      "summary": "A domain controller (KDC) accepted a valid user certificate for Kerberos authentication (PKINIT) but could not map it to an account through a strong mapping. It may be a legacy certificate or a certificate spoofing attempt.",
+      "what_it_detects": "Event 39, or 41 on Windows Server 2008/2008 R2, from the Kerberos-Key-Distribution-Center provider in the System log. These events mean the certificate had no explicit mapping, key trust mapping or SID extension.",
+      "why_it_matters": "Without strong mapping, an attacker can request a certificate with a spoofed name, such as a DC's dNSHostName, and authenticate as another account. This is the privilege escalation behind CVE-2022-26923, CVE-2022-26931 and CVE-2022-34691.",
+      "triage_steps": [
+        "Review AccountName, Subject, Issuer, SerialNumber and Thumbprint in the event 39/41 on the reporting DC.",
+        "Compare AccountName with the Subject CN. A mismatch, or a CN ending in '$' (machine account), suggests possible spoofing.",
+        "Look up the SerialNumber on the issuing CA. Check the template, the requester, the issue date and whether the SID extension (szOID_NTDS_CA_SECURITY_EXT) is present.",
+        "Check for recent dNSHostName or userPrincipalName changes (4738/4742) and for machine accounts created by the requester (4741).",
+        "Correlate 4768 events on the same DC within +/- 15 minutes to get the source IP and the account that received the TGT.",
+        "Search for earlier alerts on the same account, host or IP, such as DCSync or unusual use of Certify or Certipy."
+      ],
+      "false_positives": [
+        "Certificates issued before the KB5014754 updates, or by CAs that do not add the SID extension, where AccountName and CN refer to the same account.",
+        "Legitimate machine certificates whose CN ends in '$' and matches the authenticating account, such as device or autoenrollment certificates.",
+        "Third-party CA or smart card certificates that have no explicit mapping configured."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and the PKI team that the certificate and the logon were expected.",
+        "If spoofing is confirmed, revoke the certificate, reset credentials for the affected accounts and disable any suspicious machine accounts.",
+        "Investigate how the resulting TGT was used, including DC access, replication and changes to privileged groups.",
+        "Reissue certificates with the SID extension or explicit mappings, fix vulnerable templates and move to Full Enforcement as described in KB5014754."
+      ],
+      "severity_rationale": "Medium: many of these events come from legacy certificates without strong mapping, but an account/CN mismatch can indicate domain privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Event 39 on a 2019 DC: the CN is the DC machine name while AccountName is a newly created machine account, a likely spoofing attempt.",
+        "event": {
+          "Provider_Name": "Microsoft-Windows-Kerberos-Key-Distribution-Center",
+          "EventID": 39,
+          "Channel": "System",
+          "Computer": "DC01.andes.example.com",
+          "AccountName": "WS-0142$",
+          "Subject": "CN=DC01.andes.example.com",
+          "Issuer": "CN=ANDES-CA, DC=andes, DC=example, DC=com",
+          "SerialNumber": "4D000000A1B2C3D4E5F60000000000A1",
+          "Thumbprint": "3F2A9C1E7B4D5A6F8E0C1B2A3D4E5F60718293A4"
+        }
+      },
+      {
+        "description": "Event 41 from a legacy Windows Server 2008 R2 DC using the short provider name, for a user certificate with no strong mapping.",
+        "event": {
+          "Provider_Name": "Kerberos-Key-Distribution-Center",
+          "EventID": 41,
+          "Channel": "System",
+          "Computer": "DC-LEGACY.andes.example.com",
+          "AccountName": "jperez",
+          "Subject": "CN=jperez",
+          "Issuer": "CN=ANDES-CA, DC=andes, DC=example, DC=com",
+          "SerialNumber": "4D0000002233445566778800000000B2",
+          "Thumbprint": "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same KDC provider, but event 40 (certificate issued before the user existed in AD) is a different ID and is out of scope for this rule.",
+        "event": {
+          "Provider_Name": "Microsoft-Windows-Kerberos-Key-Distribution-Center",
+          "EventID": 40,
+          "Channel": "System",
+          "Computer": "DC01.andes.example.com",
+          "AccountName": "mgomez",
+          "Subject": "CN=mgomez",
+          "Issuer": "CN=ANDES-CA, DC=andes, DC=example, DC=com"
+        }
+      },
+      {
+        "description": "Event ID 39 from an unrelated provider (Time-Service), which does not match the Provider_Name selection.",
+        "event": {
+          "Provider_Name": "Microsoft-Windows-Time-Service",
+          "EventID": 39,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

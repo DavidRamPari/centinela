@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "36803969-5421-41ec-b92f-8500f79c23b0",
+    "title": "Potential Persistence Via GlobalFlags",
+    "level": "high",
+    "status": "test",
+    "author": "Karneades, Jonhnathan Ribeiro, Florian Roth",
+    "path": "windows/registry/registry_set/registry_set_persistence_globalflags.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_globalflags.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.012"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor GlobalFlag en Image File Execution Options, o un valor ReportingMode o MonitorProcess en SilentProcessExit. En conjunto, estos ajustes pueden ejecutar un programa elegido, o volcar la memoria de un proceso, cada vez que el proceso objetivo termina.",
+      "what_it_detects": "Eventos de modificación del registro en los que TargetObject contiene Windows NT\\CurrentVersion\\Image File Execution Options\\...\\GlobalFlag, o Windows NT\\CurrentVersion\\SilentProcessExit\\...\\ReportingMode o \\MonitorProcess.",
+      "why_it_matters": "Corresponde a ATT&CK T1546.012 (inyección mediante Image File Execution Options). GlobalFlag 0x200 combinado con SilentProcessExit\\MonitorProcess ejecuta un programa cuando el proceso objetivo termina, y Autoruns no muestra esta persistencia. Las mismas claves también pueden hacer que Windows Error Reporting vuelque la memoria de LSASS para robar credenciales.",
+      "triage_steps": [
+        "Lea TargetObject para identificar el ejecutable objetivo, como notepad.exe o lsass.exe, y lea Details para ver el valor escrito.",
+        "Si es GlobalFlag, verifique si Details incluye 0x200 (monitoreo de salida silenciosa). Si es ReportingMode, el valor 0x2 indica un volcado local de memoria.",
+        "Revise los valores hermanos del mismo objetivo: MonitorProcess, LocalDumpFolder y DumpType. Ubique la ruta de MonitorProcess, obtenga su hash y consulte su reputación.",
+        "Revise Image y User, es decir, el proceso y la cuenta que escribieron el valor. Lo esperable es gflags.exe, Application Verifier o herramientas de TI, no reg.exe, PowerShell ni Office.",
+        "Revise los eventos de proceso del mismo host en ±15 minutos, incluida la cadena de procesos padre, cualquier hijo de WerFault.exe y el programa que lanzó MonitorProcess.",
+        "Si el objetivo es lsass.exe, busque archivos .dmp nuevos en LocalDumpFolder y uso de credenciales desde este host.",
+        "Revise alertas previas del mismo host y usuario, y busque el mismo TargetObject en el resto del entorno."
+      ],
+      "false_positives": [
+        "Desarrolladores que usan gflags.exe o Application Verifier, que configura GlobalFlag con valores como 0x100 para depurar en equipos de prueba.",
+        "Herramientas aprobadas de diagnóstico de fallos o de monitoreo que configuran SilentProcessExit para una aplicación específica."
+      ],
+      "response_steps": [
+        "Confirme el cambio con el responsable del equipo y conserve copias de las claves de registro y del binario de MonitorProcess.",
+        "Si el cambio es malicioso, aísle el endpoint y elimine los valores GlobalFlag y SilentProcessExit solo después de exportarlos.",
+        "Elimine el binario monitor y los archivos de volcado. Si se volcó LSASS, restablezca las credenciales de las cuentas que iniciaron sesión en el host.",
+        "Busque las mismas claves en otros hosts y documente como excepción las configuraciones de depuración aprobadas."
+      ],
+      "severity_rationale": "Nivel alto porque estas claves rara vez se modifican fuera de la depuración y permiten persistencia sigilosa o el volcado de credenciales de LSASS."
+    },
+    "en": {
+      "summary": "A process wrote a GlobalFlag value under Image File Execution Options, or a ReportingMode or MonitorProcess value under SilentProcessExit. Together these settings can launch a chosen program, or dump a process's memory, whenever a target process exits.",
+      "what_it_detects": "Registry set events where TargetObject contains Windows NT\\CurrentVersion\\Image File Execution Options\\...\\GlobalFlag, or Windows NT\\CurrentVersion\\SilentProcessExit\\...\\ReportingMode or \\MonitorProcess.",
+      "why_it_matters": "This is ATT&CK T1546.012 (Image File Execution Options injection). GlobalFlag 0x200 combined with SilentProcessExit\\MonitorProcess runs a program when the target exits, and Autoruns does not show this persistence. The same keys can also make Windows Error Reporting dump LSASS memory to steal credentials.",
+      "triage_steps": [
+        "Read TargetObject to find the target executable, such as notepad.exe or lsass.exe, and read Details for the value that was written.",
+        "For GlobalFlag, check whether Details includes 0x200 (silent process exit monitoring). For ReportingMode, a value of 0x2 means a local memory dump.",
+        "Check the same target for sibling values: MonitorProcess, LocalDumpFolder and DumpType. Find the MonitorProcess path, get its hash and check its reputation.",
+        "Look at Image and User, the process and account that wrote the value. Expected writers are gflags.exe, Application Verifier or IT tooling, not reg.exe, PowerShell or Office.",
+        "Check process events on the same host within ±15 minutes, including the parent process chain, any child of WerFault.exe, and the program that MonitorProcess launched.",
+        "If lsass.exe is the target, search for new .dmp files in LocalDumpFolder and look for credential use from this host.",
+        "Check earlier alerts for this host and user, and search the environment for the same TargetObject."
+      ],
+      "false_positives": [
+        "Developers using gflags.exe or Application Verifier, which sets GlobalFlag such as 0x100 for debugging on test machines.",
+        "Approved crash-diagnostics or monitoring tools that configure SilentProcessExit for a specific application."
+      ],
+      "response_steps": [
+        "Confirm the change with the system owner and keep copies of the registry keys and the MonitorProcess binary.",
+        "If the change is malicious, isolate the endpoint and delete the GlobalFlag and SilentProcessExit values only after you have exported them.",
+        "Remove the monitor binary and any dump files. If LSASS was dumped, reset the credentials of accounts that logged on to the host.",
+        "Hunt for the same keys on other hosts, and add approved debugging setups to a documented exception list."
+      ],
+      "severity_rationale": "High fits because these keys are rarely changed outside debugging and give stealthy persistence or a way to dump LSASS credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets GlobalFlag 0x200 for notepad.exe under Image File Execution Options",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\notepad.exe\\GlobalFlag",
+          "Details": "DWORD (0x00000200)"
+        }
+      },
+      {
+        "description": "PowerShell sets SilentProcessExit MonitorProcess for notepad.exe to point to a binary in a public folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\notepad.exe\\MonitorProcess",
+          "Details": "C:\\Users\\Public\\updater.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Debugger value under Image File Execution Options: no GlobalFlag in the path, so this rule does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Windows Kits\\10\\Debuggers\\x64\\gflags.exe",
+          "User": "ANDES\\devops",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\myapp.exe\\Debugger",
+          "Details": "C:\\Debuggers\\windbg.exe"
+        }
+      },
+      {
+        "description": "DumpType value under SilentProcessExit: neither ReportingMode nor MonitorProcess is in the path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\devops",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\myapp.exe\\DumpType",
+          "Details": "DWORD (0x00000002)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "9e3357ba-09d4-4fbd-a7c5-ad6386314513",
+    "title": "Change the Fax Dll",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_fax_dll_persistance.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_fax_dll_persistance.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cambió el valor ImageName de un proveedor de dispositivos de Fax de Windows a algo distinto del fxst30.dll predeterminado. Al reiniciar el servicio de Fax, podría cargarse una DLL controlada por el atacante.",
+      "what_it_detects": "Escrituras en el registro donde TargetObject contiene '\\Software\\Microsoft\\Fax\\Device Providers\\' y '\\ImageName', y Details no es '%systemroot%\\system32\\fxst30.dll'.",
+      "why_it_matters": "El servicio de Fax (fxssvc.exe) carga la DLL indicada en este valor; reemplazarla da ejecución de código como servicio, útil para persistencia o movimiento lateral remoto. Corresponde a ATT&CK T1112, Modify Registry.",
+      "triage_steps": [
+        "Revise Details: anote la nueva ruta de la DLL y si está en carpetas escribibles por usuarios (ProgramData, Temp, AppData) o en una ruta UNC.",
+        "Identifique el proceso que escribió (Image) y el usuario; reg.exe, powershell.exe o escritura remota vía svchost (RemoteRegistry) son sospechosos.",
+        "Si fue remota, ubique el host de origen con inicios de sesión 4624 de red y actividad de RemoteRegistry en el mismo momento.",
+        "Obtenga la DLL: hash, firma, fecha de compilación y reputación; verifique si existe en otros equipos.",
+        "Compruebe si el servicio de Fax se inició, reconfiguró o pasó a inicio automático en +/- 15 minutos, y si fxssvc.exe cargó la DLL.",
+        "Revise procesos hijos y conexiones de red de fxssvc.exe y alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "La regla no indica casos conocidos; software de fax legítimo o drivers de módems de terceros pueden registrar su propia DLL de proveedor.",
+        "Versiones antiguas de Windows o scripts de imagen que restauran la ruta predeterminada escrita distinto (por ejemplo, C:\\Windows expandido)."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo si se instaló software de fax; compare la DLL con un paquete conocido del fabricante.",
+        "Si es malicioso, aísle el host y detenga y deshabilite el servicio de Fax.",
+        "Restaure ImageName a %systemroot%\\system32\\fxst30.dll tras preservar la DLL y una exportación del registro como evidencia.",
+        "Busque el hash de la DLL y el mismo cambio de registro en toda la flota; restablezca credenciales usadas para acceso remoto.",
+        "Deshabilite el servicio de Fax donde no se necesite y restrinja RemoteRegistry."
+      ],
+      "severity_rationale": "Alta es adecuada porque modificar este valor es raro en uso legítimo y habilita directamente ejecución de código en contexto de servicio."
+    },
+    "en": {
+      "summary": "A process changed the ImageName value of a Windows Fax device provider to something other than the default fxst30.dll. When the Fax service restarts, it may load the attacker-controlled DLL.",
+      "what_it_detects": "Registry writes where TargetObject contains '\\Software\\Microsoft\\Fax\\Device Providers\\' and '\\ImageName', and Details is not '%systemroot%\\system32\\fxst30.dll'.",
+      "why_it_matters": "The Fax service (fxssvc.exe) loads the DLL named in this value, so replacing it gives code execution as a service, used for persistence or remote lateral movement. This maps to ATT&CK T1112, Modify Registry.",
+      "triage_steps": [
+        "Read Details: note the new DLL path, whether it is in a user-writable folder (ProgramData, Temp, AppData) or a UNC path.",
+        "Identify the writing process (Image) and user; reg.exe, powershell.exe, or a remote registry write via svchost (RemoteRegistry) is suspicious.",
+        "If written remotely, find the source host from 4624 network logons and RemoteRegistry activity at the same time.",
+        "Collect the DLL: hash, signature, compile time, and reputation; check if it exists on other hosts.",
+        "Check whether the Fax service was started, reconfigured, or set to auto start within +/- 15 minutes, and whether fxssvc.exe loaded the DLL.",
+        "Review child processes and network connections of fxssvc.exe and earlier alerts for the same host and user."
+      ],
+      "false_positives": [
+        "Rule lists none known; legitimate fax software or third-party fax modem drivers may register their own provider DLL.",
+        "Older Windows versions or imaging scripts restoring a default path written differently (e.g. expanded C:\\Windows path)."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether any fax software was installed; compare the DLL to a known vendor package.",
+        "If malicious, isolate the host and stop and disable the Fax service.",
+        "Restore ImageName to %systemroot%\\system32\\fxst30.dll after preserving the DLL and registry export as evidence.",
+        "Hunt for the DLL hash and the same registry change across the fleet; reset credentials used for remote access.",
+        "Disable the Fax service where not needed and restrict RemoteRegistry."
+      ],
+      "severity_rationale": "High fits because changing this value is rare in legitimate use and directly enables code execution in a service context."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe points the Fax device provider ImageName to a DLL in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Fax\\Device Providers\\{F10A5326-0261-4715-B367-2970427BBD99}\\ImageName",
+          "Details": "C:\\ProgramData\\Updates\\fxsvc64.dll"
+        }
+      },
+      {
+        "description": "Remote registry write sets ImageName to a UNC path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Fax\\Device Providers\\{F10A5326-0261-4715-B367-2970427BBD99}\\ImageName",
+          "Details": "\\\\198.51.100.23\\share\\fxst.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Default value restored by Windows setup; excluded by the filter (case-insensitive match)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Fax\\Device Providers\\{F10A5326-0261-4715-B367-2970427BBD99}\\ImageName",
+          "Details": "%SystemRoot%\\system32\\fxst30.dll"
+        }
+      },
+      {
+        "description": "Write to a different value under the Fax provider key, not ImageName",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Fax\\Device Providers\\{F10A5326-0261-4715-B367-2970427BBD99}\\FriendlyName",
+          "Details": "Windows Telephony Service Provider for Modems"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

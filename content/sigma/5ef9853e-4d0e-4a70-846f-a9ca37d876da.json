@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "5ef9853e-4d0e-4a70-846f-a9ca37d876da",
+    "title": "Potential Credential Dumping Activity Via LSASS",
+    "level": "medium",
+    "status": "test",
+    "author": "Samir Bousseaden, Michael Haag",
+    "path": "windows/process_access/proc_access_win_lsass_memdump.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_memdump.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que no se ejecuta como SYSTEM abrió lsass.exe con una máscara de acceso que permite leer su memoria, y el call trace pasa por APIs de depuración o de memoria de Windows. Así se comportan herramientas de volcado de credenciales como Mimikatz, NanoDump, ProcDump o la función de volcado del Administrador de tareas.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) donde TargetImage termina en \\lsass.exe, GrantedAccess contiene 0x1038, 0x1438, 0x143a o 0x1fffff, y CallTrace incluye dbgcore.dll, dbghelp.dll, kernel32.dll, kernelbase.dll o ntdll.dll. Se excluyen los SourceUser que contienen AUTHORI/AUTORI (cuentas NT AUTHORITY), el propio Sysmon y las llamadas del escáner THOR.",
+      "why_it_matters": "LSASS guarda hashes de contraseñas, tickets Kerberos y a veces credenciales en texto claro. Volcar su memoria (ATT&CK T1003.001, LSASS Memory) permite al atacante reutilizar credenciales para moverse lateralmente y escalar privilegios en el dominio.",
+      "triage_steps": [
+        "Revise SourceImage, SourceUser y GrantedAccess. Considere sospechosos los binarios sin firma, las rutas escribibles por el usuario (Downloads, Temp, ProgramData) y las herramientas renombradas.",
+        "Lea el CallTrace: los frames en dbghelp.dll o dbgcore.dll apuntan a MiniDumpWriteDump; los frames UNKNOWN sugieren código inyectado o cargado de forma reflectiva.",
+        "Busque el evento de creación del proceso con el SourceProcessGUID para obtener su CommandLine, proceso padre, hash y firmante, p. ej. procdump -ma lsass o rundll32 comsvcs.dll MiniDump.",
+        "En el mismo host, +/- 15 minutos, busque archivos .dmp nuevos, archivos comprimidos, transferencias salientes y servicios o tareas programadas nuevos.",
+        "Verifique si SourceUser es un administrador autorizado y si existe un ticket de cambio o caso de soporte que justifique el volcado.",
+        "Revise si las cuentas activas en este host iniciaron sesión en otros sistemas después del evento, y si hay alertas previas del host o del usuario."
+      ],
+      "false_positives": [
+        "Administradores o soporte del fabricante que generan un volcado de LSASS con el Administrador de tareas o ProcDump para diagnosticar fallas.",
+        "Desarrolladores que depuran en equipos de prueba con WinDbg, Visual Studio u otros depuradores similares.",
+        "Agentes de seguridad, respaldo o escaneo de vulnerabilidades que se ejecutan con una cuenta de servicio nominal en lugar de SYSTEM."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable del activo si el acceso estaba autorizado y documentado.",
+        "Si no estaba autorizado, aísle el host desde el EDR y preserve el archivo de volcado, el binario de origen y la evidencia volátil.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el host, restablezca krbtgt dos veces si se expusieron credenciales de administrador de dominio y revoque las sesiones activas.",
+        "Elimine la herramienta y cualquier persistencia, y busque el mismo hash y la misma línea de comandos en todo el parque.",
+        "Considere habilitar la protección LSA (RunAsPPL) y Credential Guard antes de volver a poner el host en servicio."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque las herramientas de depuración y administración autorizadas pueden activarla, pero un positivo confirmado implica una posible exposición de credenciales del dominio y debe escalarse de inmediato."
+    },
+    "en": {
+      "summary": "A non-SYSTEM process opened lsass.exe with an access mask that allows reading its memory, and the call trace passes through Windows debugging or memory APIs. This is how credential dumping tools such as Mimikatz, NanoDump, ProcDump or the Task Manager dump feature behave.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where TargetImage ends in \\lsass.exe, GrantedAccess contains 0x1038, 0x1438, 0x143a or 0x1fffff, and CallTrace includes dbgcore.dll, dbghelp.dll, kernel32.dll, kernelbase.dll or ntdll.dll. SourceUser values containing AUTHORI/AUTORI (NT AUTHORITY accounts), Sysmon itself and THOR scanner calls are excluded.",
+      "why_it_matters": "LSASS holds password hashes, Kerberos tickets and sometimes cleartext credentials. Dumping its memory (ATT&CK T1003.001, LSASS Memory) lets an attacker reuse credentials to move laterally and escalate privileges across the domain.",
+      "triage_steps": [
+        "Review SourceImage, SourceUser and GrantedAccess. Treat unsigned binaries, user-writable paths (Downloads, Temp, ProgramData) and renamed tools as suspicious.",
+        "Read CallTrace: frames in dbghelp.dll or dbgcore.dll point to MiniDumpWriteDump; UNKNOWN frames suggest injected or reflectively loaded code.",
+        "Find the process creation event for SourceProcessGUID to get its CommandLine, parent process, hash and signer, e.g. procdump -ma lsass or rundll32 comsvcs.dll MiniDump.",
+        "On the same host within +/- 15 minutes, look for new .dmp files, archives, outbound transfers, and new services or scheduled tasks.",
+        "Check whether SourceUser is an approved administrator and whether there is a change ticket or support case for a dump.",
+        "Check for logons by accounts that were active on this host to other systems after the event, and for earlier alerts on the host or user."
+      ],
+      "false_positives": [
+        "Administrators or vendor support creating an LSASS dump with Task Manager or ProcDump for crash troubleshooting.",
+        "Developers debugging on test machines with WinDbg, Visual Studio or similar debuggers.",
+        "Security, backup or vulnerability scanning agents that run under a named service account instead of SYSTEM."
+      ],
+      "response_steps": [
+        "Confirm with the user or asset owner whether the access was authorized and documented.",
+        "If not authorized, isolate the host through EDR and preserve the dump file, the source binary and volatile evidence.",
+        "Reset passwords for accounts that logged on to the host, reset the krbtgt password twice if domain admin credentials were exposed, and revoke active sessions.",
+        "Remove the tool and any persistence, then hunt for the same hash and command line across the fleet.",
+        "Consider enabling LSA protection (RunAsPPL) and Credential Guard before returning the host to service."
+      ],
+      "severity_rationale": "Medium fits because approved debugging and admin tools can trigger it, but a confirmed hit means domain credentials may be exposed and should be escalated right away."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ProcDump run by a domain user from Downloads opens LSASS with full access through dbghelp.dll",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Users\\jperez\\Downloads\\procdump64.exe",
+          "SourceProcessId": 6120,
+          "SourceUser": "ANDES\\jperez",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\SYSTEM32\\dbghelp.dll+1b4a2|C:\\Users\\jperez\\Downloads\\procdump64.exe+6e2a1"
+        }
+      },
+      {
+        "description": "Renamed binary in ProgramData reads LSASS memory with 0x1438 through dbgcore.dll",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS02.andes.example.com",
+          "SourceImage": "C:\\ProgramData\\svc\\update.exe",
+          "SourceProcessId": 4488,
+          "SourceUser": "ANDES\\adm-mrojas",
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "TargetProcessId": 668,
+          "GrantedAccess": "0x1438",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9f8a4|C:\\Windows\\System32\\KERNELBASE.dll+71c4e|C:\\Windows\\SYSTEM32\\dbgcore.dll+6a1f|C:\\ProgramData\\svc\\update.exe+1a3c"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Defender running as NT AUTHORITY\\SYSTEM opens LSASS; the system user filter excludes it",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\MsMpEng.exe",
+          "SourceProcessId": 3020,
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\mpengine.dll+4f2a1"
+        }
+      },
+      {
+        "description": "Process opens LSASS only with limited query access 0x1010, which is not in the monitored masks",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Program Files\\ExampleCorp\\Agent\\monitor.exe",
+          "SourceProcessId": 5232,
+          "SourceUser": "ANDES\\svc-monitor",
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1010",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Program Files\\ExampleCorp\\Agent\\monitor.exe+3b10"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

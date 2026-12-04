@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "17d619c1-e020-4347-957e-1d1207455c93",
+    "title": "Active Directory Replication from Non Machine Account - DcSync Indicator",
+    "level": "medium",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g",
+    "path": "windows/builtin/security/win_security_ad_replication_non_machine_account.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_ad_replication_non_machine_account.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta que no es de equipo solicitó derechos de replicación de Active Directory (DS-Replication-Get-Changes y similares) en un controlador de dominio. Esto puede indicar un ataque DCSync para extraer hashes de credenciales del dominio.",
+      "what_it_detects": "Eventos 4662 cuyo campo Properties contiene GUID de derechos de replicación de directorio, cuando SubjectUserName no termina en '$', no empieza con 'NT AUT' ni 'MSOL_' y SubjectDomainName no es 'Window Manager'.",
+      "why_it_matters": "Con DCSync (ATT&CK T1003.006) un atacante se hace pasar por un controlador de dominio y obtiene hashes de cualquier cuenta, incluida krbtgt, lo que permite comprometer todo el dominio.",
+      "triage_steps": [
+        "Identifique SubjectUserName, SubjectDomainName y SubjectLogonId del evento 4662 y qué GUID de Properties aparecen, sobre todo 1131f6ad (Get-Changes-All).",
+        "Verifique si la cuenta está documentada como cuenta de sincronización, backup o herramienta de identidad con permisos de replicación aprobados.",
+        "Correlacione el SubjectLogonId con el evento 4624 en el mismo DC para obtener la IP y el host de origen del inicio de sesión.",
+        "Confirme si la IP de origen pertenece a un controlador de dominio o servidor autorizado; una estación de trabajo es altamente sospechosa.",
+        "En el host de origen, revise procesos y líneas de comando +/- 15 minutos (mimikatz, secretsdump, DSInternals, PowerShell inusual).",
+        "Revise alertas previas de la misma cuenta y cambios recientes en la ACL del dominio (evento 5136) que otorgaran derechos de replicación."
+      ],
+      "false_positives": [
+        "Azure AD Connect/Entra Connect con una cuenta de conector personalizada que no usa el prefijo MSOL_.",
+        "Herramientas legítimas de sincronización de identidad, auditoría o backup de AD que usan cuentas de servicio con permisos de replicación.",
+        "Administradores ejecutando herramientas de evaluación de seguridad autorizadas en una ventana de cambios aprobada."
+      ],
+      "response_steps": [
+        "Valide con el dueño de la cuenta y el equipo de identidad si la actividad estaba autorizada antes de actuar.",
+        "Si no está autorizada, deshabilite la cuenta, aísle el host de origen y retire los derechos de replicación de la ACL del dominio.",
+        "Asuma compromiso de credenciales: restablezca la contraseña de krbtgt dos veces y las de cuentas privilegiadas.",
+        "Investigue el acceso inicial y el movimiento lateral; documente y excluya cuentas legítimas confirmadas en el filtro de la regla."
+      ],
+      "severity_rationale": "Nivel medio porque existen cuentas de servicio legítimas con permisos de replicación, aunque un caso confirmado implica compromiso total del dominio y debe escalarse de inmediato."
+    },
+    "en": {
+      "summary": "A non-machine account exercised Active Directory replication rights (DS-Replication-Get-Changes and related) against a domain controller. This may indicate a DCSync attack to pull domain credential hashes.",
+      "what_it_detects": "Event 4662 where Properties contains directory replication right GUIDs and SubjectUserName does not end with '$', does not start with 'NT AUT' or 'MSOL_', and SubjectDomainName is not 'Window Manager'.",
+      "why_it_matters": "DCSync (ATT&CK T1003.006) lets an attacker impersonate a domain controller and retrieve hashes for any account, including krbtgt, enabling full domain compromise.",
+      "triage_steps": [
+        "Note SubjectUserName, SubjectDomainName, SubjectLogonId and which Properties GUIDs appear, especially 1131f6ad (Get-Changes-All).",
+        "Check whether the account is a documented sync, backup or identity tool account with approved replication rights.",
+        "Correlate SubjectLogonId with event 4624 on the same DC to find the source IP and workstation.",
+        "Confirm whether the source IP is a domain controller or authorized server; a workstation is highly suspicious.",
+        "On the source host, review processes and command lines +/- 15 minutes (mimikatz, secretsdump, DSInternals, unusual PowerShell).",
+        "Review earlier alerts for the account and recent domain ACL changes (event 5136) granting replication rights."
+      ],
+      "false_positives": [
+        "Azure AD Connect/Entra Connect using a custom connector account without the MSOL_ prefix.",
+        "Legitimate identity sync, AD auditing or backup tools running under service accounts with replication rights.",
+        "Administrators running authorized security assessment tools during an approved change window."
+      ],
+      "response_steps": [
+        "Validate with the account owner and identity team whether the activity was authorized before acting.",
+        "If unauthorized, disable the account, isolate the source host and remove replication rights from the domain ACL.",
+        "Assume credential compromise: reset krbtgt twice and reset privileged account passwords.",
+        "Investigate initial access and lateral movement; document confirmed legitimate accounts as rule exclusions."
+      ],
+      "severity_rationale": "Medium because legitimate service accounts may hold replication rights, but a confirmed case means full domain compromise and warrants immediate escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "User account ANDES\\jperez requests DS-Replication-Get-Changes-All on the domain root (DCSync).",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectServer": "DS",
+          "ObjectType": "%{19195a5b-6da0-11d0-afd3-00c04fd930c9}",
+          "ObjectName": "%{6a1b2c3d-1111-2222-3333-444455556666}",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      },
+      {
+        "description": "Service account svc_backup requests DS-Replication-Get-Changes.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-02.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x51F0C2",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Domain controller machine account replicating normally; excluded by the '$' filter.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "DC-02$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x8812AB",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      },
+      {
+        "description": "Entra Connect connector account MSOL_ replicating; excluded by optional filter.",
+        "event": {
+          "EventID": 4662,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "MSOL_a1b2c3d4e5f6",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x7712CD",
+          "ObjectServer": "DS",
+          "AccessMask": "0x100",
+          "Properties": "%%7688 {1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} {19195a5b-6da0-11d0-afd3-00c04fd930c9}"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

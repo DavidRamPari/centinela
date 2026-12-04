@@ -1,0 +1,115 @@
+{
+  "rule": {
+    "id": "a6976974-ea6f-4e97-818e-ea08625c52cb",
+    "title": "Potential RipZip Attack on Startup Folder",
+    "level": "high",
+    "status": "test",
+    "author": "Greg (rule)",
+    "path": "windows/file/file_event/file_event_win_ripzip_attack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_ripzip_attack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "explorer.exe escribió un archivo en una carpeta Startup cuya ruta contiene '.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}'. Este patrón coincide con la técnica RipZip, en la que extraer un ZIP manipulado deja un acceso directo que se ejecuta al iniciar sesión.",
+      "what_it_detects": "Eventos de creación de archivos donde Image termina en \\explorer.exe y TargetFilename contiene '\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' y '.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}'. Ese CLSID de acceso directo a carpeta sirve para ocultar un .lnk dentro de Startup.",
+      "why_it_matters": "Todo lo que está en la carpeta Startup se ejecuta cuando el usuario inicia sesión. Un acceso directo plantado ahí que apunte a un backdoor le da al atacante persistencia y ejecución de código mediante Boot or Logon Autostart Execution (T1547), con solo extraer un ZIP.",
+      "triage_steps": [
+        "Registre TargetFilename, el usuario y el host. Identifique si es la carpeta Startup del usuario o la de ProgramData, común a todos los usuarios.",
+        "Lea el destino y los argumentos del acceso directo plantado, por ejemplo con un parser forense o revisando una copia. No lo abra ni lo ejecute.",
+        "Ubique el ZIP que extrajo el usuario: revise eventos de archivo de explorer.exe en el mismo host +/- 15 minutos, en Downloads, Temp y la caché de adjuntos de Outlook.",
+        "Rastree el origen del archivo comprimido: logs del gateway de correo, descargas del navegador y streams Zone.Identifier del mismo usuario.",
+        "Ubique el ejecutable al que apunta el acceso directo, verifique su hash y su firma, y busque procesos o conexiones de red que haya generado.",
+        "Busque el mismo patrón de TargetFilename o el mismo hash del ZIP en otros hosts y revise alertas previas de este usuario y host."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. Se esperan casi ninguno: el software legítimo normalmente no crea carpetas .lnk con sufijo CLSID en Startup.",
+        "Ejercicios de red team o investigaciones de seguridad que reproducen la técnica RipZip."
+      ],
+      "response_steps": [
+        "Confirme que el acceso directo es malicioso revisando su destino y el origen del archivo comprimido. Luego aísle el host si el ejecutable de destino se ejecutó o hizo conexiones de red.",
+        "Recolecte el acceso directo, el ZIP y el payload para análisis. Después elimine la entrada de Startup y el payload.",
+        "Bloquee los hashes del archivo comprimido y del payload, el remitente y las URLs de descarga, y retire los correos coincidentes de otros buzones.",
+        "Restablezca las credenciales del usuario si el payload se ejecutó y vigile el host por si la persistencia reaparece en el siguiente inicio de sesión."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque este patrón de ruta casi nunca aparece de forma legítima y muestra directamente persistencia que lleva a ejecución de código al iniciar sesión."
+    },
+    "en": {
+      "summary": "explorer.exe wrote a file into a Startup folder whose path contains '.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}'. This pattern matches the RipZip technique, where extracting a crafted ZIP plants a shortcut that runs at logon.",
+      "what_it_detects": "File creation events where Image ends with \\explorer.exe and TargetFilename contains both '\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' and '.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}', which is the folder-shortcut CLSID used to hide a .lnk inside Startup.",
+      "why_it_matters": "Anything in the Startup folder runs when the user logs on. A shortcut planted there that points to a backdoor gives the attacker persistence and code execution through Boot or Logon Autostart Execution (T1547), all from one ZIP extraction.",
+      "triage_steps": [
+        "Record TargetFilename, the user and the host. Note whether this is the per-user Startup folder or the ProgramData Startup folder for all users.",
+        "Read the planted shortcut's target and arguments, for example with a forensic parser or by inspecting a copy. Do not open or run it.",
+        "Find the ZIP the user extracted: look at file events from explorer.exe on the same host within +/- 15 minutes, in Downloads, Temp and Outlook attachment cache folders.",
+        "Trace where the archive came from: email gateway logs, browser downloads and Zone.Identifier streams for the same user.",
+        "Find the executable the shortcut points to, check its hash and signature, and look for process creation or network connections from it.",
+        "Search other hosts for the same TargetFilename pattern or ZIP hash, and check earlier alerts for this user and host."
+      ],
+      "false_positives": [
+        "The rule lists none. Expect almost none: legitimate software does not normally put CLSID-suffixed .lnk folders in Startup.",
+        "Red team exercises or security research that reproduce the RipZip technique."
+      ],
+      "response_steps": [
+        "Confirm the shortcut is malicious by checking its target and the archive's origin. Then isolate the host if the target executable ran or made network connections.",
+        "Collect the shortcut, the ZIP and the payload for analysis, then remove the Startup entry and the payload.",
+        "Block the archive and payload hashes, sender and download URLs, and pull matching emails from other mailboxes.",
+        "Reset the user's credentials if the payload ran, and watch the host for persistence coming back after the next logon."
+      ],
+      "severity_rationale": "High fits because this path pattern hardly ever occurs legitimately and it directly shows persistence that leads to code execution at logon."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Explorer extracts a crafted ZIP and drops a CLSID-suffixed shortcut folder into the user's Startup folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 4312,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\invoice.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}\\invoice.lnk",
+          "CreationUtcTime": "2024-03-12 09:41:07.215"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "User manually places a normal shortcut in Startup via Explorer, so there is no CLSID suffix",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 4312,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\OneNote.lnk",
+          "CreationUtcTime": "2024-03-12 10:02:44.101"
+        }
+      },
+      {
+        "description": "Same CLSID-suffixed path written by 7-Zip rather than explorer.exe, so the Image condition does not match",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Program Files\\7-Zip\\7zFM.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\mrojas\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\report.lnk.{0AFACED1-E828-11D1-9187-B532F1E9575D}\\report.lnk",
+          "CreationUtcTime": "2024-03-12 11:15:30.882"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

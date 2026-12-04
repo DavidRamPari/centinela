@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "472159c5-31b9-4f56-b794-b766faa8b0a7",
+    "title": "Suspicious LSASS Access Via MalSecLogon",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden (original elastic rule), Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/process_access/proc_access_win_lsass_seclogon_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_seclogon_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso svchost.exe abrió un handle a lsass.exe con acceso 0x14c0 desde una pila de llamadas que pasa por seclogon.dll. Esto coincide con la técnica MalSecLogon, que abusa del servicio Secondary Logon para obtener un handle filtrado de LSASS y extraer credenciales.",
+      "what_it_detects": "Eventos de acceso a procesos (Sysmon Event ID 10) en los que SourceImage termina en \\svchost.exe, TargetImage termina en \\lsass.exe, GrantedAccess es exactamente 0x14c0 (DUP_HANDLE, CREATE_PROCESS, QUERY_INFORMATION, QUERY_LIMITED_INFORMATION) y CallTrace contiene seclogon.dll.",
+      "why_it_matters": "MalSecLogon hace que el servicio Secondary Logon abra LSASS en nombre del atacante. Luego el atacante duplica o hereda ese handle y vuelca la memoria de LSASS. Corresponde a OS Credential Dumping: LSASS Memory (T1003.001) y puede exponer contraseñas, hashes NTLM y tickets Kerberos.",
+      "triage_steps": [
+        "Confirme que SourceProcessId corresponde al svchost.exe que aloja el servicio seclogon y verifique que CallTrace realmente pase por seclogon.dll.",
+        "En el mismo host, ±15 minutos, busque procesos creados con padres inusuales como lsass.exe o el svchost de seclogon. Esto indicaría PPID spoofing vía CreateProcessWithLogonW/WithTokenW.",
+        "Busque eventos 4624 con tipo de inicio de sesión 9 (NewCredentials) o 2 generados por seclogon a la hora de la alerta. Identifique al usuario y al proceso solicitante.",
+        "Busque archivos .dmp nuevos u otros archivos inusuales (Sysmon Event ID 11), además de otros procesos que abran lsass.exe en la misma ventana de tiempo.",
+        "Revise si el servicio seclogon se inició o se reconfiguró hace poco (eventos de System 7036/7040).",
+        "Revise alertas previas del mismo host y usuario, en especial ejecución de binarios sin firma, descarga de herramientas u otras detecciones de acceso a credenciales."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos. El uso legítimo de seclogon (runas) normalmente no abre LSASS con 0x14c0.",
+        "Algunos productos EDR o de seguridad que prueban el comportamiento de seclogon podrían activarla. Confírmelo con el responsable del producto antes de cerrar la alerta."
+      ],
+      "response_steps": [
+        "Trate la alerta como un probable robo de credenciales: aísle el host de la red cuando haya confirmado la actividad.",
+        "Recolecte un paquete de triage: árbol de procesos, memoria de los procesos sospechosos, archivos de volcado y registros de eventos relevantes.",
+        "Restablezca las credenciales de todas las cuentas con sesión en el host, primero las privilegiadas y de servicio. Si se expusieron administradores de dominio, evalúe un doble restablecimiento de krbtgt.",
+        "Elimine las herramientas maliciosas, busque mecanismos de persistencia y busque los mismos indicadores en otros endpoints.",
+        "Habilite la protección LSA (RunAsPPL) o Credential Guard y deshabilite seclogon donde no se necesite."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este patrón de acceso exacto prácticamente no tiene origen legítimo y apunta directamente a un intento de volcar credenciales de LSASS."
+    },
+    "en": {
+      "summary": "An svchost.exe process opened a handle to lsass.exe with access 0x14c0 from a call stack through seclogon.dll. This matches the MalSecLogon technique, where the Secondary Logon service is abused to obtain a leaked LSASS handle for credential dumping.",
+      "what_it_detects": "Process access events (Sysmon Event ID 10) where SourceImage ends with \\svchost.exe, TargetImage ends with \\lsass.exe, GrantedAccess is exactly 0x14c0 (DUP_HANDLE, CREATE_PROCESS, QUERY_INFORMATION, QUERY_LIMITED_INFORMATION) and CallTrace contains seclogon.dll.",
+      "why_it_matters": "MalSecLogon makes the Secondary Logon service open LSASS for the attacker, who duplicates or inherits that handle and dumps LSASS memory. This is OS Credential Dumping: LSASS Memory (T1003.001) and can expose passwords, NTLM hashes and Kerberos tickets.",
+      "triage_steps": [
+        "Confirm the SourceProcessId belongs to the svchost.exe that hosts the seclogon service and check that the CallTrace really passes through seclogon.dll.",
+        "On the same host, ±15 minutes, look for process creations with unusual parents such as lsass.exe or the seclogon svchost; these suggest PPID spoofing via CreateProcessWithLogonW/WithTokenW.",
+        "Look for 4624 logons with logon type 9 (NewCredentials) or 2 that seclogon created at the alert time, and identify the requesting user and process.",
+        "Look for new .dmp files or other unusual files (Sysmon Event ID 11) and other processes opening lsass.exe in the same window.",
+        "Check whether the seclogon service was recently started or reconfigured (System events 7036/7040).",
+        "Review earlier alerts for this host and user, especially execution of unsigned binaries, tooling downloads or other credential access detections."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; legitimate seclogon use (runas) normally does not open LSASS with 0x14c0.",
+        "Some EDR or security products testing seclogon behavior may trigger it; confirm with the product owner before closing."
+      ],
+      "response_steps": [
+        "Treat the alert as likely credential theft: isolate the host from the network once the activity is confirmed.",
+        "Collect a triage package: process tree, memory of suspicious processes, any dump files and relevant event logs.",
+        "Reset credentials of every account logged on to the host, prioritizing privileged and service accounts, and consider a double reset of krbtgt if domain admins were exposed.",
+        "Remove the malicious tooling, look for persistence, and hunt for the same indicators on other endpoints.",
+        "Enable LSA protection (RunAsPPL) or Credential Guard, and disable seclogon where it is not needed."
+      ],
+      "severity_rationale": "High fits because this exact access pattern has essentially no benign source and points directly to an attempt to dump LSASS credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "The seclogon svchost opens LSASS with 0x14c0 through seclogon.dll (MalSecLogon handle leak).",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 1288,
+          "SourceImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x14c0",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d1e4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|c:\\windows\\system32\\seclogon.dll+1f3a|C:\\Windows\\System32\\RPCRT4.dll+76953|C:\\Windows\\System32\\RPCRT4.dll+5a4f8",
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The seclogon svchost queries LSASS with limited access 0x1000 only; GrantedAccess does not match.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 1288,
+          "SourceImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d1e4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|c:\\windows\\system32\\seclogon.dll+1f3a|C:\\Windows\\System32\\RPCRT4.dll+76953",
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "An svchost opens LSASS with 0x14c0, but the call stack does not go through seclogon.dll.",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "SourceProcessId": 964,
+          "SourceImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetProcessId": 684,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x14c0",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d1e4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|c:\\windows\\system32\\appinfo.dll+8b21|C:\\Windows\\System32\\RPCRT4.dll+76953",
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

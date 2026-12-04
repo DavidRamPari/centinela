@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "9e099d99-44c2-42b6-a6d8-54c3545cab29",
+    "title": "HackTool - Mimikatz Kirbi File Creation",
+    "level": "critical",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), David ANDRE",
+    "path": "windows/file/file_event/file_event_win_hktl_mimikatz_files.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_hktl_mimikatz_files.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un equipo Windows creó un archivo con extensión .kirbi (un ticket Kerberos exportado) o mimilsa.log (el log por defecto de MemSSP de Mimikatz). Cualquiera de los dos indica con alta probabilidad que Mimikatz o una herramienta similar se ejecutó y está robando credenciales.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename termina en '.kirbi', el formato con el que Mimikatz y herramientas similares exportan tickets Kerberos, o en 'mimilsa.log', donde el proveedor de seguridad MemSSP inyectado en memoria registra en texto claro las credenciales de los inicios de sesión.",
+      "why_it_matters": "Con los tickets Kerberos robados se puede hacer pass-the-ticket y moverse lateralmente, y MemSSP registra en texto claro la contraseña de cada inicio de sesión posterior. Es acceso a credenciales mediante robo o falsificación de tickets Kerberos (T1558).",
+      "triage_steps": [
+        "Revise TargetFilename: la ruta completa y la extensión. Indique si es un ticket .kirbi o mimilsa.log, que suele estar en C:\\Windows\\System32.",
+        "Identifique el proceso que escribió el archivo (Image, ProcessId, User) y revise su CommandLine, hash, firmante y ParentImage.",
+        "Busque eventos de creación de procesos en el mismo host en +/- 15 minutos con sekurlsa, kerberos::list /export, misc::memssp, rubeus o acceso a LSASS.",
+        "Si hay un archivo .kirbi, determine a qué cuentas y servicios pertenecen los tickets; el nombre del archivo suele incluir el principal y el SPN.",
+        "Si es mimilsa.log, considere expuestas en texto claro las contraseñas de todos los usuarios que iniciaron sesión después de su creación. Liste esos inicios de sesión.",
+        "Pivote por el mismo usuario y la IP de origen para ver inicios de sesión en otros equipos, y revise alertas previas de la misma entidad.",
+        "Antes de escalar, confirme si se trata de un ejercicio autorizado de red team o pentest."
+      ],
+      "false_positives": [
+        "Pentests o ejercicios de red team autorizados que usan Mimikatz o Rubeus (el campo falsepositives de la regla indica 'Unlikely')",
+        "Equipos de laboratorio o capacitación donde el personal practica ataques Kerberos"
+      ],
+      "response_steps": [
+        "Confirme que la actividad no está autorizada. Luego aísle el host con el EDR y conserve como evidencia la memoria y los archivos creados.",
+        "Restablezca las contraseñas de las cuentas afectadas. Si se exportó un ticket de krbtgt, restablezca krbtgt dos veces.",
+        "Para MemSSP, elimine el SSP inyectado reiniciando el equipo y revise el valor Security Packages en HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa por si dejó persistencia.",
+        "Busque en toda la flota los mismos nombres de archivo y hashes. Si se confirma el compromiso, reinstale el equipo."
+      ],
+      "severity_rationale": "El nivel crítico corresponde porque el software legítimo casi nunca crea estos archivos, y su presencia significa que ya se robaron credenciales o se están recolectando."
+    },
+    "en": {
+      "summary": "A Windows host wrote a file ending in .kirbi (an exported Kerberos ticket) or mimilsa.log (the default log of Mimikatz's MemSSP). Either one strongly suggests that Mimikatz or a similar tool ran and is stealing credentials.",
+      "what_it_detects": "File creation events where TargetFilename ends with '.kirbi', the format Mimikatz and similar tools use to export Kerberos tickets, or 'mimilsa.log', where the in-memory MemSSP security support provider logs captured plaintext logon credentials.",
+      "why_it_matters": "Stolen Kerberos tickets can be reused for pass-the-ticket and lateral movement, and MemSSP logs every later logon password in cleartext. This is credential access through Steal or Forge Kerberos Tickets (T1558).",
+      "triage_steps": [
+        "Read TargetFilename, the full path and the extension. Note whether it is a .kirbi ticket or mimilsa.log, which is usually in C:\\Windows\\System32.",
+        "Find the process that wrote the file (Image, ProcessId, User) and review its CommandLine, hash, signer and ParentImage.",
+        "Look at process creation events on the same host within +/- 15 minutes for sekurlsa, kerberos::list /export, misc::memssp, rubeus or LSASS access.",
+        "If a .kirbi file exists, work out which accounts and services the tickets belong to; the file names usually contain the principal and SPN.",
+        "For mimilsa.log, assume every user who logged on after the file was created has exposed a plaintext password. List those logons.",
+        "Pivot on the same user and the source IP for logons to other hosts, and check earlier alerts for the same entity.",
+        "Check whether this was an authorized red team or penetration test exercise before you escalate."
+      ],
+      "false_positives": [
+        "Authorized penetration tests or red team exercises that use Mimikatz or Rubeus (the rule's falsepositives field lists 'Unlikely')",
+        "Security trainings or lab hosts where staff practice Kerberos attacks"
+      ],
+      "response_steps": [
+        "Confirm the activity is unauthorized, then isolate the host with EDR and keep memory and the created files as evidence.",
+        "Reset passwords for the affected accounts. If a krbtgt ticket was exported, reset krbtgt twice.",
+        "For MemSSP, remove the injected SSP by rebooting and check the Security Packages registry value under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa for persistence.",
+        "Hunt for the same file names and hashes across the fleet. Re-image the host if the compromise is confirmed."
+      ],
+      "severity_rationale": "Critical fits because legitimate software almost never creates these files, and their presence means credentials have already been stolen or are being collected."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Mimikatz exports a Kerberos ticket to a .kirbi file in a user's temp folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\m64.exe",
+          "ProcessId": 4312,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\[0;3e7]-2-0-40e10000-WS-0142$@krbtgt-ANDES.EXAMPLE.COM.kirbi",
+          "UtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "MemSSP writes captured credentials to mimilsa.log through LSASS",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "Image": "C:\\Windows\\system32\\lsass.exe",
+          "ProcessId": 672,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetFilename": "C:\\Windows\\System32\\mimilsa.log",
+          "UtcTime": "2024-10-25 14:10:47.102"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Ordinary file whose name contains 'kirbi' but ends in .txt",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\notepad.exe",
+          "ProcessId": 5120,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\kirbi_notes.txt",
+          "UtcTime": "2024-10-25 15:00:02.300"
+        }
+      },
+      {
+        "description": "Normal LSA log file that does not end in mimilsa.log",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "Image": "C:\\Windows\\system32\\lsass.exe",
+          "ProcessId": 672,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetFilename": "C:\\Windows\\debug\\lsp.log",
+          "UtcTime": "2024-10-25 15:05:11.000"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}
