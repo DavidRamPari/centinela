@@ -12,6 +12,7 @@ COPY packages/shared/package.json packages/shared/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/loggen/package.json packages/loggen/
+COPY packages/collector/package.json packages/collector/
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.base.json vitest.shared.ts ./
 # src/lib/attack.ts imports the ATT&CK names from data/ (bundled as a lazy chunk).

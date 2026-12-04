@@ -18,10 +18,13 @@ flowchart LR
     A[Linux auth.log]
     B[nginx / Apache access logs]
     C[Windows event log JSON]
+    E[Syslog: firewalls, servers]
   end
   A --> I
   B --> I
   C --> I
+  E --> CO[Syslog collector, its own process: TLS, TCP, UDP, disk spool]
+  CO --> I
   I[Ingest: POST /api/ingest or CLI] --> P[Parsers to NormalizedEvent]
   P --> S[(events)]
   P --> D[Sigma matchers]
@@ -57,7 +60,7 @@ centinela/
       src/
         config.ts  logger.ts  app.ts  index.ts
         pipeline/              interfaces and orchestrator (S0, finalized in S4)
-        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13)
+        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13), syslog/, fortigate/ (S16)
         ingest/                HTTP router and CLI (S1)
         detection/             loader, compiler, matcher, correlation, alerts (S2)
         db/                    migration runner, events-write (S1), queries and alert sink (S4)
@@ -69,6 +72,7 @@ centinela/
       src/
         app/  pages/  features/<area>/  components/ui/  api/  i18n/  mocks/
     loggen/                    seeded demo data generator with ground truth (S1, S5)
+    collector/                 syslog collector: listeners, framing, disk spool, forwarder (S16)
   scripts/                     cloud-session-start.sh, demo helpers
   tools/content-pack/          Python tool using the Claude Message Batches API
 ```
@@ -104,8 +108,13 @@ export interface Parser {
 }
 
 export interface EventStore {
-  insertMany(events: NormalizedEvent[], meta?: { streamId: string | null }): Promise<void>;
+  /** Resolves with the events the database refuses for what they are, if any (below). */
+  insertMany(
+    events: NormalizedEvent[],
+    meta?: { streamId: string | null },
+  ): Promise<readonly RefusedEvent[] | void>;
 }
+export interface RefusedEvent { id: string; error: unknown }
 
 /** Delivery streams (§8.1): provenance of every event, counters per stream. */
 export interface StreamRegistry {
@@ -189,7 +198,9 @@ export interface Pipeline {
 }
 ```
 
-Orchestrator order per batch (up to 1,000 lines): parse each line → reject an event whose own host a scoped token may not send for (`host not allowed for this token`) → reject timestamps that are not dates, lie before year 1 or lie too far in the future → assign UUIDv7 ids and `ingestedAt` → `EventStore.insertMany` with the stream of the call → hand the events to the reorder buffer → for what the buffer releases, in order: `Detector.process` → `AlertSink.upsert` → `AlertPublisher.publish` (§6.2). At the end of a call with `ack=evaluated`, everything up to the call's newest event is released; `Detector.flush` runs at the newest time evaluated. Ingest calls, the idle release, `drain`, `checkpoint` and `restore` share one queue and run one at a time.
+Orchestrator order per batch (up to 1,000 lines): parse each line → reject an event whose own host a scoped token may not send for (`host not allowed for this token`) → reject timestamps that are not dates, lie before year 1 or lie too far in the future → assign UUIDv7 ids and `ingestedAt` → `EventStore.insertMany` with the stream of the call → reject the lines of the events the database refuses (below) → hand the stored events to the reorder buffer → for what the buffer releases, in order: `Detector.process` → `AlertSink.upsert` → `AlertPublisher.publish` (§6.2). At the end of a call with `ack=evaluated`, everything up to the call's newest event is released; `Detector.flush` runs at the newest time evaluated. Ingest calls, the idle release, `drain`, `checkpoint` and `restore` share one queue and run one at a time.
+
+An event the database can never store does not fail its batch (S16-R09). `EventStore.insertMany` writes a batch with one multi-row insert. When PostgreSQL refuses the data itself (SQLSTATE class 22, 23 or 54, the classes of the next paragraph), the store writes the batch again in one transaction: each group behind a savepoint, a refused group rolled back and stored as two halves, groups of eight or fewer one event at a time, until the events PostgreSQL refuses on their own are known. It returns those and commits the rest. The orchestrator rejects their lines with `refused by the database: <class> (SQLSTATE <code>)`, where the class is PostgreSQL's name for it (`data exception`, `integrity constraint violation`, `program limit exceeded`) and never its message, which can quote the value; `onEventWriteError` hears the error itself (the server logs it, with the index or constraint that refused). A refused event is counted once, in `IngestSummary.rejected` and in the stream's `rejected`, is not stored, and so never reaches the reorder buffer, the detector, a checkpoint or a restart. Any other failure (a lost connection, a deadlock, a full disk, an error Centinela does not know) rolls the transaction back and fails the call, as before: nothing of that batch is stored, and the shipper sends it again. The search costs about two inserts for each halving around a refused event: 23 for one among 1,000 and never more than 1,255 for a batch, which all 1,000 refused reach and one refused event in every eight nearly does, so the work grows with the refused events and not with their square (`test/db/events-write.test.ts`). The transaction's client is listened to while it is held: a connection lost during the search fails the call like any other failure, where an `error` event nobody listened for ended the server (`withTransaction`, S16-R12).
 
 A failed `AlertSink.upsert` does not fail the call (S11, closing S12-R08). Its events are stored and the detector has counted them, so nothing would raise those alerts again: the orchestrator holds the candidates and writes them, in order and before any newer one, with the next write: the next batch, the end of the next call, the idle release, `drain` or `checkpoint`. Held candidates are tried again before every newer write, and on their own at most once per queued task. When PostgreSQL refuses the data itself (SQLSTATE class 22, data exception; 23, integrity constraint violation; or 54, program limit exceeded, such as a value too large for an index), the candidates are written one at a time and the ones it refuses are dropped and reported, so one bad alert cannot block every later one; any other failure (a dropped connection, a deadlock, a read-only standby during a failover, a lock timeout) holds them. At most 10,000 candidates are held; past that the oldest are dropped and reported. `onAlertWriteError` hears every failure (the server logs it). No checkpoint is saved while candidates are held: after a restart the last checkpoint is still before their events, which are evaluated again. `drain()` rejects with `AlertWriteError` while candidates are still held, so a command-line run fails instead of ending without its alerts. Publishing written alerts to the live view never throws into this: a publisher error is reported through `onBackgroundError`, so it cannot pass for a failed write and have the alerts written twice.
 
@@ -207,6 +218,34 @@ Wiring: `packages/server/src/pipeline/index.ts` (S0) exports `createPipeline(ove
 
 The ingest router and CLI (S1) and every test call `createPipeline()`, so S1 and S2 only change the files they own; S4 changes the defaults in `pipeline/index.ts`. A session that needs a contract change (a field, a method) makes the smallest change in `pipeline/types.ts` or `packages/shared` and lists it in its summary.
 
+### 2.4 Syslog collector (S16)
+
+`packages/collector` runs as its own process, on the Centinela machine or closer to the senders. It is the only part of Centinela that listens to the network for logs: it receives syslog, keeps it on disk until the server has stored it, and sends it to `POST /api/ingest` like any shipper, with its own token (§9).
+
+- Listeners (`listeners.ts`): TLS (RFC 5425), plain TCP and UDP (RFC 5426), each with the networks allowed to send to it. Plain TCP and UDP exist only when the configuration lists them, and a UDP listener cannot allow every address. A TLS listener with a client CA accepts only a certificate that CA signed and that is its sender's own (below). Frames are read by `framing.ts`: octet-counted or ended by LF (RFC 6587), both in one connection.
+- Senders: an address is matched to the most specific `senders[].match`, which gives the source type (`syslog` or `fortigate`), the product of a `syslog` sender, the host recorded for messages that name none, the hosts its messages may name, the names of its certificate, and the time zone of timestamps without an offset. Each sender is one stream on the server (§8.1).
+- Hosts (S16-R08): all senders share the collector's token, so its scope cannot keep them apart. Each sender has `hosts`, exact names or prefixes ending in `*`, at most 32; without the key, only its own `host`; any name must be written as `['*']`. The collector writes the list into every envelope and the server's parsers reject a message that names a host outside it (§4.5). A sender controls only the text of its message, which is one JSON string of the envelope: it cannot add or change a key.
+- Certificates (`certificates.ts`, S16-R08): a sender's `certificate_names` say which client certificates are its own. A certificate carries a name when the name equals one of its subject alternative names of type DNS, without regard to ASCII case, or of type IP for an address, or its subject's common name when it has no DNS name there (RFC 6125); a wildcard in a certificate stands for nothing. The comparison is OpenSSL's (`X509Certificate.checkHost` and `checkIP`); the collector never parses a certificate's text. On a listener with a client CA a connection is kept only when its verified certificate carries one of its sender's names; a sender that states none is refused there, and `['*']` takes any certificate of the CA. A sender that states names is refused on every listener where it can show no certificate: plain TCP, UDP, TLS without a client CA.
+- Checks, in order: the address is in the listener's networks, a sender matches it, the sender's certificate names allow this listener and, after the handshake, this certificate, the connection limits hold, each frame ends within its deadline, each message starts with a priority (`<0>` to `<191>`), the address is within its rate. What fails is dropped and counted, never forwarded; a refused certificate is also logged with its fingerprint, at most once a minute per sender.
+- Envelope: each message becomes one NDJSON object, `{message, product?, transport, peer, received, hosts}` (§4.5).
+- Spool (`spool.ts`): per sender, append-only segment files and a cursor. A batch is committed when the server answers `200` to `ack=stored`, so delivery is at least once: a crash between that answer and the commit sends the batch again. Past `spool.max_bytes` the oldest segment is deleted and its unsent messages are counted.
+- Forwarder (`forwarder.ts`): one loop per sender, gzip NDJSON. `429` and `503` are waited out with `Retry-After`; network errors and other `5xx` are retried with a backoff from one to thirty seconds; `400`, `401`, `403`, `413` and `415` keep the batch and try again every minute, so fixing the configuration loses nothing. The status decides: a `200` commits the batch even when the connection breaks before its summary arrives (S16-R05). Messages the server rejects in a `200` (a host outside the sender's list or the token's, a line it cannot read, an event the database refuses) are counted in `rejectedByServer`, logged with the server's reasons and not sent again.
+- Configuration: one YAML file validated with zod before anything listens (`collector.example.yml` explains every key, `collector.compose.yml` is the one `docker compose --profile collector` uses). The token comes from `COLLECTOR_TOKEN` or the file `server.token_file` names, never from the YAML.
+
+The keys of one entry of `senders`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | required | Lower-case letters, digits and `-`, at most 32; names the sender in logs and its folder in the spool |
+| `match` | required | One address or a network; the most specific sender that contains an address takes it |
+| `source` | required | `syslog` or `fortigate` |
+| `product` | none | The Sigma product of a `syslog` sender (`linux`); not for `fortigate` |
+| `host` | required | The request's host, and so the stream's; the host of a message that names none |
+| `hosts` | `[host]` | The hosts its messages may name: exact names or prefixes ending in `*`, without regard to ASCII case, never a regex; at most 32 of at most 256 characters. `['*']` allows any name the token allows |
+| `certificate_names` | none | The names its client certificate may carry, at most 16: DNS names, common names of letters, digits, `.`, `_` and `-`, or addresses without a zone. With it, the sender is accepted only on a listener with `client_ca_file`. `['*']` takes any certificate of that CA |
+| `timezone` | `UTC` | IANA zone for timestamps without an offset |
+| `messages_per_second` | `limits.messages_per_second` | The rate of each address of this sender |
+
 ## 3. Data model (`packages/shared`)
 
 All types are inferred from zod schemas so the server validates and the web client parses with the same definitions.
@@ -214,7 +253,8 @@ All types are inferred from zod schemas so the server validates and the web clie
 ### 3.1 NormalizedEvent
 
 ```ts
-export type SourceType = 'linux_auth' | 'nginx_access' | 'apache_access' | 'sysmon' | 'windows_event';
+export type SourceType = 'linux_auth' | 'nginx_access' | 'apache_access' | 'sysmon' | 'windows_event'
+  | 'syslog' | 'fortigate';  // the last two came with S16
 export type EventCategory = 'authentication' | 'iam' | 'session' | 'process' | 'web' | 'network' | 'file'
   | 'configuration' | 'registry' | 'driver' | 'library' | 'other';  // ECS values; the last four came with S13
 export type Outcome = 'success' | 'failure' | 'unknown';
@@ -231,7 +271,7 @@ export interface NormalizedEvent {
   category: EventCategory;
   action: string;             // see §4 tables, e.g. 'ssh_login', 'http_request', 'process_start'
   outcome: Outcome;
-  user?: string;
+  user?: string;              // at most 512 characters, so its index can hold it (S16-R01)
   srcIp?: string;             // IPv4 or IPv6, normalized (no brackets, no zone)
   srcPort?: number;
   message: string;            // raw line as received, truncated to 8,192 characters
@@ -244,11 +284,14 @@ export interface NormalizedEvent {
 | Key family | Examples | Present for |
 | --- | --- | --- |
 | ECS-style (always) | `event.action`, `event.outcome`, `event.category`, `host.name`, `process.name`, `process.pid`, `user.name`, `source.ip`, `source.port` | every source (when known) |
-| Linux specifics | `ssh.method`, `ssh.invalid_user`, `sudo.command`, `sudo.target_user`, `sudo.tty`, `sudo.pwd`, `group.name`, `user.target.name`, `session.service` | `linux_auth` |
+| Linux specifics | `ssh.method`, `ssh.invalid_user`, `sudo.command`, `sudo.target_user`, `sudo.tty`, `sudo.pwd`, `group.name`, `user.target.name`, `session.service` | `linux_auth`; `syslog` from a `linux` sender |
 | Sigma webserver | `c-ip`, `cs-username`, `cs-method`, `cs-uri-stem`, `cs-uri-query`, `cs-version`, `sc-status`, `sc-bytes`, `cs-referer`, `cs-user-agent` | `nginx_access`, `apache_access` |
 | ECS web | `http.request.method`, `url.path`, `url.query`, `url.original`, `http.response.status_code`, `http.response.body.bytes`, `http.request.referrer`, `user_agent.original`, `http.version` | web sources |
 | Sigma Windows | `Image`, `CommandLine`, `OriginalFileName`, `ParentImage`, `ParentCommandLine`, `User`, `IntegrityLevel`, `Hashes`, `TargetObject`, `TargetFilename`, `QueryName`, `ScriptBlockText`, ...; the Security log's own (`TargetUserName`, `LogonType`, `IpAddress`, `SubjectUserName`, `NewProcessName`, `ServiceName`, `TaskName`, ...); `EventID`, `Provider_Name`, `Channel`, `Computer` from the envelope | `sysmon`, `windows_event` |
 | ECS Windows | `event.code`, `event.provider`, `winlog.channel` (the envelope), `user.domain`, `user.id`, `user.target.*`, `group.*`, `process.*`, `dll.*`, `registry.path`, `dns.question.name`, `file.*`, `destination.*` | `sysmon`, `windows_event` |
+| ECS syslog | `log.syslog.priority`, `log.syslog.facility.code`, `log.syslog.facility.name`, `log.syslog.severity.code`, `log.syslog.severity.name`, `log.syslog.version`, `log.syslog.hostname`, `log.syslog.appname`, `log.syslog.procid`, `log.syslog.msgid`, `log.syslog.structured_data` | `syslog`, `fortigate` |
+| Collector | `syslog.product`, `syslog.transport` (`udp`, `tcp`, `tls`, `mtls`), `syslog.peer` (the sender's address) | `syslog`, `fortigate` received by the collector |
+| FortiGate | every pair under FortiOS's name (`type`, `subtype`, `logid`, `action`, `cfgpath`, `srcip`, `dstport`, `user`, `msg`, ...); `observer.*`, `destination.ip`, `destination.port`, `network.transport` | `fortigate` |
 
 SigmaHQ rules use Sigma field names or keyword lists (matched against `message`). Centinela's own rules use the ECS-style keys.
 
@@ -320,7 +363,7 @@ The SigmaHQ commit is the one recorded in `rules/sigma/README.md`.
 
 ## 4. Log sources and parsers
 
-Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access` and `apache_access`, a log line; `object` for `sysmon`, `windows_event` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9).
+Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access` and `apache_access`, a log line; `object` for `sysmon`, `windows_event` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9). `syslog` and `fortigate` are `object` too, so the collector's envelope reaches them whole; a line of plain text still reaches them as text (§4.5).
 
 Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 
@@ -336,6 +379,8 @@ Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 | `windows_event`, PowerShell | event 4104 first `{product: windows, category: ps_script}`; then `{product: windows, service: powershell}` |
 | `windows_event`, any other channel | `{product: windows, service: <the channel's Sigma service>}`, or `{product: windows}` for a channel the taxonomy does not name or an event that names neither provider nor channel |
 | `sysmon` | as `windows_event` for Sysmon; an event from another provider `{product: windows}`; an event that names neither provider nor channel is taken for Sysmon |
+| `syslog` | `{product: <configured for the sender>, service: <program>}`; for `linux`, then `{product: linux, service: auth}` for the `auth` and `authpriv` facilities and `{product: linux, service: syslog}` for the others (§4.5); without a product, `{service: <program>}` |
+| `fortigate` | `{product: fortigate, service: <type>}` for `traffic`, `event` and `utm`; `{product: fortigate}` for anything else (§4.6) |
 
 ### 4.1 Linux auth.log
 
@@ -498,6 +543,43 @@ PowerShell: event 4104 (a script block) is `powershell_script_block` (category p
 Fields (`fields.ts`): `EventData` keys become fields as Windows names them, with their spaces removed (`New Value` → `NewValue`, as SigmaHQ's rules write them); the children of the element under `UserData` (Winlogbeat's `user_data`, without `xml_name`) are added the same way. Keys that are not field names (`^[A-Za-z][A-Za-z0-9_]{0,127}$` once spaces are removed: dotted shipper keys, `@timestamp`, `#attributes`, `__proto__`) stay out, at most 256 per event, the first value of a name winning. From the envelope: `EventID` and `Provider_Name` always (they win over data of that name), `Computer` and `Channel` when the data has none (event 104 names the log it cleared in its own `Channel`), and `event.code`, `event.provider` and `winlog.channel`, from which `db/logsources.ts` rebuilds the logsources of a stored event, with Sysmon's `EventType`. An event stored before S13 has no `event.code` and keeps the logsources S5 gave it. Time is `UtcTime`, else `SystemTime`, `TimeCreated`, `@timestamp` or `winlog.time_created`, read as UTC; `host` is the computer, else the ingest context's. ECS-style keys are added next to the Sigma ones (§3.1).
 
 The SigmaHQ regression samples are not JSON lines: each file is pretty-printed JSON, and 11 of the 441 files hold several objects back to back, so they are read with a streaming JSON decoder. A sample file is named `<rule id>.json` and sits in `rules/sigma/regression/windows/<rule folder>/<rule file name without .yml>/`; `info.yml` lists the rule under `rule_metadata` and the expected matches in `match_count`. Each sample is sent through the `windows_event` parser and must route to its rule and match (§13, `docs/rules-report.md`).
+
+### 4.5 Syslog (S16)
+
+`packages/server/src/parsers/syslog/`. A line is either the collector's envelope (it starts with `{`) or a syslog message as text, from a file, `npm run ingest` or a shipper (`envelope.ts`):
+
+```json
+{"message":"<86>Oct 21 14:03:12 bastion-01 sshd[1234]: Failed password for root from 203.0.113.45 port 50122 ssh2","product":"linux","transport":"tls","peer":"10.20.0.7","received":"2026-10-21T19:03:12.481Z","hosts":["bastion-01"]}
+```
+
+`product` must match `^[a-z][a-z0-9_-]{0,31}$`, `transport` is `udp`, `tcp`, `tls` or `mtls`, `peer` is an address and `received` a timestamp with its offset. `hosts` holds 1 to 32 patterns of at most 256 characters, each a host name (letters, digits, `.`, `_`, `-`, and `:` for an IPv6 address) or the start of one followed by `*`. Other keys are ignored. An envelope that fails these checks is rejected (`invalid syslog envelope`).
+
+`hosts` is the list of hosts the sender's messages may name (§2.4, S16-R08). When a message names a host, in its header here or in `devname` for FortiGate (§4.6), and no pattern matches it, the message is rejected with `host not allowed for this sender`: it is never stored under another name. Patterns are compared like a token's hosts (§9): an exact name or a prefix, without regard to ASCII case, as text. A message that names no host takes the request's host, which is not checked against the list: the collector chose it. A line that is not an envelope, and an envelope without `hosts` (a shipper's own, an older collector's), are held to the token's scope alone, which is checked after this in every case. The envelope is read once: a message that is itself the JSON text of an envelope stays the text of an event.
+
+Headers (`header.ts`): `<PRI>` (0 to 191; beyond it the line is rejected), then RFC 5424 (`VERSION TIMESTAMP HOSTNAME APP-NAME PROCID MSGID STRUCTURED-DATA MSG`, with `-` for a missing part, the structured data kept as written, a BOM before the message removed, and a MSGID longer than 32 characters cut there, between two characters, S16-R11) or RFC 3164 (`Mmm dd hh:mm:ss HOSTNAME TAG[PID]: MSG`, also with the RFC 3339 timestamp rsyslog writes in the same place, and without HOSTNAME when a tag follows the timestamp). A line without `<PRI>` is read with the RFC 3164 shapes, as a file line. A header Centinela does not know (a device's own format) leaves the whole text as the message. Timestamps without a year or an offset follow §4.1, with the receive time from the envelope, else `IngestContext.receivedAt`; a header without a timestamp gives the receive time, and a timestamp that is not a date rejects the line.
+
+The event's `host` is the header's HOSTNAME, or the request's when the header names none; a HOSTNAME its sender may not name rejects the message and is never replaced (above); `process.name` and `process.pid` come from the tag, or from APP-NAME and PROCID. For the product `linux` the message is classified like an auth.log line (§4.1), so an SSH brute force sent over syslog gives the same events, logsources and alerts as the same lines read from the file (`test/e2e/collector.test.ts`); for any other product, or none, `action` is `other`. The program maps to the service SigmaHQ uses (`sshd-session` → `sshd`, `CRON` → `cron`, `freshclam` → `clamav`, `guacd` → `guacamole`), and for `linux` the facility decides between `auth` (4 and 10, what `/var/log/auth.log` holds) and `syslog`; a file line has no facility, so an auth message the classifier recognizes counts as `auth`. `message` is the syslog message as received, so keyword rules search it. `db/logsources.ts` rebuilds the logsources from `syslog.product`, `process.name`, `log.syslog.facility.code` and `action`.
+
+### 4.6 FortiGate (S16)
+
+`packages/server/src/parsers/fortigate/`: FortiOS's syslog in its default format, `<189>date=2026-10-21 time=14:03:12 devname="fw-01" devid="FGT60F..." eventtime=1792609392123456789 tz="-0500" logid="0000000013" type="traffic" subtype="forward" ...`, also behind an RFC 5424 or RFC 3164 header a relay adds, as text or in the collector's envelope (§4.5). The `csv` and `cef` formats are rejected with a reason that says to use the default one. FortiGate is the firewall the plan names when no pilot has chosen a device, as none had when S16 ran (`docs/decisions/S16.md`).
+
+Pairs (`pairs.ts`): quoted values, with `\"` and `\\` escaped, or unquoted ones up to the next space, read in one pass. Keys outside `^[A-Za-z][A-Za-z0-9_-]{0,63}$` are skipped, the first value of a key wins, and at most 256 pairs are read. Every pair is a field under its FortiOS name, which is what SigmaHQ's FortiGate rules test (`action`, `cfgpath`).
+
+Time: `eventtime` (epoch seconds, milliseconds, microseconds or nanoseconds, by its number of digits; ignored outside 2000 to 2100), else `date` and `time` with `tz` (`-0500`), else the wall time in `IngestContext.timezone`, else the header's, else the receive time. Host: `devname`, else the header's, else the request's; a `devname` or header host outside the `hosts` of the envelope rejects the message (§4.5).
+
+| Log | action | category | outcome |
+| --- | --- | --- | --- |
+| `type=traffic` | `firewall_traffic` | network | `success` for accept, close, timeout, client-rst, server-rst and start; `failure` for deny, block and drop; `unknown` otherwise |
+| `type=event`, logid 32001 or 32002 (administrator login) | `admin_login` | authentication | from `status` |
+| `type=event`, logid 32003 | `admin_logout` | session | success |
+| `type=event`, `action=ssl-login-fail` | `vpn_login` | authentication | failure |
+| `type=event`, `action=tunnel-up` or `tunnel-down` | `vpn_tunnel_up`, `vpn_tunnel_down` | session | success |
+| `type=event` with `cfgpath` (logid 44546 and 44547) | `config_change` | configuration | success |
+| any other `event` | `firewall_event` | other | unknown |
+| `type=utm` | `utm_<subtype>` | network | unknown |
+
+`user` is `user` (for traffic, also `unauthuser`); `source.ip` is `srcip`, `remip` for VPN logs, or the address in `ui` (`https(203.0.113.9)`). `destination.ip`, `destination.port`, `network.transport` (from `proto`) and `observer.vendor`, `observer.product`, `observer.name` and `observer.serial_number` are added. Logsources are `{product: fortigate, service: <type>}`, the shape SigmaHQ's seven FortiGate rules use (`service: event`). Traffic logs do not get `{category: firewall}`: SigmaHQ's generic firewall rules name their fields `src_ip` and `dst_port`, and mapping field names per source is S25's.
 
 ## 5. Sigma engine (`packages/server/src/detection`)
 
@@ -682,7 +764,7 @@ With several machines sending at the same moment, batches interleave, and three 
 3. When no ingest call has arrived for `REORDER_IDLE_MS`, everything buffered is released. The wall clock decides when to stop waiting; it never enters the evaluation of a rule. The time is counted from the end of the last call, and a call that is still running when it passes starts the wait again.
 4. The buffer holds at most `REORDER_MAX_EVENTS`; when it is full the oldest events are released early.
 5. An event that arrives with an order key before the last released one is *late*. It is evaluated on arrival, before the events its batch releases, and counted (`ingest_streams.late`, `IngestSummary.late`, `Pipeline.stats().late`). Correlations treat it as §6 says.
-6. An event whose `ts` is more than `MAX_FUTURE_SKEW_SECONDS` ahead of `receivedAt` is rejected (`timestamp too far in the future`), and one whose `ts` is not a date, or lies before year 1, is rejected (`invalid timestamp`). PostgreSQL has no year 0: stored, such a line would fail the insert of its whole batch.
+6. An event whose `ts` is more than `MAX_FUTURE_SKEW_SECONDS` ahead of `receivedAt` is rejected (`timestamp too far in the future`), and one whose `ts` is not a date, or lies before year 1, is rejected (`invalid timestamp`). PostgreSQL has no year 0 and would refuse the event (§2.3).
 
 **Guarantee.** If no event of a run is late and none is released early by rule 4, the alerts are those of the reference run: the same rules, dedup keys, first and last seen times, counts and linked events. Late and early events are counted, so a run can always be told to be exact or not. `test/pipeline/live-order.test.ts` checks it on the demo data, small and full, cut into batches of one to five seconds per stream and delivered in seeded shuffles.
 
@@ -878,6 +960,8 @@ Since S6 every endpoint except `GET /api/health`, `POST /api/ingest` (bearer tok
 7. The body: at most 5 MB once decoded. A gzip body is inflated as it is read and the limit applies to what it inflates to, so a small body that inflates past it is refused with `413` after at most 5 MB of output; the rest of the request is read off the connection and discarded without being inflated.
 8. The pipeline, with the token's id as the stream's `tokenId` (§8.1). A parsed event that names its own host (a syslog header, Sysmon's `Computer`) outside the token's hosts is rejected with `host not allowed for this token` and counted in the answer and in the stream's `rejected`: the scope covers what the events say, not only what the request says.
 
+A rejected line is never stored, is counted in `rejected`, and the first 20 are listed with their line number and one of the server's fixed reasons, never text from the line. Besides a parser's own reason (`not a syslog line`, `invalid JSON`, ...): `host not allowed for this sender` (a message through the collector names a host outside its sender's `hosts`, §4.5), `host not allowed for this token`, `invalid timestamp`, `timestamp too far in the future` (§6.2), and `refused by the database: <class> (SQLSTATE <code>)` for an event PostgreSQL refuses for what it is (§2.3). A request with rejected lines still answers `200` and stores the others, so a shipper does not send it again. A `5xx` because a batch could not be stored means nothing of that batch was stored, and the shipper sends the request again. A batch is 1,000 lines: the collector never puts more in one request, so for it such a request stored nothing. A request of more lines whose later batch fails has its earlier batches stored, and sending it again stores those a second time, as before S16 (events are not deduplicated). One failure comes after the store: when the stream's counters cannot be written at the end of a call, the request answers `5xx` with its events stored, and sending it again stores them a second time (S16-R15, open).
+
 NDJSON lines are read by what the source's parser takes (`Parser.input`, §4):
 
 | JSON value | `line` source | `object` source |
@@ -888,7 +972,7 @@ NDJSON lines are read by what the source's parser takes (`Parser.input`, §4):
 
 So an event a shipper wraps with a `message` key (Winlogbeat does) still reaches an `object` parser whole (this closed S5-09). Reading the shapes shippers give to Windows events is the Windows parser's job (§4.4).
 
-A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at most the four source types and 100 host entries, hosts lower-cased and repeats dropped. The audit entry `token.create` records the scope. The dashboard's form offers both.
+A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each source type at most once and at most 100 host entries, hosts lower-cased and repeats dropped. The audit entry `token.create` records the scope. The dashboard's form offers both.
 
 ## 10. Realtime
 
@@ -905,10 +989,12 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at mos
 
 ## 12. Security design
 
-- Trust boundaries: log sources → ingest endpoint (authenticated by token); browser → API (session cookie plus CSRF header, S6); repository → rules (trusted).
+- Trust boundaries: log sources → ingest endpoint (authenticated by token); network senders → syslog collector (S16: each listener's allowed networks; TLS, with client certificates to authenticate senders; plain TCP and UDP only where configured); browser → API (session cookie plus CSRF header, S6); repository → rules (trusted).
 - Attacker-controlled data: every log line and every field derived from it. Rendered as text only, stored with parameterized queries, matched with linear-time regexes, never executed.
-- Limits: 5 MB per ingest request once decoded (gzip included), 8,192 characters per message, 1,000 lines per batch, rate limits per token on ingest and per client address on `/api/auth/*` and on ingest requests without a valid token, at most `INGEST_MAX_PENDING` ingest requests in progress (`503` past it), sign-in lockout, bounded SSE clients, 100,000 events waiting in the reorder buffer, 1,000 streams per token, 10,000 alerts held after a failed write.
+- Limits: 5 MB per ingest request once decoded (gzip included), 8,192 characters per message and per field, 512 per user name (an index entry holds at most 2,704 bytes), 1,000 lines per batch, rate limits per token on ingest and per client address on `/api/auth/*` and on ingest requests without a valid token, at most `INGEST_MAX_PENDING` ingest requests in progress (`503` past it), sign-in lockout, bounded SSE clients, 100,000 events waiting in the reorder buffer, 1,000 streams per token, 10,000 alerts held after a failed write.
 - A token may be scoped to source types and hosts (S11): checked on the request and on the host each parsed event names, so a compromised shipper writes only for its own hosts (§9).
+- Syslog (S16): anyone can forge the source address of a UDP datagram and read or change plain TCP on the path, so every message keeps how it arrived (`syslog.transport`; only `mtls` authenticates the sender) and the sender's address (`syslog.peer`). A sender names only the hosts its configuration lists, checked by the server where the host is read, and on a listener with a client CA a certificate must be its sender's own (S16-R08, §2.4, §4.5). The collector's limits: message size, messages per second per address, connections per listener and per address, a deadline for each frame and for the TLS handshake, idle time, and the size of its spool (§2.4).
+- A line the database refuses cannot stop a shipper (S16-R09): an event PostgreSQL refuses for what it is becomes a rejected line and the rest of its batch is stored, at a cost that grows with the number of refused events (§2.3). Parsers still cut what is known to be refused (a user name too long for its index, half a surrogate pair), so this is the second line of defense, not the first.
 - Event time is attacker-controlled like the rest of a log line. Detection runs on `min(ts, receivedAt)` and events dated more than a day ahead are rejected, so a timestamp from the future cannot move the detector's clock (§6.2). The saved detector state is validated like any other input before it is restored (§6.3).
 - Authentication (S6): one admin (argon2id hash in `ADMIN_PASSWORD_HASH`), server-side sessions in PostgreSQL behind an httpOnly `__Host-centinela` cookie, CSRF double-submit (`__Host-centinela-csrf` cookie repeated in `X-CSRF-Token`) on every state-changing request, ingest tokens stored hashed, audit log of analyst actions. Over plain HTTP on localhost outside production the two cookies are `centinela-local` and `centinela-local-csrf`, without `Secure`, because WebKit refuses `Secure` cookies there (S8; `docs/SECURITY.md`).
 - Headers: API responses carry `helmet` headers with `default-src 'none'` and `Cache-Control: no-store`; the HTML (nginx in Docker, Vite in development) carries a strict Content Security Policy defined in `packages/web/security/headers.ts`.
@@ -924,6 +1010,7 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: at mos
 | API | Vitest + Supertest + real PostgreSQL | each endpoint, validation errors, pagination |
 | End to end | Vitest | loggen `--small` → pipeline → alerts compared with `ground-truth.json` |
 | UI | Vitest + React Testing Library + MSW | filters, triage actions, i18n parity, hostile strings |
+| Collector | Vitest, real sockets, certificates made with `openssl` in the test | framing, TLS, allowed networks, the hosts and certificate names of senders, limits, the spool across an outage and a restart; end to end with the server (S16) |
 
 Tests never call external networks. Database tests use a throwaway schema.
 
@@ -934,6 +1021,7 @@ Tests never call external networks. Database tests use a throwaway schema.
 - `packages/server`: `express`, `helmet`, `express-rate-limit`, `pg`, `node-pg-migrate`, `pino`, `pino-http`, `yaml`, `uuid`, `re2-wasm`, `ipaddr.js`; dev: `@types/express`, `@types/pg`, `supertest`, `@types/supertest`, `pino-pretty`.
 - `packages/web`: `react`, `react-dom`, `react-router`, `@tanstack/react-query`, `recharts`, `i18next`, `react-i18next`, `clsx`, `lucide-react`; dev: `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`, `jsdom`, `msw`.
 - `packages/loggen`: no runtime dependencies (own PRNG); uses `@centinela/shared` types.
+- `packages/collector` (S16): `yaml`, `zod`, `ipaddr.js`, the server's own versions; nothing else at run time. Tests generate certificates with the `openssl` command.
 - Later sessions may add: `argon2` (S6, added to `packages/server`), a CSP helper if needed (S6: not needed, the policy is a plain string in `packages/web/security/headers.ts`).
 
 ## 15. Configuration
@@ -962,22 +1050,23 @@ Tests never call external networks. Database tests use a throwaway schema.
 | `MAX_FUTURE_SKEW_SECONDS` | `86400` | S12; events dated further ahead of the receive time are rejected. The same day of tolerance RFC 3164 timestamps already have (§4.1); at most a week |
 | `DETECTOR_CHECKPOINT_SECONDS` | `15` | S12; how often the detector's state is saved while it changes (§6.3) |
 | `VITE_USE_MOCKS` | `false` | web: use MSW instead of the API |
+| `COLLECTOR_CONFIG` | `collector.yml` | collector (S16): its YAML file, also `--config <path>`. Its keys are explained in `packages/collector/collector.example.yml`, and those of a sender in §2.4 |
+| `COLLECTOR_TOKEN` | none | collector (S16): its ingest token; without it, the file `server.token_file` names |
+| `COLLECTOR_LOG_LEVEL` | `info` | collector (S16): `debug`, `info`, `warn` or `error` |
 | `VITE_PUBLIC_URL` | empty | web build: public origin of the dashboard for link previews (S7b-18); empty leaves the card tags out |
 
 ## 16. Phase 1 contracts (version 0.2)
 
 **Status: planned.** This section is the contract for the sessions of phase 1 that are not built yet ([PLAN.md](PLAN.md), [ROADMAP.md](ROADMAP.md)). The session that builds a part moves it into the sections above (§2.3, §3, §4, §6, §8, §9, §12, §15) and removes it from here, so this section empties as phase 1 closes; the numbers of removed parts are not reused. A session may change a detail when building shows it is wrong: it records the change in its decision file and updates this section in the same pull request.
 
-Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1.
+Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S16 (syslog and the firewall, two rows of §16.6) is now §2.1, §2.4, §3.1, §4, §4.5, §4.6, §12, §13, §14 and §15.
 
-### 16.6 Sources of phase 1 (S15, S16, S17)
+### 16.6 Sources of phase 1 (S15, S17)
 
 | Source type | Session | Input | Logsources (primary first) |
 | --- | --- | --- | --- |
 | `sysmon_linux` | S15 | line | `{product: linux, category: <as for Sysmon in §4.4>}`, `{product: linux, service: sysmon}` |
 | `journald` | S15 | object | Routed by `SYSLOG_IDENTIFIER` to the logsources of §4 for `sshd`, `sudo` and the rest of auth, and to `sysmon_linux` |
-| `syslog` | S16 | line | `{product: <configured for the sender>, service: <program>}`; keyword rules apply to `message` |
-| a firewall | S16 | line | Named after the device the first pilot uses; S16 records the choice |
 | `m365_audit` | S17 | object | The logsources SigmaHQ's cloud rules use for each record type; S17 records the table |
 
 Rules for every new parser: the event's own time and host when it carries them, the `IngestContext` otherwise; keys that are not valid field names are left out of `fields`; XML is read by a small parser for the one schema it expects, with no entities and no DOCTYPE; no library that evaluates what it reads.

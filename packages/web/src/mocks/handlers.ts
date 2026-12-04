@@ -87,7 +87,9 @@ export function mockIngest(source: string, text: string): IngestSummary {
       ? (line: string) => /^\S+\s+\S+\s+\S+[^:]*:/.test(line)
       : source === 'sysmon' || source === 'windows_event'
         ? (line: string) => line.trimStart().startsWith('{')
-        : (line: string) => /^\S+ \S+ \S+ \[[^\]]+\] "/.test(line);
+        : source === 'syslog' || source === 'fortigate'
+          ? (line: string) => /^\s*[<{]/.test(line)
+          : (line: string) => /^\S+ \S+ \S+ \[[^\]]+\] "/.test(line);
   let accepted = 0;
   let rejected = 0;
   const rejections: IngestSummary['rejections'] = [];

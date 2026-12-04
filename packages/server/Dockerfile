@@ -11,6 +11,7 @@ COPY packages/shared/package.json packages/shared/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/loggen/package.json packages/loggen/
+COPY packages/collector/package.json packages/collector/
 
 # --- Compile shared and server with the full dependency set.
 FROM manifests AS build

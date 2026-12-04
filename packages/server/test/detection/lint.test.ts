@@ -374,7 +374,7 @@ describe('folders', () => {
   it('uses the rule loader for a folder with Centinela’s layout (no regression samples)', () => {
     const files = listLintFiles(join(repoRoot, 'rules'));
     expect(files.some((f) => f.startsWith('sigma/regression/'))).toBe(false);
-    expect(files.filter((f) => f.startsWith('sigma/')).length).toBe(2409);
+    expect(files.filter((f) => f.startsWith('sigma/')).length).toBe(2416);
     expect(files).not.toContain('lint-baseline.json');
   });
 });

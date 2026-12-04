@@ -224,6 +224,22 @@ interface WindowsLogonInput {
   success: boolean;
 }
 
+interface SyslogMessageInput {
+  ts: number;
+  host: string;
+  pid: number;
+  command: string;
+  peer: string;
+}
+
+interface FortigateVpnInput {
+  ts: number;
+  host: string;
+  user: string;
+  ip: string;
+  peer: string;
+}
+
 class EventFactory {
   readonly events: NormalizedEvent[] = [];
   private pid = 1200;
@@ -487,6 +503,113 @@ class EventFactory {
           Channel: 'Security',
           Computer: input.host,
           ...eventData,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  /** A Linux message received by the syslog collector over TLS (S16). */
+  syslogMessage(input: SyslogMessageInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const message = `<78>${ts.slice(0, 19)}Z ${input.host} CRON[${input.pid}]: (root) CMD (${input.command})`;
+    return this.push(
+      {
+        ts,
+        source: 'syslog',
+        host: input.host,
+        logsources: [
+          { product: 'linux', service: 'cron' },
+          { product: 'linux', service: 'syslog' },
+        ],
+        category: 'other',
+        action: 'other',
+        outcome: 'unknown',
+        message: truncate(message),
+        fields: compact({
+          'event.action': 'other',
+          'event.outcome': 'unknown',
+          'event.category': 'other',
+          'host.name': input.host,
+          'process.name': 'CRON',
+          'process.pid': input.pid,
+          'log.syslog.priority': 78,
+          'log.syslog.facility.code': 9,
+          'log.syslog.facility.name': 'cron',
+          'log.syslog.severity.code': 6,
+          'log.syslog.severity.name': 'informational',
+          'log.syslog.hostname': input.host,
+          'log.syslog.appname': 'CRON',
+          'log.syslog.procid': String(input.pid),
+          'syslog.product': 'linux',
+          'syslog.transport': 'tls',
+          'syslog.peer': input.peer,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  /** A failed SSL VPN sign-in on a FortiGate (S16). */
+  fortigateVpnLoginFail(input: FortigateVpnInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const date = ts.slice(0, 10);
+    const time = ts.slice(11, 19);
+    const message =
+      `<185>date=${date} time=${time} devname="${input.host}" devid="FGT60FTK00000001" ` +
+      `tz="+0000" logid="0101039426" type="event" subtype="vpn" level="alert" vd="root" ` +
+      'logdesc="SSL VPN login fail" action="ssl-login-fail" tunneltype="ssl-web" tunnelid=0 ' +
+      `remip=${input.ip} user="${input.user}" group="N/A" reason="sslvpn_login_unknown_user" ` +
+      'msg="SSL user failed to logged in"';
+    return this.push(
+      {
+        ts,
+        source: 'fortigate',
+        host: input.host,
+        logsources: [{ product: 'fortigate', service: 'event' }],
+        category: 'authentication',
+        action: 'vpn_login',
+        outcome: 'failure',
+        user: input.user,
+        srcIp: input.ip,
+        message: truncate(message),
+        fields: compact({
+          'event.action': 'vpn_login',
+          'event.outcome': 'failure',
+          'event.category': 'authentication',
+          'host.name': input.host,
+          'user.name': input.user,
+          'source.ip': input.ip,
+          date,
+          time,
+          devname: input.host,
+          devid: 'FGT60FTK00000001',
+          tz: '+0000',
+          logid: '0101039426',
+          type: 'event',
+          subtype: 'vpn',
+          level: 'alert',
+          vd: 'root',
+          logdesc: 'SSL VPN login fail',
+          action: 'ssl-login-fail',
+          tunneltype: 'ssl-web',
+          tunnelid: '0',
+          remip: input.ip,
+          user: input.user,
+          group: 'N/A',
+          reason: 'sslvpn_login_unknown_user',
+          msg: 'SSL user failed to logged in',
+          'observer.vendor': 'Fortinet',
+          'observer.product': 'FortiGate',
+          'observer.name': input.host,
+          'observer.serial_number': 'FGT60FTK00000001',
+          'log.syslog.priority': 185,
+          'log.syslog.facility.code': 23,
+          'log.syslog.facility.name': 'local7',
+          'log.syslog.severity.code': 1,
+          'log.syslog.severity.name': 'alert',
+          'syslog.transport': 'udp',
+          'syslog.peer': input.peer,
         }),
       },
       input.ts,
@@ -1200,6 +1323,25 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
       user: 'soporte',
       ip: '10.20.10.31',
       success,
+    });
+  }
+
+  // Syslog collector (S16): a cron job on a Linux server and failed SSL VPN sign-ins on the
+  // firewall. Built after the Windows events, so every earlier event keeps its id.
+  f.syslogMessage({
+    ts: ago(240),
+    host: 'db-01',
+    pid: 21450,
+    command: '/usr/local/bin/backup.sh',
+    peer: '10.20.0.40',
+  });
+  for (const minutes of [150, 149]) {
+    f.fortigateVpnLoginFail({
+      ts: ago(minutes),
+      host: 'fw-01',
+      user: 'soporte',
+      ip: '203.0.113.77',
+      peer: '10.20.0.1',
     });
   }
 
