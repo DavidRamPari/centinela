@@ -34,16 +34,11 @@ Each file keeps the rule's author, link and license (Detection Rule License 1.1)
 - The safety filter stopped no answer, the ten of the first run included. They were sent with the same instructions as in October and nothing added for them. Their test events were read one by one: log records that hold the fragments their rules look for, with addresses from documentation ranges and no working tool or payload (the reverse shell events, for example, open a connection and write a few bytes).
 - Fixture validation: 9,402 of 9,408 fixtures passed at first; `repair` rewrote the five new failures, and 9,407 of 9,408 pass now (99.9%). The one that fails is the October one. Centinela's content: 52 of 52 fixtures pass for 13 detection rules; the 7 correlations have a playbook only.
 
+## FortiGate rules (2026-12-03)
+
+- Same generator and model, through the Message Batches API, for the 7 FortiGate rules vendored in S16. Cost: $0.26.
+- Fixture validation: their 27 fixtures pass at the first attempt; in all, 9,434 of 9,435 fixtures pass (99.9%), and the one that fails is the October one.
+
 ### Rules without content
 
-Since the second run, every SigmaHQ rule vendored up to S13 and every Centinela rule has a file. The seven FortiGate rules vendored in S16 have none yet; the next run covers them:
-
-| Rule | File |
-| --- | --- |
-| FortiGate - New Administrator Account Created | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_admin_account_created.yml` |
-| FortiGate - Firewall Address Object Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_firewall_address_object.yml` |
-| FortiGate - New Firewall Policy Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_firewall_policy_added.yml` |
-| FortiGate - New Local User Created | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_local_user_created.yml` |
-| FortiGate - New VPN SSL Web Portal Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_vpn_ssl_web_portal.yml` |
-| FortiGate - User Group Modified | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_user_group_modified.yml` |
-| FortiGate - VPN SSL Settings Modified | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_vpn_ssl_settings_modified.yml` |
+None: every vendored SigmaHQ rule and every Centinela rule has a file.
