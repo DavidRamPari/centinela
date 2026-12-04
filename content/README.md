@@ -17,26 +17,23 @@ For Centinela's own content, run `npm run content:validate -- --content content/
 
 Each file keeps the rule's author, link and license (Detection Rule License 1.1). The content is marked `"review": "unreviewed"` until a person checks it.
 
-## Generation run (2026-10-25)
+## First generation run (2026-10-25)
 
 - Generator: `tools/content-pack` (`content-pack/1`), model `claude-opus-5-5` with effort `high`, through the Message Batches API.
 - Input: the 1,231 vendored SigmaHQ rules in `rules/sigma/` (SigmaHQ commit `05d1031f`).
 - Output: 1,221 files in `content/sigma/`. Each rule had up to two attempts. Cost: about $53.
-- 10 rules have no file: Anthropic's safety filter stopped the answer in both attempts (`stop_reason: refusal`). Those rules detect offensive techniques, so their test events would have to contain attack command lines; they were left out instead of working around the filter.
+- 10 rules had no file: Anthropic's safety filter stopped the answer in both attempts (`stop_reason: refusal`). Those rules detect offensive techniques, so their test events would have to contain attack command lines; they were left out instead of working around the filter. The second run covered them.
 - Fixture validation (session S7, 2026-10-26): 4,843 of 4,851 fixtures pass (99.8%); see `docs/content-pack-report.md`.
 - Fixture repair (2026-10-30): the failing fixtures were rewritten with `tools/content-pack` (`repair`), which sends each rule, its failing fixtures and the engine's error back to the model; 4,850 of 4,851 fixtures now pass (99.9%); the one that still fails belongs to a vendored rule that no event can match as written (see `docs/DETECTION.md`); see `docs/content-pack-report.md`.
 
+## Second generation run (2026-12-02)
+
+- Same generator and model, through the Message Batches API.
+- Input: the 1,188 vendored SigmaHQ rules without a file, which are the 1,178 Windows rules vendored in S13 and the 10 that the safety filter stopped in the first run; and, with `--origin centinela`, the 6 Centinela rules added in S13 (4 detection rules and 2 correlations).
+- Output: 1,188 files in `content/sigma/` and 6 in `content/centinela/`. Three rules came back with incomplete fixtures and were sent again (`retry`). Cost: about $47, including a sample of 5 rules run first.
+- The safety filter stopped no answer, the ten of the first run included. They were sent with the same instructions as in October and nothing added for them. Their test events were read one by one: log records that hold the fragments their rules look for, with addresses from documentation ranges and no working tool or payload (the reverse shell events, for example, open a connection and write a few bytes).
+- Fixture validation: 9,402 of 9,408 fixtures passed at first; `repair` rewrote the five new failures, and 9,407 of 9,408 pass now (99.9%). The one that fails is the October one. Centinela's content: 52 of 52 fixtures pass for 13 detection rules; the 7 correlations have a playbook only.
+
 ### Rules without content
 
-| Rule | File | Reason |
-| --- | --- | --- |
-| HackTool - DInjector PowerShell Cradle Execution | `rules/sigma/windows/process_creation/proc_creation_win_hktl_dinjector.yml` | safety filter |
-| HKTL - SharpSuccessor Privilege Escalation Tool Execution | `rules/sigma/windows/process_creation/proc_creation_win_hktl_sharpsuccessor_execution.yml` | safety filter |
-| Suspicious Encoded And Obfuscated Reflection Assembly Load Function Call | `rules/sigma/windows/process_creation/proc_creation_win_powershell_base64_reflection_assembly_load_obfusc.yml` | safety filter |
-| Assembly Loading Via CL_LoadAssembly.ps1 | `rules/sigma/windows/process_creation/proc_creation_win_powershell_cl_loadassembly.yml` | safety filter |
-| Potential Powershell ReverseShell Connection | `rules/sigma/windows/process_creation/proc_creation_win_powershell_reverse_shell_connection.yml` | safety filter |
-| Potential Privilege Escalation via Service Permissions Weakness | `rules/sigma/windows/process_creation/proc_creation_win_registry_privilege_escalation_via_service_key.yml` | safety filter |
-| Suspicious NTLM Authentication on the Printer Spooler Service | `rules/sigma/windows/process_creation/proc_creation_win_rundll32_ntlmrelay.yml` | safety filter |
-| Registry Modification of MS-settings Protocol Handler | `rules/sigma/windows/process_creation/proc_creation_win_susp_registry_modification_of_ms_setting_protocol_handler.yml` | safety filter |
-| UAC Bypass Using Disk Cleanup | `rules/sigma/windows/process_creation/proc_creation_win_uac_bypass_cleanmgr.yml` | safety filter |
-| UAC Bypass Using Event Viewer RecentViews | `rules/sigma/windows/process_creation/proc_creation_win_uac_bypass_eventvwr_recentviews.yml` | safety filter |
+None: since the second run, every vendored SigmaHQ rule and every Centinela rule has a file.
