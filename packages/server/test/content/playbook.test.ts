@@ -186,8 +186,8 @@ describe('content pack loading', () => {
 
   it('loads every vendored playbook once per folder', () => {
     const pack = loadContentPack(join(repoRoot, 'content'));
-    // 2,409 SigmaHQ rules and 20 of Centinela's (content/README.md).
-    expect(pack.size).toBeGreaterThanOrEqual(2429);
+    // 2,416 SigmaHQ rules and 20 of Centinela's (content/README.md).
+    expect(pack.size).toBeGreaterThanOrEqual(2436);
     expect(pack.errors).toEqual([]);
     expect(loadContentPack(join(repoRoot, 'content'))).toBe(pack);
     expect(pack.get(WITH_CONTENT.toUpperCase())?.playbooks.es.summary).toMatch(/^reg\.exe/);
