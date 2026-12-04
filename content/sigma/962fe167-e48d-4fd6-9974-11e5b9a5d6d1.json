@@ -1,0 +1,149 @@
+{
+  "rule": {
+    "id": "962fe167-e48d-4fd6-9974-11e5b9a5d6d1",
+    "title": "LSASS Access From Non System Account",
+    "level": "medium",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g",
+    "path": "windows/builtin/security/win_security_lsass_access_non_system_account.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_lsass_access_non_system_account.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que se ejecuta con una cuenta de usuario común (no una cuenta de equipo terminada en '$') solicitó o usó acceso de lectura a la memoria de lsass.exe. Este patrón coincide con herramientas de volcado de credenciales como Mimikatz.",
+      "what_it_detects": "Eventos de Security 4656 (solicitud de handle) o 4663 (acceso a objeto) con ObjectType Process, ObjectName terminado en \\lsass.exe y un AccessMask asociado a lectura de memoria (por ejemplo 0x1010, 0x1410, variantes 0x1fxfff). Se excluyen cuentas de equipo, binarios en Program Files, WmiPrvSE con 0x1410 y rutas de Steam.",
+      "why_it_matters": "LSASS guarda hashes de contraseñas, tickets Kerberos y a veces credenciales en texto claro. Leer su memoria (ATT&CK T1003.001, LSASS Memory) permite reutilizar credenciales para movimiento lateral y escalamiento de privilegios.",
+      "triage_steps": [
+        "Registre SubjectUserName, SubjectDomainName, SubjectLogonId, ProcessName, ProcessId, AccessMask y EventID de la alerta.",
+        "Revise ProcessName: ¿está en una ruta escribible por el usuario (Temp, Downloads, AppData, ProgramData) o es un LOLBin como rundll32.exe, procdump o taskmgr.exe?",
+        "Pivotee con SubjectLogonId al evento 4624 para obtener tipo de inicio de sesión, IP de origen y estación de trabajo.",
+        "Revise creación de procesos (4688 o Sysmon 1) en el host +/- 15 minutos: proceso padre, CommandLine (comsvcs.dll MiniDump, sekurlsa) y hash del archivo.",
+        "Busque archivos .dmp nuevos o archivos escritos por el mismo proceso cerca de la hora del evento.",
+        "Verifique si el usuario es administrador legítimo y si el host o usuario tiene alertas previas de acceso a credenciales.",
+        "Busque inicios de sesión posteriores del mismo usuario u otras cuentas desde este host (4624/4648, patrones de pass-the-hash)."
+      ],
+      "false_positives": [
+        "Herramientas de seguridad, EDR o respaldo instaladas fuera de Program Files que inspeccionan LSASS.",
+        "Administradores que usan el Administrador de tareas o Sysinternals para generar volcados de LSASS en soporte autorizado.",
+        "Software anti-cheat o de monitoreo ejecutado desde rutas personalizadas.",
+        "Depuradores de desarrollo conectados a procesos del sistema en equipos de laboratorio."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o responsable del activo si el acceso fue autorizado y documente la evidencia.",
+        "Si no fue autorizado, aísle el host mediante el EDR y preserve la memoria y el binario sospechoso para análisis.",
+        "Restablezca contraseñas de las cuentas que iniciaron sesión recientemente en el host, priorizando las privilegiadas; evalúe rotar krbtgt dos veces si hubo administradores de dominio expuestos.",
+        "Elimine la herramienta y la persistencia, y busque reutilización de las credenciales expuestas en el entorno.",
+        "Evalúe habilitar protección LSA (RunAsPPL) y Credential Guard; agregue exclusiones solo para binarios legítimos verificados."
+      ],
+      "severity_rationale": "Media es adecuada porque el acceso a LSASS desde una cuenta de usuario sugiere robo de credenciales, aunque herramientas legítimas fuera de los filtros también pueden generarlo."
+    },
+    "en": {
+      "summary": "A process running under a regular user account (not a machine or SYSTEM account ending in '$') requested or used memory-read access to lsass.exe. This pattern is consistent with credential dumping tools such as Mimikatz.",
+      "what_it_detects": "Security events 4656 (handle requested) or 4663 (object accessed) where ObjectType is Process, ObjectName ends with \\lsass.exe and AccessMask is a value associated with reading LSASS memory (e.g. 0x1010, 0x1410, 0x1fffff variants). Computer accounts, binaries under Program Files, WmiPrvSE with 0x1410 and Steam library paths are excluded.",
+      "why_it_matters": "LSASS holds password hashes, Kerberos tickets and sometimes cleartext credentials. Reading its memory (ATT&CK T1003.001, LSASS Memory) lets an attacker reuse credentials for lateral movement and privilege escalation.",
+      "triage_steps": [
+        "Record SubjectUserName, SubjectDomainName, SubjectLogonId, ProcessName, ProcessId, AccessMask and EventID from the alert.",
+        "Check ProcessName: is the binary in a user-writable path (Temp, Downloads, AppData, ProgramData) or a LOLBin such as rundll32.exe, procdump or taskmgr.exe?",
+        "Pivot on SubjectLogonId to event 4624 to find logon type, source IP and workstation for that session.",
+        "Review process creation (4688 or Sysmon 1) on the host within +/- 15 minutes: parent process, CommandLine (e.g. comsvcs.dll MiniDump, sekurlsa), and file hash.",
+        "Look for new .dmp files or files written by the same process near the event time.",
+        "Check whether the user is a legitimate admin and whether this host or user has earlier credential-access alerts.",
+        "Search for subsequent logons with the same user or other accounts from this host (4624/4648, pass-the-hash patterns)."
+      ],
+      "false_positives": [
+        "Security, EDR or backup tools installed outside Program Files that inspect LSASS.",
+        "Administrators using Task Manager or Sysinternals tools to create LSASS dumps for authorized troubleshooting.",
+        "Games anti-cheat or monitoring software running from custom paths.",
+        "Developer debuggers attached to system processes on lab machines."
+      ],
+      "response_steps": [
+        "Confirm with the user or asset owner whether the access was authorized and document the evidence.",
+        "If unauthorized, isolate the host through EDR and preserve memory and the suspicious binary for analysis.",
+        "Reset passwords of all accounts that logged on to the host recently, prioritizing privileged ones; consider resetting krbtgt twice if domain admins were exposed.",
+        "Remove the tool and persistence, then hunt for reuse of exposed credentials across the environment.",
+        "Consider enabling LSA protection (RunAsPPL) and Credential Guard; tune exclusions only for verified legitimate binaries."
+      ],
+      "severity_rationale": "Medium fits because LSASS memory access by a user account strongly suggests credential theft, yet legitimate tools outside the filters can still produce it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in user Temp folder requests 0x1410 handle to LSASS under a regular domain user",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e7a21",
+          "ObjectServer": "Security",
+          "ObjectType": "Process",
+          "ObjectName": "\\Device\\HarddiskVolume3\\Windows\\System32\\lsass.exe",
+          "AccessMask": "0x1410",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\m64.exe"
+        }
+      },
+      {
+        "description": "rundll32 accessing LSASS memory with 0x1f3fff (4663) from an admin user account",
+        "event": {
+          "EventID": 4663,
+          "Channel": "Security",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "SubjectUserName": "adm.mrojas",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x51bc04",
+          "ObjectServer": "Security",
+          "ObjectType": "Process",
+          "ObjectName": "C:\\Windows\\System32\\lsass.exe",
+          "AccessMask": "0x1f3fff",
+          "ProcessId": "0x2210",
+          "ProcessName": "C:\\Windows\\System32\\rundll32.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "WmiPrvSE requesting 0x1410 on LSASS is excluded by filter_main_wmiprvse",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "Process",
+          "ObjectName": "\\Device\\HarddiskVolume3\\Windows\\System32\\lsass.exe",
+          "AccessMask": "0x1410",
+          "ProcessName": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe"
+        }
+      },
+      {
+        "description": "EDR agent under Program Files opening LSASS with only SYNCHRONIZE access (not in the list and filtered by path)",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "Process",
+          "ObjectName": "\\Device\\HarddiskVolume3\\Windows\\System32\\lsass.exe",
+          "AccessMask": "0x100000",
+          "ProcessName": "C:\\Program Files\\ExampleEDR\\agent.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

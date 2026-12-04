@@ -1,0 +1,147 @@
+{
+  "rule": {
+    "id": "77564cc2-7382-438b-a7f6-395c2ae53b9a",
+    "title": "Remote Thread Created In KeePass.EXE",
+    "level": "high",
+    "status": "test",
+    "author": "Timon Hackenjos",
+    "path": "windows/create_remote_thread/create_remote_thread_win_keepass.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_keepass.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1555.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un hilo dentro de KeePass.exe, técnica usada para leer desde memoria la base de contraseñas desbloqueada. Trátelo como posible robo de credenciales hasta descartarlo.",
+      "what_it_detects": "Eventos Sysmon ID 8 (CreateRemoteThread) donde TargetImage termina en \\KeePass.exe, es decir, otro proceso inyectó un hilo en el proceso de KeePass en ejecución.",
+      "why_it_matters": "Herramientas como KeeFarce y KeeThief inyectan código en KeePass para exportar o descifrar secretos (ATT&CK T1555.005, credenciales de gestores de contraseñas). Un solo éxito expone todas las credenciales del vault.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId, SourceUser y StartAddress/StartModule/StartFunction; anote binarios de origen no firmados o inesperados.",
+        "Revise ruta, hash, firmante y reputación del binario de origen; rutas escribibles como %TEMP%, Downloads o ProgramData son sospechosas.",
+        "Busque la creación del proceso de origen: revise su CommandLine, ParentImage y la cadena de procesos padre en el mismo host.",
+        "En el host, +/- 15 minutos, busque archivos nuevos (exportaciones CSV/XML, DLL), conexiones de red o creación de archivos comprimidos.",
+        "Confirme si el dueño de KeePass tenía sesión iniciada y si el usuario que inyecta coincide; revise inicios de sesión remotos al host.",
+        "Busque alertas previas del mismo host, usuario y hash de origen, y el mismo hash en otros endpoints."
+      ],
+      "false_positives": [
+        "Software de seguridad (EDR, antivirus, DLP) que inyecta hilos de monitoreo; verifique firmante y ruta.",
+        "Herramientas de accesibilidad, lectores de pantalla o automatización de entrada que enganchan ventanas.",
+        "Depuradores o herramientas de desarrollo usadas por un administrador o desarrollador de plugins de KeePass."
+      ],
+      "response_steps": [
+        "Verifique que el proceso de origen no sea un producto firmado y conocido de seguridad o accesibilidad antes de escalar.",
+        "Si es malicioso, aísle el host, preserve la memoria y el binario de origen, y suspenda el proceso.",
+        "Asuma el vault comprometido: rote todas las credenciales de la base KeePass y la contraseña maestra.",
+        "Elimine la herramienta y su persistencia; busque uso de las credenciales expuestas en logs de autenticación.",
+        "Restaure el host a un estado confiable si hay dudas de integridad y ajuste la regla solo para orígenes verificados."
+      ],
+      "severity_rationale": "Nivel alto porque los hilos remotos en KeePass son raros en uso legítimo e indican directamente un intento de robar todo un almacén de contraseñas."
+    },
+    "en": {
+      "summary": "A process created a thread inside KeePass.exe, a technique used to read the unlocked password database from memory. Treat it as possible credential theft until proven otherwise.",
+      "what_it_detects": "Sysmon Event ID 8 (CreateRemoteThread) events where TargetImage ends with \\KeePass.exe, meaning another process injected a thread into the running KeePass process.",
+      "why_it_matters": "Tools such as KeeFarce and KeeThief inject code into KeePass to export or decrypt stored secrets (ATT&CK T1555.005, Credentials from Password Stores: Password Managers). One success can expose every credential in the vault.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId, SourceUser and StartAddress/StartModule/StartFunction; note any unsigned or unexpected source binary.",
+        "Check the source binary's path, hash, signer and reputation; user-writable paths like %TEMP%, Downloads or ProgramData are suspicious.",
+        "Find the source process creation event: review its CommandLine, ParentImage and parent chain on the same host.",
+        "On the host within +/- 15 minutes, look for new files (CSV/XML exports, DLLs), LoadLibrary-style starts, network connections or archive creation.",
+        "Confirm whether the KeePass owner was logged on and whether the injecting user matches; check for remote logons to the host.",
+        "Search for earlier alerts for the same host, user and source hash, and for the same hash elsewhere in the fleet."
+      ],
+      "false_positives": [
+        "Security software (EDR, antivirus, DLP) that injects monitoring threads into processes; verify the signer and path.",
+        "Accessibility, screen-reader or input-automation tools that hook application windows.",
+        "Debuggers or developer tools used by an administrator or KeePass plugin developer."
+      ],
+      "response_steps": [
+        "Verify the source process is not a known, signed security or accessibility product before escalating.",
+        "If malicious, isolate the host, preserve memory and the source binary, and suspend the process.",
+        "Assume the vault is compromised: rotate every credential stored in the KeePass database and the master password.",
+        "Remove the injecting tool and persistence, then hunt for reuse of exposed credentials in authentication logs.",
+        "Restore the host from a known-good state if integrity is in doubt and add tuning only for verified benign sources."
+      ],
+      "severity_rationale": "High fits because remote threads in KeePass are rare legitimately and directly indicate attempted theft of an entire password store."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary from user temp folder injects a thread into KeePass.exe (KeeFarce-like behavior).",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\kf.exe",
+          "TargetProcessId": 4388,
+          "TargetImage": "C:\\Program Files\\KeePass Password Safe 2\\KeePass.exe",
+          "NewThreadId": 7712,
+          "StartAddress": "0x00007FFB1A2C1000",
+          "StartModule": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "StartFunction": "LoadLibraryA",
+          "SourceUser": "ANDES\\jperez",
+          "TargetUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell creates a remote thread in a portable KeePass copy (KeeThief-like).",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0207.andes.example.com",
+          "SourceProcessId": 3304,
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetProcessId": 5096,
+          "TargetImage": "D:\\Tools\\KeePass\\keepass.exe",
+          "NewThreadId": 2240,
+          "StartAddress": "0x000001F2A3B40000",
+          "StartModule": "-",
+          "StartFunction": "-",
+          "SourceUser": "ANDES\\mrojas",
+          "TargetUser": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Remote thread into a different password manager process; TargetImage does not end with \\KeePass.exe.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\kf.exe",
+          "TargetProcessId": 4410,
+          "TargetImage": "C:\\Program Files\\KeePassXC\\KeePassXC.exe",
+          "NewThreadId": 7720,
+          "StartModule": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "StartFunction": "LoadLibraryW",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Remote thread into a KeePass helper utility whose name only partly matches.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0300.andes.example.com",
+          "SourceProcessId": 1800,
+          "SourceImage": "C:\\Windows\\System32\\csrss.exe",
+          "TargetProcessId": 2950,
+          "TargetImage": "C:\\Program Files\\KeePass Password Safe 2\\ShInstUtil.exe",
+          "NewThreadId": 3010,
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "CtrlRoutine",
+          "SourceUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

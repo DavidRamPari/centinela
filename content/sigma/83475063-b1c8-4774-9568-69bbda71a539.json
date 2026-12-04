@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "83475063-b1c8-4774-9568-69bbda71a539",
+    "title": "Potential WSL InstallLocation Registry Key Modification",
+    "level": "medium",
+    "status": "experimental",
+    "author": "Liran Ravich, Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_wsl_installlocation_registry_key_modification.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_wsl_installlocation_registry_key_modification.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1218"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de msiexec.exe modificó el valor de registro InstallLocation de WSL y lo apuntó a una ruta fuera de las carpetas estándar de instalación. Con esto, wsl.exe o bash.exe podrían ejecutar un binario controlado por un atacante.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\Lxss\\MSI\\InstallLocation y Details no es C:\\Program Files\\WSL, una ruta del paquete WSL en WindowsApps ni la carpeta WindowsApps del usuario, e Image no es msiexec.exe.",
+      "why_it_matters": "Los lanzadores de WSL ubican sus componentes a partir de InstallLocation. Si se redirige ese valor, un atacante puede ejecutar un payload por medio de binarios confiables de WSL (T1218) y mantener persistencia modificando el registro (T1112).",
+      "triage_steps": [
+        "Revise Details: anote la nueva ruta y verifique si el usuario puede escribir en ella, por ejemplo en Users, ProgramData, Temp o un recurso de red.",
+        "Revise Image y User: identifique qué proceso y qué cuenta escribieron el valor y si era esperado (reg.exe, powershell.exe, un binario desconocido).",
+        "Analice el árbol de procesos de Image: proceso padre, CommandLine y eventos del mismo host en +/- 15 minutos.",
+        "Liste los archivos de la nueva carpeta InstallLocation. Calcule el hash de wsl.exe, wslservice.exe o las DLL y compárelos con los binarios firmados por Microsoft.",
+        "Busque ejecuciones de wsl.exe o bash.exe posteriores al cambio y procesos hijos iniciados desde la nueva ruta.",
+        "Pivote por el mismo usuario y host para encontrar alertas previas, otras modificaciones del registro o conexiones de red desde la carpeta sospechosa."
+      ],
+      "false_positives": [
+        "La regla los considera poco probables; un despliegue personalizado o paralelo de WSL que escriba una ruta no estándar sin usar msiexec.",
+        "Un administrador o desarrollador que prueba builds de WSL desde una carpeta local.",
+        "Agentes de despliegue de software que reparan WSL mediante scripts en lugar de MSI."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme con el responsable del equipo o con TI si el cambio de ruta estaba autorizado.",
+        "Si es malicioso, aísle el endpoint y preserve el valor de registro, el contenido de la carpeta y sus hashes.",
+        "Restaure InstallLocation a la ruta legítima de WSL o reinstale WSL, y después elimine los archivos maliciosos.",
+        "Investigue cómo obtuvo el actor privilegios para escribir en HKLM, restablezca las credenciales afectadas y busque el mismo cambio en otros hosts."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque los cambios legítimos fuera de MSI son raros, aunque el cambio del valor por sí solo no prueba que se haya ejecutado un payload."
+    },
+    "en": {
+      "summary": "A process other than msiexec.exe set the WSL InstallLocation registry value to a path outside the standard WSL install folders. This can make wsl.exe or bash.exe run a binary controlled by an attacker.",
+      "what_it_detects": "Registry set events where TargetObject contains \\Lxss\\MSI\\InstallLocation and Details is not C:\\Program Files\\WSL, a WindowsApps WSL package path or the user's WindowsApps folder, and Image is not msiexec.exe.",
+      "why_it_matters": "WSL launchers resolve their components from InstallLocation. Pointing it to a different folder lets an attacker proxy-execute a payload through trusted WSL binaries (T1218) and keep persistence by modifying the registry (T1112).",
+      "triage_steps": [
+        "Read Details: note the new path and whether it is user-writable, such as Users, ProgramData, Temp or a network share.",
+        "Check Image and User: identify the process and account that wrote the value, and whether that is expected (reg.exe, powershell.exe, an unknown binary).",
+        "Review the process tree of Image: its parent process, CommandLine, and the events on the same host within +/- 15 minutes.",
+        "List the files in the new InstallLocation folder. Hash any wsl.exe, wslservice.exe or DLLs there, and compare them with signed Microsoft binaries.",
+        "Search for wsl.exe or bash.exe executions after the change, and any child processes started from the new path.",
+        "Pivot on the same user and host for earlier alerts, other registry tampering, or network connections from the suspicious folder."
+      ],
+      "false_positives": [
+        "Rule lists them as unlikely; a custom or side-by-side WSL deployment that writes a non-standard path through tooling other than msiexec.",
+        "Administrator or developer testing WSL builds from a local folder.",
+        "Software deployment agents that repair WSL with scripts instead of MSI."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or IT whether the path change was authorized before taking action.",
+        "If it is malicious, isolate the endpoint and preserve the registry value, the folder contents and their hashes.",
+        "Restore InstallLocation to the legitimate WSL path, or reinstall WSL, and then remove the malicious files.",
+        "Investigate how the actor got the privileges to write under HKLM, reset the affected credentials and hunt for the same change on other hosts."
+      ],
+      "severity_rationale": "Medium fits because legitimate changes outside MSI are rare, but the value change alone does not prove that a payload ran."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe redirects WSL InstallLocation to a user-writable ProgramData folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI\\InstallLocation",
+          "Details": "C:\\ProgramData\\WslCache\\",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell sets InstallLocation to a folder under the Public user profile",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI\\InstallLocation",
+          "Details": "C:\\Users\\Public\\Documents\\wsl",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "WSL MSI installer writes InstallLocation (excluded by msiexec filter)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI\\InstallLocation",
+          "Details": "C:\\Program Files\\WSL\\",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Repair script restores the standard WSL path (excluded by legitimate path filter)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0311.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI\\InstallLocation",
+          "Details": "C:\\Program Files\\WSL",
+          "User": "ANDES\\admin.soporte"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

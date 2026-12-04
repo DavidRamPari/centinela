@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "acd74772-5f88-45c7-956b-6a7b36c294d2",
+    "title": "Removal Of SD Value to Hide Schedule Task - Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Sittikorn S",
+    "path": "windows/registry/registry_delete/registry_delete_schtasks_hide_task_via_sd_value_removal.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_delete/registry_delete_schtasks_hide_task_via_sd_value_removal.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se eliminó un valor de registro cuya ruta contiene 'SD' bajo la clave TaskCache\\Tree de una tarea programada. Quitar el valor SD (Security Descriptor) de una tarea la oculta de schtasks y del Programador de tareas, pero la tarea sigue ejecutándose.",
+      "what_it_detects": "Eventos de eliminación de registro donde TargetObject contiene '\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\' y también 'SD'. Es la técnica que usa el malware Tarrask para ocultar tareas programadas.",
+      "why_it_matters": "Una tarea oculta le da persistencia al atacante y no aparece en la enumeración habitual. Para borrar el valor SD se necesitan privilegios de SYSTEM, por lo que el equipo probablemente ya está comprometido. Corresponde a debilitamiento de defensas (T1685).",
+      "triage_steps": [
+        "En TargetObject, identifique el nombre de la tarea (el segmento bajo Tree\\) y confirme que se borró el valor SD y que no es solo un nombre que contiene 'sd'.",
+        "Revise Image, ProcessId y User. Si lo borró reg.exe, PowerShell o un binario desconocido ejecutándose como SYSTEM, es muy sospechoso.",
+        "Abra la clave Tree\\<nombre>, lea el GUID del valor Id y consulte Actions en TaskCache\\Tasks\\{GUID} para ver qué ejecuta la tarea.",
+        "Revise C:\\Windows\\System32\\Tasks\\<nombre> y el binario que lanza la tarea. Obtenga el hash y la firma.",
+        "Investigue el mismo host +/- 15 minutos: creación de tareas, PsExec, instalación de servicios y acceso a credenciales.",
+        "Busque alertas previas de este host y usuario, y el mismo nombre de tarea en otros endpoints."
+      ],
+      "false_positives": [
+        "En la regla, el campo falsepositives dice Unknown. Las herramientas legítimas rara vez eliminan solo el valor SD.",
+        "Un desinstalador o una herramienta de gestión que borra los valores de una tarea uno por uno. Verifique Image y si se eliminó la tarea completa.",
+        "Una tarea cuyo nombre contiene 'sd' (sin distinguir mayúsculas) cuando se borró otro valor."
+      ],
+      "response_steps": [
+        "Confirme que la tarea está oculta: schtasks /query no la muestra, pero sus claves siguen en el registro.",
+        "Si la acción o el binario son maliciosos, aísle el endpoint y preserve el hive del registro y el archivo de la tarea.",
+        "Después de verificar, elimine las claves Tree y Tasks\\{GUID}, el archivo de la tarea y el payload. Luego busque otras tareas ocultas en toda la flota.",
+        "Investigue cómo se obtuvo SYSTEM, restablezca las credenciales expuestas y mantenga el monitoreo del host."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la acción es poco común y está muy ligada a la persistencia sigilosa, aunque que 'SD' aparezca dentro de otros textos puede generar casos benignos."
+    },
+    "en": {
+      "summary": "A registry value whose path contains 'SD' was deleted under the TaskCache\\Tree key of a scheduled task. Removing a task's SD (Security Descriptor) value hides it from schtasks and Task Scheduler while it keeps running.",
+      "what_it_detects": "Registry delete events where TargetObject contains both '\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\' and 'SD'. This is the Tarrask technique for hiding scheduled tasks.",
+      "why_it_matters": "A hidden scheduled task gives an attacker persistence that standard enumeration does not show. Deleting the SD value needs SYSTEM rights, so the host is probably already fully compromised. This is defense impairment (T1685).",
+      "triage_steps": [
+        "From TargetObject, get the task name (the path segment under Tree\\) and check that the deleted value is SD, not a task name that happens to contain 'sd'.",
+        "Look at Image, ProcessId and User. Deletion by reg.exe, PowerShell or an unknown binary running as SYSTEM is highly suspicious.",
+        "Open the Tree\\<name> key, read its Id GUID, then read TaskCache\\Tasks\\{GUID} Actions to find what the task runs.",
+        "Check C:\\Windows\\System32\\Tasks\\<name> and the binary the task launches. Get hashes and signer details.",
+        "Pivot on the same host within +/- 15 minutes for task creation, PsExec or service installs, and credential access.",
+        "Look for earlier alerts for this host and user, and for the same task name on other endpoints."
+      ],
+      "false_positives": [
+        "The rule's falsepositives field says Unknown. Legitimate tools rarely remove only the SD value.",
+        "An uninstaller or management tool cleaning up task values one by one can trigger it. Check the Image and whether the whole task was removed.",
+        "A task name that contains 'sd' (case-insensitive) when some other value was deleted."
+      ],
+      "response_steps": [
+        "Confirm the task is hidden: schtasks /query does not list it, but its registry keys still exist.",
+        "Isolate the endpoint if the action or binary is malicious, and preserve the registry hive and the task file.",
+        "After verification, remove the task keys (Tree and Tasks\\{GUID}), the task file and the payload. Then hunt for other hidden tasks across the fleet.",
+        "Investigate how SYSTEM access was gained, reset exposed credentials, and keep monitoring the host."
+      ],
+      "severity_rationale": "Medium fits because the action is rare and strongly tied to stealthy persistence, though 'SD' substring matches can occasionally be benign."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Tarrask-style removal of the SD value of a task by a process running as SYSTEM",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\WinUpdate\\SD",
+          "Image": "C:\\ProgramData\\svc\\winupd.exe",
+          "ProcessId": 4312,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Computer": "WS-0142"
+        }
+      },
+      {
+        "description": "reg.exe deleting the SD value of a task stored in a subfolder",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\Microsoft\\Windows\\UpdateCheck\\SD",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 7788,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Computer": "SRV-FILE-02"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate deletion of an entire task key by the Task Scheduler service. The path contains no 'SD'.",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteKey",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\GoogleUpdateTaskMachineUA",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "ProcessId": 1520,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Computer": "WS-0142"
+        }
+      },
+      {
+        "description": "SD value deleted from a different registry path, not under TaskCache\\Tree",
+        "event": {
+          "EventID": 12,
+          "EventType": "DeleteValue",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\CompatibilityAdapter\\SD",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "ProcessId": 1520,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Computer": "WS-0142"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

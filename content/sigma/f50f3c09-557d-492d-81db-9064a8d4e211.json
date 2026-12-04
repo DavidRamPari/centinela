@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "f50f3c09-557d-492d-81db-9064a8d4e211",
+    "title": "Suspicious Execution Of Renamed Sysinternals Tools - Registry",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_pua_sysinternals_renamed_execution_via_eula.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_pua_sysinternals_renamed_execution_via_eula.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1588.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cuyo nombre de archivo no coincide con ningún binario conocido de Sysinternals escribió el valor EulaAccepted bajo la clave de una herramienta de Sysinternals. Normalmente indica que se ejecutó una herramienta de Sysinternals renombrada.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene una clave de Sysinternals (PsExec, ProcDump, SDelete, Handle, Process Explorer, PsPasswd, entre otras) y termina en \\EulaAccepted, salvo que Image termine con el nombre original de la herramienta.",
+      "why_it_matters": "Los atacantes renombran herramientas de doble uso de Sysinternals para evadir detecciones basadas en nombre. PsExec permite movimiento lateral, ProcDump puede volcar credenciales de LSASS y SDelete puede borrar evidencia. Corresponde a ATT&CK T1588.002 (obtención de herramientas).",
+      "triage_steps": [
+        "Revise Image y TargetObject: identifique la herramienta y la ruta del binario renombrado (Temp, Public, ProgramData o perfiles de usuario son sospechosos).",
+        "Obtenga el hash de Image y revise su información de versión (OriginalFileName, firmante). Una firma válida de Microsoft Sysinternals confirma el renombrado.",
+        "Ubique el evento de creación de proceso de Image: revise CommandLine, ParentImage y la cuenta de usuario.",
+        "Para ProcDump busque lsass en CommandLine o archivos .dmp nuevos; para PsExec busque equipos remotos y servicios PSEXESVC en otros hosts.",
+        "Pivote en el mismo host +/- 15 minutos: descargas de archivos, acceso a credenciales, inicios de sesión de red y borrado de archivos.",
+        "Busque alertas previas del mismo usuario, host y hash en todo el entorno."
+      ],
+      "false_positives": [
+        "Variantes legítimas que no están en el filtro, como sdelete64.exe, o nombres nuevos de binarios de Sysinternals.",
+        "Administradores o paquetes de TI que renombran herramientas por comodidad, o software RMM y de despliegue que incluye PsExec con otro nombre.",
+        "Scripts, reg.exe o GPO que aceptan la EULA de antemano, por lo que Image es reg.exe, powershell.exe o un agente de despliegue."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o responsable del sistema si la ejecución fue autorizada y forma parte de un cambio documentado.",
+        "Si no fue autorizada, aísle el host y preserve el binario, la memoria y los logs relevantes.",
+        "Si ProcDump apuntó a LSASS o PsExec se usó en remoto, restablezca las credenciales afectadas e investigue los hosts destino.",
+        "Elimine el binario renombrado tras recolectarlo, bloquee su hash y agregue exclusiones solo para herramientas legítimas verificadas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque renombrar herramientas administrativas firmadas es una evasión deliberada con poca justificación legítima y suele preceder al robo de credenciales o al movimiento lateral."
+    },
+    "en": {
+      "summary": "A process whose file name does not match any known Sysinternals binary wrote the EulaAccepted value under a Sysinternals tool key. This usually means a Sysinternals tool was renamed before being run.",
+      "what_it_detects": "Registry set events where TargetObject contains a Sysinternals key (PsExec, ProcDump, SDelete, Handle, Process Explorer, PsPasswd, among others) and ends with \\EulaAccepted, unless Image ends with one of the original tool file names.",
+      "why_it_matters": "Attackers rename dual-use Sysinternals tools so that name-based detections miss them. PsExec enables lateral movement, ProcDump can dump LSASS credentials and SDelete can wipe evidence. Maps to ATT&CK T1588.002 (obtaining tools).",
+      "triage_steps": [
+        "Read Image and TargetObject: identify which tool key was written and where the renamed binary lives (Temp, Public, ProgramData and user profiles are suspicious).",
+        "Hash the Image file and check its version info (OriginalFileName, signer). A valid Microsoft Sysinternals signature confirms a renamed tool.",
+        "Find the process creation event for Image: review CommandLine, ParentImage and the user account.",
+        "For ProcDump look for lsass in CommandLine or new .dmp files; for PsExec look for remote targets and PSEXESVC services on other hosts.",
+        "Pivot on the same host +/- 15 minutes for file downloads, credential access, network logons and file deletion.",
+        "Check earlier alerts for the same user, host and hash across the environment."
+      ],
+      "false_positives": [
+        "Legitimate variants missing from the filter, such as sdelete64.exe, or newer Sysinternals binary names.",
+        "Admins or IT packages renaming tools for convenience, or RMM and deployment software that bundles PsExec under its own name.",
+        "Scripts, reg.exe or GPO pre-accepting the EULA, so Image is reg.exe, powershell.exe or a deployment agent."
+      ],
+      "response_steps": [
+        "Confirm with the user or system owner whether the execution was authorized and documented change work.",
+        "If not authorized, isolate the host and preserve the binary, memory and relevant logs.",
+        "If ProcDump targeted LSASS or PsExec was used remotely, reset affected credentials and investigate the target hosts.",
+        "Remove the renamed binary after collection, block its hash, and add tuned exclusions only for verified legitimate tooling."
+      ],
+      "severity_rationale": "High fits because renaming signed admin tools is a deliberate evasion step with little legitimate reason and often precedes credential theft or lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ProcDump renamed to svchelper.exe in Public folder accepts the EULA",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\Public\\svchelper.exe",
+          "ProcessId": 6120,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Sysinternals\\ProcDump\\EulaAccepted",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "PsExec renamed to update.exe in ProgramData accepts the EULA",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "User": "ANDES\\svc_backup",
+          "Image": "C:\\ProgramData\\update.exe",
+          "ProcessId": 4388,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1210\\Software\\Sysinternals\\PsExec\\EulaAccepted",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Original PsExec64.exe run by an admin; Image matches the filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0201.andes.example.com",
+          "User": "ANDES\\admin_mlopez",
+          "Image": "C:\\Tools\\Sysinternals\\PsExec64.exe",
+          "ProcessId": 7012,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1301\\Software\\Sysinternals\\PsExec\\EulaAccepted",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "Renamed binary writes a non-EULA Sysinternals value; TargetObject does not end with EulaAccepted",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\Desktop\\pe.exe",
+          "ProcessId": 5540,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Sysinternals\\Process Explorer\\WindowPlacement",
+          "Details": "Binary Data"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

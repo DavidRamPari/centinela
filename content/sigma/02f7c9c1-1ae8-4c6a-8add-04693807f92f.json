@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "02f7c9c1-1ae8-4c6a-8add-04693807f92f",
+    "title": "Potential Access Token Abuse",
+    "level": "medium",
+    "status": "test",
+    "author": "Michaela Adams, Zach Mathis",
+    "path": "windows/builtin/security/account_management/win_security_access_token_abuse.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/account_management/win_security_access_token_abuse.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1134.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un inicio de sesión NewCredentials (tipo 9) mediante la API LogonUser de Advapi con nivel de suplantación, patrón usado al duplicar y suplantar tokens con credenciales alternas.",
+      "what_it_detects": "Evento de seguridad 4624 con LogonType 9, LogonProcessName Advapi, AuthenticationPackageName Negotiate e ImpersonationLevel %%1833 (Impersonation), típico de LogonUser con LOGON32_LOGON_NEW_CREDENTIALS seguido de DuplicateToken(Ex)/ImpersonateLoggedOnUser.",
+      "why_it_matters": "La manipulación de tokens de acceso (ATT&CK T1134.001, suplantación o robo de tokens) permite actuar en la red como otra cuenta sin cambiar la sesión local, facilitando movimiento lateral sigiloso y escalamiento de privilegios.",
+      "triage_steps": [
+        "Revise SubjectUserName, ProcessName y ProcessId: identifique qué cuenta y binario solicitó el inicio de sesión y si ese binario lo hace normalmente.",
+        "Compare TargetUserName con TargetOutboundUserName/TargetOutboundDomainName; credenciales salientes de una cuenta privilegiada o ajena son sospechosas.",
+        "Analice el árbol de procesos del ProcessId (Sysmon 1 o 4688): proceso padre, línea de comandos, hash, firma y rutas temporales o de usuario.",
+        "En el mismo host +/- 15 minutos, busque inicios de sesión de red salientes (4624 tipo 3, 4648) hacia otros equipos con la cuenta saliente.",
+        "Pivote por la cuenta saliente en todo el entorno: hosts nuevos, acceso SMB/WinRM/RDP, uso de recursos administrativos, creación de servicios.",
+        "Consulte alertas previas para este host y SubjectUserName, y si el proceso es un antivirus o agente de gestión conocido."
+      ],
+      "false_positives": [
+        "Componentes de antivirus o EDR que suplantan usuarios con credenciales alternas, como indica la regla.",
+        "Agentes de respaldo, inventario o despliegue que acceden a recursos compartidos con credenciales de servicio.",
+        "Administradores o scripts que usan LogonUser con NewCredentials para acceder a otro dominio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el proceso y el uso de la cuenta saliente son esperados; documente agentes legítimos para ajuste.",
+        "Si no hay explicación, aísle el endpoint y capture memoria y el binario antes de terminar procesos.",
+        "Restablezca la contraseña de la cuenta saliente, revoque sus sesiones y revise su actividad en los hosts alcanzados.",
+        "Elimine herramientas y persistencia maliciosas, y busque el mismo hash o comportamiento en otros endpoints.",
+        "Recupere desde un estado limpio si es necesario y agregue filtros solo para valores de ProcessName verificados."
+      ],
+      "severity_rationale": "Nivel medio porque el patrón es un indicador fuerte de abuso de tokens, pero también lo genera software legítimo de seguridad y gestión."
+    },
+    "en": {
+      "summary": "A process created a NewCredentials logon (type 9) through the Advapi LogonUser API with impersonation level, a pattern used when tokens are duplicated and impersonated with alternate credentials.",
+      "what_it_detects": "Security event 4624 with LogonType 9, LogonProcessName Advapi, AuthenticationPackageName Negotiate and ImpersonationLevel %%1833 (Impersonation), typical of LogonUser with LOGON32_LOGON_NEW_CREDENTIALS followed by DuplicateToken(Ex)/ImpersonateLoggedOnUser.",
+      "why_it_matters": "Access token manipulation (ATT&CK T1134.001, Token Impersonation/Theft) lets an attacker act on the network as another account while the local session stays unchanged, enabling stealthy lateral movement and privilege escalation.",
+      "triage_steps": [
+        "Read SubjectUserName, ProcessName and ProcessId: identify which account and binary requested the logon, and whether that binary normally does so.",
+        "Compare TargetUserName with TargetOutboundUserName/TargetOutboundDomainName; outbound credentials for a privileged or unrelated account are suspicious.",
+        "Review the process tree for ProcessId (Sysmon 1 or 4688): parent, command line, hash, signature and path such as temp or user folders.",
+        "On the same host +/- 15 minutes, look for outbound network logons (4624 type 3, 4648) to other hosts using the outbound account.",
+        "Pivot on the outbound account across the estate: new hosts, SMB/WinRM/RDP access, admin share use, service creation.",
+        "Check earlier alerts for this host and SubjectUserName, and whether the process is a known AV or management agent."
+      ],
+      "false_positives": [
+        "Anti-virus or EDR components that impersonate users with alternate credentials, as noted by the rule.",
+        "Backup, inventory or deployment agents that access network shares with service credentials.",
+        "Administrators or scripts using LogonUser with NewCredentials to reach another domain."
+      ],
+      "response_steps": [
+        "Verify with the system owner whether the process and outbound account usage are expected; document confirmed benign agents for tuning.",
+        "If unexplained, isolate the endpoint and capture memory and the process image before terminating anything.",
+        "Reset the outbound account's password and revoke its sessions; review its activity on reached hosts.",
+        "Remove the malicious tooling and persistence, then hunt for the same hash or behavior on other endpoints.",
+        "Restore from clean state if needed and add filters only for verified legitimate ProcessName values."
+      ],
+      "severity_rationale": "Medium fits because the pattern is a strong token-abuse indicator but is also produced by some legitimate security and management software."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in a user temp folder creates a NewCredentials logon via Advapi with impersonation level, outbound credentials for a domain admin.",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 9,
+          "LogonProcessName": "Advapi",
+          "AuthenticationPackageName": "Negotiate",
+          "ImpersonationLevel": "%%1833",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "TargetOutboundUserName": "adm_mrojas",
+          "TargetOutboundDomainName": "ANDES",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe",
+          "ProcessId": "0x1a2c",
+          "IpAddress": "::1",
+          "LogonId": "0x5f3e21"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "runas /netonly style logon type 9 through seclogo, so LogonProcessName is not Advapi.",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 9,
+          "LogonProcessName": "seclogo",
+          "AuthenticationPackageName": "Negotiate",
+          "ImpersonationLevel": "%%1833",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetOutboundUserName": "svc_report",
+          "TargetOutboundDomainName": "ANDES",
+          "ProcessName": "C:\\Windows\\System32\\svchost.exe",
+          "IpAddress": "::1"
+        }
+      },
+      {
+        "description": "Ordinary network logon (type 3) via NtLmSsp from a file server client.",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "FS-01.andes.example.com",
+          "LogonType": 3,
+          "LogonProcessName": "NtLmSsp",
+          "AuthenticationPackageName": "NTLM",
+          "ImpersonationLevel": "%%1833",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "ProcessName": "-",
+          "IpAddress": "192.0.2.45"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

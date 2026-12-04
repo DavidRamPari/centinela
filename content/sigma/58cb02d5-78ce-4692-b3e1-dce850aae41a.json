@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "58cb02d5-78ce-4692-b3e1-dce850aae41a",
+    "title": "Alternate PowerShell Hosts Pipe",
+    "level": "medium",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g, Tim Shelton",
+    "path": "windows/pipe_created/pipe_created_powershell_alternate_host_pipe.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/pipe_created/pipe_created_powershell_alternate_host_pipe.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que no está en la lista de hosts conocidos de PowerShell creó un named pipe \\PSHost, lo que indica que cargó el motor de PowerShell. Así un atacante puede ejecutar PowerShell sin iniciar powershell.exe.",
+      "what_it_detects": "Eventos de Sysmon de creación de named pipes (Event ID 17/18) donde PipeName empieza con \\PSHost y la Image no es powershell.exe, pwsh.exe, ISE, wsmprovhost.exe, wmiprvse.exe, w3wp.exe, SQLPS, Exchange, Citrix ni otro host de Microsoft filtrado.",
+      "why_it_matters": "Cualquier proceso .NET, como rundll32, un loader propio o un implante, puede cargar el motor de PowerShell (System.Management.Automation). Corresponde a ATT&CK T1059.001 (PowerShell) y evade las detecciones que solo buscan powershell.exe.",
+      "triage_steps": [
+        "Identifique Image y ProcessId. El nombre del pipe suele terminar con el nombre del proceso (\\PSHost.<hora>.<PID>.DefaultAppDomain.<nombre>), así que confirme que coincide con la Image.",
+        "Revise la ruta, la firma, el hash y la reputación de la Image. Las rutas escribibles por el usuario, como AppData, Temp, Public o ProgramData, son sospechosas.",
+        "Busque el evento de creación de ese ProcessId y revise CommandLine, ParentImage, usuario y nivel de integridad.",
+        "Revise en el host los logs de Script Block (4104) y Module (4103) de PowerShell en +/- 15 minutos para ver qué código se ejecutó.",
+        "Pivote en el mismo host en +/- 15 minutos: conexiones de red, escritura de archivos, carga de System.Management.Automation y procesos hijos.",
+        "Busque la misma Image o el mismo hash en otros endpoints y revise alertas previas de este host y usuario."
+      ],
+      "false_positives": [
+        "Aplicaciones legítimas que integran PowerShell directamente, como agentes de gestión, instaladores o herramientas de backup y monitoreo.",
+        "Consolas administrativas y herramientas de terceros que los filtros no cubren, como agentes RMM o de despliegue.",
+        "Herramientas de desarrollo como Visual Studio, extensiones de VS Code o automatizaciones .NET propias que alojan runspaces."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si la aplicación está aprobada. Si lo está, agregue una exclusión específica por ruta completa y firmante.",
+        "Si la actividad es maliciosa o no tiene explicación, aísle el endpoint y preserve la memoria y el binario para su análisis.",
+        "Después de recolectar la evidencia, finalice el proceso, bloquee el hash y elimine la persistencia que encuentre.",
+        "Si los logs muestran acceso a credenciales, restablezca las del usuario involucrado y busque el mismo artefacto en todo el entorno."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque integrar PowerShell es una técnica de evasión conocida, pero muchos productos legítimos también lo hacen, así que la alerta requiere contexto antes de escalar."
+    },
+    "en": {
+      "summary": "A process outside the list of known PowerShell hosts created a \\PSHost named pipe, which means it loaded the PowerShell engine. Attackers can run PowerShell this way without starting powershell.exe.",
+      "what_it_detects": "Sysmon named pipe creation events (Event ID 17/18) where PipeName starts with \\PSHost and Image is not powershell.exe, pwsh.exe, the ISE, wsmprovhost.exe, wmiprvse.exe, w3wp.exe, SQLPS, Exchange, Citrix or another filtered Microsoft host.",
+      "why_it_matters": "The PowerShell engine (System.Management.Automation) can be loaded by any .NET process, such as rundll32, a custom loader or a malicious implant. This is ATT&CK T1059.001 (PowerShell), and it gets past detections that only look for powershell.exe.",
+      "triage_steps": [
+        "Identify Image and ProcessId. The pipe name usually ends with the hosting process name (\\PSHost.<time>.<PID>.DefaultAppDomain.<name>), so confirm it matches the Image.",
+        "Check Image path, signer, hash and reputation. Treat binaries in user-writable paths like AppData, Temp, Public or ProgramData as suspicious.",
+        "Pull the process creation event for that ProcessId: review CommandLine, ParentImage, user and integrity level.",
+        "Review PowerShell Script Block (4104) and Module (4103) logs on the host within +/- 15 minutes to see what code ran.",
+        "Pivot on the same host within +/- 15 minutes for network connections, file writes, DLL loads of System.Management.Automation and child processes.",
+        "Search for the same Image or hash on other endpoints and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Legitimate applications that embed PowerShell directly, for example management agents, installers, backup or monitoring tools.",
+        "Admin consoles and vendor tools not covered by the filters, such as third-party RMM or deployment agents.",
+        "Developer tools such as Visual Studio, VS Code extensions or custom .NET automation that host runspaces."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the hosting application is approved, and add a narrow exclusion by full path and signer if it is.",
+        "If the activity is malicious or unexplained, isolate the endpoint and preserve memory and the binary for analysis.",
+        "Terminate the hosting process after evidence is collected. Block its hash and remove any persistence you find.",
+        "Reset credentials of the involved user if script logs show credential access, then hunt for the same artifact across the environment."
+      ],
+      "severity_rationale": "Medium fits because embedded PowerShell is a known evasion method, but many legitimate products also host the engine, so the alert needs context before you escalate."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in the user's AppData loads the PowerShell engine and creates a PSHost pipe",
+        "event": {
+          "EventID": 17,
+          "EventType": "CreatePipe",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessId": 6624,
+          "PipeName": "\\PSHost.133412345678901234.6624.DefaultAppDomain.updater",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "rundll32 hosting PowerShell via an unmanaged loader",
+        "event": {
+          "EventID": 17,
+          "EventType": "CreatePipe",
+          "Computer": "WS-0207.andes.example.com",
+          "ProcessId": 4120,
+          "PipeName": "\\PSHost.133412349999000000.4120.DefaultAppDomain.rundll32",
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Standard Windows PowerShell creating its PSHost pipe, excluded by filter_main_generic",
+        "event": {
+          "EventID": 17,
+          "EventType": "CreatePipe",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessId": 5310,
+          "PipeName": "\\PSHost.133412345600000000.5310.DefaultAppDomain.powershell",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Unusual binary creating a non-PSHost pipe, so selection does not match",
+        "event": {
+          "EventID": 17,
+          "EventType": "CreatePipe",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessId": 6624,
+          "PipeName": "\\mojo.6624.1234.5678901234",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

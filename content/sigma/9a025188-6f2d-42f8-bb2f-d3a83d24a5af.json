@@ -1,0 +1,116 @@
+{
+  "rule": {
+    "id": "9a025188-6f2d-42f8-bb2f-d3a83d24a5af",
+    "title": "Windows AppX Deployment Unsigned Package Installation",
+    "level": "medium",
+    "status": "experimental",
+    "author": "Michael Haag, Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/builtin/appxdeployment_server/win_appxdeployment_server_unsigned_package_installation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/appxdeployment_server/win_appxdeployment_server_unsigned_package_installation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1204.002",
+      "T1553.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se inició el despliegue de un paquete AppX/MSIX con el flag que permite paquetes sin firma (Flags 8388608). Ese valor equivale a usar Add-AppxPackage -AllowUnsigned, es decir, alguien intentó instalar una app sin firma válida en este equipo.",
+      "what_it_detects": "El evento 603 de AppXDeployment-Server (inicio de una operación de despliegue) con Flags igual a 8388608. Ese valor marca una instalación que omite el requisito de firma del paquete.",
+      "why_it_matters": "Los paquetes MSIX/AppX se han usado para distribuir malware que el usuario suele ejecutar por su cuenta (T1204.002). Omitir la firma evade los controles de confianza de firma de código (T1553.005), así que el paquete puede ejecutar código que ningún editor confiable firmó.",
+      "triage_steps": [
+        "Revise el evento 603: ruta o URI del paquete, SID del usuario y hora. Anote si el origen es un archivo local, un recurso compartido o una descarga.",
+        "Busque en el log AppXDeployment-Server del mismo host los eventos 400/404 o 854/855 relacionados para saber si el despliegue terminó bien o falló.",
+        "Busque actividad de PowerShell del mismo usuario en +/- 15 minutos: script blocks 4104 con Add-AppxPackage y -AllowUnsigned, y revise el proceso padre.",
+        "Obtenga el hash del .msix/.appx y consúltelo en inteligencia de amenazas. Revise en AppxManifest.xml los puntos de entrada, las capacidades y cualquier lanzador PSF o script.",
+        "Verifique si el usuario es desarrollador y si el equipo tiene el Modo de desarrollador habilitado o es un equipo de build o de pruebas.",
+        "Revise los procesos lanzados desde la carpeta WindowsApps del paquete y las conexiones de red nuevas que hayan abierto.",
+        "Busque alertas previas para este host, este usuario y este nombre de paquete."
+      ],
+      "false_positives": [
+        "Desarrolladores o testers que instalan builds sin firma durante el desarrollo de una aplicación.",
+        "Equipos internos de empaquetado que prueban conversiones a MSIX antes de firmarlas.",
+        "Equipos de laboratorio o de CI que despliegan paquetes de prueba sin firma."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable de la app que la instalación fue legítima. Documente los equipos de desarrollo aprobados para ajustar la regla.",
+        "Si no es legítima, aísle el endpoint y, después de preservar la evidencia, elimine el paquete con Remove-AppxPackage.",
+        "Recolecte el paquete, su hash y los artefactos de los procesos hijos. Bloquee el hash y la URL de origen.",
+        "Si el payload se ejecutó, restablezca las credenciales del usuario y busque el mismo paquete en otros equipos."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque instalar paquetes sin firma es una vía real de evasión, pero los desarrolladores también lo hacen de forma legítima, así que la alerta necesita contexto antes de escalarla."
+    },
+    "en": {
+      "summary": "An AppX/MSIX package deployment was started with the flag that allows unsigned packages (Flags 8388608), which is what Add-AppxPackage -AllowUnsigned produces. Someone on this host tried to install an app that has no valid signature.",
+      "what_it_detects": "AppXDeployment-Server event 603 (deployment operation started) with Flags equal to 8388608. That flag value marks an install that skips the package signature requirement.",
+      "why_it_matters": "MSIX/AppX packages have been used to deliver malware, and the user often launches them (T1204.002). Skipping signature checks gets around code-signing trust controls (T1553.005), so the package can run code that no trusted publisher signed.",
+      "triage_steps": [
+        "Review event 603: check the package path or URI, the user SID and the time. Note whether the source is a local file, a share or a download.",
+        "Find the matching events 400/404 or 854/855 in the AppXDeployment-Server log for the same host to see whether the deployment succeeded or failed.",
+        "Look for PowerShell activity from the same user within +/- 15 minutes. Check 4104 script blocks for Add-AppxPackage with -AllowUnsigned and look at the parent process.",
+        "Hash the .msix/.appx file and check it against threat intelligence. Inspect AppxManifest.xml for the declared entry points and capabilities, and for any PSF or script launchers.",
+        "Check whether the user is a developer and whether the host has Developer Mode enabled or is a build or test machine.",
+        "Check for processes spawned from the installed package's WindowsApps folder and any new network connections they made.",
+        "Search for earlier alerts on this host, user and package name."
+      ],
+      "false_positives": [
+        "Developers or testers sideloading unsigned builds during app development.",
+        "Internal IT packaging teams testing MSIX conversions before signing them.",
+        "Lab or CI machines that deploy unsigned test packages."
+      ],
+      "response_steps": [
+        "Confirm with the user or the app owner that the install was legitimate. Record approved development hosts for tuning.",
+        "If it is not legitimate, isolate the host and remove the package with Remove-AppxPackage once evidence is preserved.",
+        "Collect the package file, its hash and any child process artifacts. Block the hash and the source URL.",
+        "Reset the user's credentials if the payload ran, and check other hosts for the same package."
+      ],
+      "severity_rationale": "Medium fits because unsigned sideloading is a real way to evade defenses, but developers also do it legitimately, so the alert needs context before anyone escalates it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Deployment started with the AllowUnsigned flag for an MSIX package downloaded to the user's Downloads folder",
+        "event": {
+          "EventID": 603,
+          "Channel": "Microsoft-Windows-AppXDeploymentServer/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "Flags": "8388608",
+          "Path": "file:///C:/Users/jperez/Downloads/UpdateTool.msix",
+          "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1104"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A normal signed package deployment from the Store has a different Flags value",
+        "event": {
+          "EventID": 603,
+          "Channel": "Microsoft-Windows-AppXDeploymentServer/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "Flags": "0",
+          "Path": "file:///C:/Program Files/WindowsApps/Microsoft.WindowsCalculator.msixbundle",
+          "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1104"
+        }
+      },
+      {
+        "description": "Deployment completion event 400 does not match even though it relates to the same package",
+        "event": {
+          "EventID": 400,
+          "Channel": "Microsoft-Windows-AppXDeploymentServer/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "Flags": "8388608",
+          "Path": "file:///C:/Users/jperez/Downloads/UpdateTool.msix"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

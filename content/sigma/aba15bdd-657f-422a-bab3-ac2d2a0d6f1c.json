@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "aba15bdd-657f-422a-bab3-ac2d2a0d6f1c",
+    "title": "Potentially Suspicious DMP/HDMP File Creation",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_dump_file_susp_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_dump_file_susp_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un shell o intérprete de scripts (cmd, PowerShell, pwsh, cscript, wscript o mshta) creó un archivo con extensión .dmp, .dump o .hdmp. Puede tratarse de un script que gestiona volcados por fallos o de un volcado de memoria para robar credenciales.",
+      "what_it_detects": "Eventos de creación de archivos en los que Image termina en cmd.exe, cscript.exe, mshta.exe, powershell.exe, pwsh.exe o wscript.exe y TargetFilename termina en .dmp, .dump o .hdmp.",
+      "why_it_matters": "Los volcados de memoria pueden contener credenciales, tokens y otros secretos. Si un script o un shell escribe uno directamente, puede indicar el volcado de memoria de un proceso (por ejemplo, LSASS) o la preparación de un volcado para exfiltrarlo. La regla está etiquetada como evasión (stealth).",
+      "triage_steps": [
+        "Revisar TargetFilename: ruta, nombre y tamaño. Nombres como lsass.dmp o rutas en Temp, Public, ProgramData o carpetas web son más sospechosos que las carpetas de WER o CrashDumps.",
+        "Identificar el proceso que coincide con Image y obtener su CommandLine, usuario y ParentImage. Buscar MiniDumpWriteDump, comsvcs.dll MiniDump, Out-Minidump, rundll32 o comandos codificados.",
+        "Revisar eventos de acceso a procesos en el mismo host (±15 minutos) en busca de handles abiertos a lsass.exe u otros procesos sensibles.",
+        "Verificar si luego el archivo se comprimió, se renombró, se copió a un recurso compartido o se subió. Revisar las conexiones de red del mismo árbol de procesos.",
+        "Comparar con el historial del host: comprobar si un script administrativo conocido genera volcados allí de forma periódica.",
+        "Buscar alertas anteriores del mismo usuario y host, sobre todo de acceso a credenciales, inicios de sesión nuevos o movimiento lateral."
+      ],
+      "false_positives": [
+        "Scripts administrativos de PowerShell o VBScript que recopilan volcados por fallos y los mueven a otras carpetas.",
+        "Scripts de soporte o diagnóstico que ejecutan ProcDump o herramientas similares para investigar el fallo de una aplicación.",
+        "Instaladores o scripts de actualización que copian archivos .dmp existentes durante tareas de limpieza."
+      ],
+      "response_steps": [
+        "Confirmar el proceso de origen del volcado y si el responsable del script lo autorizó. Conservar una copia del archivo y su hash como evidencia.",
+        "Si se volcó LSASS u otro proceso que guarda credenciales, aislar el endpoint y considerar comprometidas todas las cuentas que iniciaron sesión en él.",
+        "Restablecer las credenciales afectadas y revocar sus sesiones y tokens. Buscar el uso de esas credenciales desde otros hosts.",
+        "Después de preservar la evidencia, eliminar los volcados y las herramientas no autorizados y documentar los scripts legítimos para ajustar la regla."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque crear un volcado es una señal fuerte de robo de credenciales, pero los scripts administrativos y de diagnóstico también pueden generar volcados de forma legítima."
+    },
+    "en": {
+      "summary": "A shell or script host (cmd, PowerShell, pwsh, cscript, wscript or mshta) created a file ending in .dmp, .dump or .hdmp. That can be a script handling crash dumps, or someone dumping process memory to steal credentials.",
+      "what_it_detects": "File creation events where Image ends with cmd.exe, cscript.exe, mshta.exe, powershell.exe, pwsh.exe or wscript.exe and TargetFilename ends with .dmp, .dump or .hdmp.",
+      "why_it_matters": "Memory dumps can contain credentials, tokens and other secrets. If a script or shell writes one directly, process memory may be getting dumped (for example LSASS) or a crash dump may be getting staged for exfiltration. The rule is tagged as stealth.",
+      "triage_steps": [
+        "Review TargetFilename: path, name and size. Names like lsass.dmp, or files in Temp, Public, ProgramData or web folders, are more suspicious than files in WER or CrashDumps folders.",
+        "Find the process that matches Image and get its CommandLine, user and ParentImage. Look for MiniDumpWriteDump, comsvcs.dll MiniDump, Out-Minidump, rundll32 or encoded commands.",
+        "Check process access events on the same host within +/- 15 minutes for handles opened to lsass.exe or other sensitive processes.",
+        "Check whether the file was later compressed, renamed, copied to a share or uploaded. Review network connections from the same process tree.",
+        "Compare with this host's history: check whether a known admin script creates dumps there on a regular schedule.",
+        "Look for earlier alerts for the same user and host, especially credential access, new logons or lateral movement."
+      ],
+      "false_positives": [
+        "Admin PowerShell or VBScript scripts that collect crash dumps and move them to other folders.",
+        "Support or diagnostic scripts that start ProcDump or similar tools to troubleshoot an application crash.",
+        "Software installers or update scripts that copy existing .dmp files while cleaning up."
+      ],
+      "response_steps": [
+        "Confirm the dump's source process and whether a script owner approved it. Keep a copy of the file and its hash as evidence.",
+        "If LSASS or another credential-holding process was dumped, isolate the endpoint and treat every account logged on to it as compromised.",
+        "Reset the affected credentials and revoke their sessions and tokens. Hunt for use of those credentials from other hosts.",
+        "After you preserve evidence, remove the unauthorized dumps and tools, then document approved scripts for tuning."
+      ],
+      "severity_rationale": "Medium fits because dump creation is a strong credential-theft signal, but admin and diagnostic scripts can create dumps for legitimate reasons."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell writes an LSASS dump into a temp folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\lsass.dmp",
+          "CreationUtcTime": "2024-05-14 10:22:31.512"
+        }
+      },
+      {
+        "description": "cmd.exe creates a .hdmp file in ProgramData",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 4432,
+          "TargetFilename": "C:\\ProgramData\\out\\proc.HDMP",
+          "CreationUtcTime": "2024-05-14 10:25:02.100"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Windows Error Reporting (WerFault.exe) writes a crash dump, not a shell or script host",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\WerFault.exe",
+          "ProcessId": 3100,
+          "TargetFilename": "C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER1A2B.tmp.hdmp",
+          "CreationUtcTime": "2024-05-14 09:10:44.000"
+        }
+      },
+      {
+        "description": "PowerShell creates a log file with a non-dump extension",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\dump_report.txt",
+          "CreationUtcTime": "2024-05-14 11:00:00.000"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

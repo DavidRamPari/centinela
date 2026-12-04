@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "71886b70-d7b4-4dbf-acce-87d2ca135262",
+    "title": "Suspicious Rejected SMB Guest Logon From IP",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), KevTheHermit, fuzzyf10w",
+    "path": "windows/builtin/smbclient/security/win_smbclient_security_susp_failed_guest_logon.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/smbclient/security/win_smbclient_security_susp_failed_guest_logon.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1110.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El cliente SMB de un equipo Windows rechazó un inicio de sesión de invitado sin usuario hacia un servidor identificado por una dirección IP. Puede indicar un intento de PrintNightmare (CVE-2021-1675) en el que el equipo intenta cargar una DLL desde un recurso compartido remoto.",
+      "what_it_detects": "Eventos 31017 del canal SMBClient/Security con UserName vacío y ServerName que comienza con '\\1', es decir, un servidor accedido por IP. Las IP que empiezan con otros dígitos no generan alerta.",
+      "why_it_matters": "Los exploits públicos de PrintNightmare hacen que el servicio Spooler obtenga una DLL desde un recurso SMB anónimo del atacante. Si se carga, permite ejecución remota de código como SYSTEM. La regla está etiquetada como acceso a credenciales (T1110.001, adivinación de contraseñas).",
+      "triage_steps": [
+        "Identifica el equipo (Computer) y la IP en ServerName; determina si es interna, conocida o externa, y quién la administra.",
+        "Revisa en el mismo equipo, +/- 15 minutos, los logs PrintService (Admin y Operational) en busca de instalación de drivers o errores al cargar DLL.",
+        "Busca DLL nuevas en C:\\Windows\\System32\\spool\\drivers\\x64\\3\\ y subcarpetas; calcula su hash y verifica su reputación.",
+        "Correlaciona conexiones salientes al puerto 445 hacia esa IP (Sysmon 3, firewall, netflow) e identifica el proceso origen, especialmente spoolsv.exe.",
+        "Revisa los eventos 4624/4625 en el equipo para conexiones RPC entrantes desde la misma IP u otros hosts alrededor de la alerta.",
+        "Busca la misma IP en ServerName en otros equipos y revisa alertas previas sobre el host o la IP."
+      ],
+      "false_positives": [
+        "Respaldo a cuenta de invitado tras fallar el inicio de sesión con una cuenta específica.",
+        "Usuarios que mapean por IP un NAS o dispositivo heredado configurado con acceso de invitado.",
+        "Scripts o aplicaciones que acceden a recursos compartidos por IP sin credenciales."
+      ],
+      "response_steps": [
+        "Confirma si el acceso proviene de un usuario o aplicación legítima; si es así, documéntalo y ajusta la excepción.",
+        "Si spoolsv.exe intervino o hay DLL sospechosas, aísla el endpoint de la red tras validarlo con el responsable.",
+        "Bloquea la IP de ServerName en el perímetro y en el firewall interno para el puerto 445.",
+        "Detén o deshabilita el servicio Print Spooler donde no sea necesario y verifica que los parches de PrintNightmare estén aplicados.",
+        "Preserva y analiza las DLL encontradas antes de eliminarlas; busca persistencia y restablece credenciales si hubo ejecución."
+      ],
+      "severity_rationale": "Media: el evento por sí solo solo muestra un acceso de invitado rechazado y tiene causas legítimas, pero puede ser un intento temprano de ejecución remota en el Spooler."
+    },
+    "en": {
+      "summary": "A Windows host's SMB client rejected a guest logon with no username to a server addressed by IP. This may be a PrintNightmare (CVE-2021-1675) attempt where the host tries to load a DLL from a remote share.",
+      "what_it_detects": "SMBClient/Security event 31017 with an empty UserName and a ServerName starting with '\\1', meaning a server reached by IP address. The rule misses IPs that start with other digits.",
+      "why_it_matters": "Public PrintNightmare exploits make the Spooler service fetch a DLL from an attacker's anonymous SMB share. If the DLL loads, the attacker gets remote code execution as SYSTEM. The rule is tagged credential access (T1110.001, password guessing).",
+      "triage_steps": [
+        "Identify the host (Computer) and the IP in ServerName. Determine whether it is internal, known or external, and who owns it.",
+        "On the same host within +/- 15 minutes, review the PrintService Admin and Operational logs for driver installs or DLL load errors.",
+        "Look for new DLLs in C:\\Windows\\System32\\spool\\drivers\\x64\\3\\ and its subfolders. Hash them and check their reputation.",
+        "Correlate outbound port 445 connections to that IP (Sysmon 3, firewall, netflow) and find the source process, especially spoolsv.exe.",
+        "Review 4624/4625 events on the host for inbound RPC connections around the alert from that IP or other hosts.",
+        "Search other hosts for the same ServerName IP and check earlier alerts for this host or IP."
+      ],
+      "false_positives": [
+        "Fallback to the guest account after a failed logon with a specific account.",
+        "Users mapping a NAS or legacy device by IP when it allows guest access.",
+        "Scripts or applications that access shares by IP without credentials."
+      ],
+      "response_steps": [
+        "Confirm whether a legitimate user or application made the access. If so, document it and tune an exception.",
+        "If spoolsv.exe was involved or you find suspicious DLLs, confirm with the owner, then isolate the endpoint.",
+        "Block the ServerName IP on port 445 at the perimeter and on internal firewalls.",
+        "Stop or disable Print Spooler where it is not needed, and verify that the PrintNightmare patches are installed.",
+        "Preserve and analyze any DLLs you find before removing them. Hunt for persistence and reset credentials if code ran."
+      ],
+      "severity_rationale": "Medium fits because the event alone only shows a rejected guest logon and has benign causes, but it may be an early attempt at Spooler remote code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Guest logon with an empty username rejected for an SMB share addressed by IP, consistent with a PrintNightmare DLL fetch",
+        "event": {
+          "EventID": 31017,
+          "Channel": "Microsoft-Windows-SMBClient/Security",
+          "Computer": "WS-0142.andes.example.com",
+          "UserName": "",
+          "ServerName": "\\192.0.2.45",
+          "ShareName": "\\\\192.0.2.45\\share"
+        }
+      },
+      {
+        "description": "Same rejection on a print server toward another IP starting with 1",
+        "event": {
+          "EventID": 31017,
+          "Channel": "Microsoft-Windows-SMBClient/Security",
+          "Computer": "PRN-SRV-01.andes.example.com",
+          "UserName": "",
+          "ServerName": "\\198.51.100.23",
+          "ShareName": "\\\\198.51.100.23\\drivers"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Rejected guest logon to a server addressed by hostname, not by an IP starting with 1",
+        "event": {
+          "EventID": 31017,
+          "Channel": "Microsoft-Windows-SMBClient/Security",
+          "Computer": "WS-0142.andes.example.com",
+          "UserName": "",
+          "ServerName": "\\nas01.example.com",
+          "ShareName": "\\\\nas01.example.com\\public"
+        }
+      },
+      {
+        "description": "Rejected logon to an IP server, but with a username present (account fallback case)",
+        "event": {
+          "EventID": 31017,
+          "Channel": "Microsoft-Windows-SMBClient/Security",
+          "Computer": "WS-0207.andes.example.com",
+          "UserName": "ANDES\\jperez",
+          "ServerName": "\\192.0.2.80",
+          "ShareName": "\\\\192.0.2.80\\scans"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

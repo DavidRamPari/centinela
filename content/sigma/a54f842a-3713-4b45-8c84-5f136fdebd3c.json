@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "a54f842a-3713-4b45-8c84-5f136fdebd3c",
+    "title": "New PortProxy Registry Entry Added",
+    "level": "medium",
+    "status": "test",
+    "author": "Andreas Hunkeler (@Karneades)",
+    "path": "windows/registry/registry_event/registry_event_portproxy_registry_key.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_portproxy_registry_key.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1090"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor bajo la clave PortProxy v4tov4 TCP del registro, lo que indica que se creó o modificó una regla de reenvío de netsh interface portproxy en este equipo. El host podría estar retransmitiendo tráfico TCP entrante hacia otra dirección y puerto.",
+      "what_it_detects": "Eventos de registro cuyo TargetObject contiene \\Services\\PortProxy\\v4tov4\\tcp\\. El nombre del valor es la dirección y el puerto de escucha (por ejemplo, 0.0.0.0/1337); los datos son la dirección y el puerto de destino.",
+      "why_it_matters": "Los atacantes usan el reenvío de puertos (ATT&CK T1090, Proxy) para tunelizar RDP u otros servicios a través de un equipo comprometido. Así evaden la segmentación de red, alcanzan sistemas internos y ocultan el origen real del tráfico.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote la dirección y el puerto de escucha y el destino del reenvío. Verifique si el destino es interno, externo o el puerto RDP 3389.",
+        "Identifique el proceso que escribió (Image, User); lo esperable es netsh.exe o svchost.exe (iphlpsvc). Busque en la creación de procesos 'netsh interface portproxy add' y su proceso padre.",
+        "Revise el mismo host en +/- 15 minutos: inicios de sesión (4624 tipo 3/10), reglas nuevas de firewall que abran el puerto de escucha y shells remotas.",
+        "Ejecute 'netsh interface portproxy show all' en el equipo y compare el resultado con la entrada del registro.",
+        "Consulte la telemetría de red: conexiones entrantes al puerto de escucha y salientes hacia el destino.",
+        "Busque alertas previas del mismo usuario y host. Confirme con el responsable si usa WSL2, Docker, Kubernetes o Synergy."
+      ],
+      "false_positives": [
+        "Scripts de PowerShell de puente de red para WSL2 que reenvían puertos del host a la VM de WSL, Docker o Kubernetes, por lo general en estaciones de desarrolladores.",
+        "Synergy Software KVM configurando reenvío de puertos.",
+        "Administradores que publican un servicio con netsh portproxy de forma intencional, idealmente bajo un cambio documentado."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema o en los registros de cambios si el reenvío está autorizado.",
+        "Si no está autorizado, aísle el equipo y bloquee el puerto de escucha y el destino en el firewall.",
+        "Exporte la clave del registro como evidencia y solo después elimine la regla con 'netsh interface portproxy delete v4tov4'.",
+        "Investigue la cuenta que creó la regla: restablezca sus credenciales y busque las mismas claves PortProxy en otros hosts.",
+        "Agregue exclusiones para los hosts con WSL2 o Synergy ya verificados, acotadas por Image y por host."
+      ],
+      "severity_rationale": "El nivel medio es adecuado: PortProxy es una técnica conocida de tunelización, pero herramientas de desarrollo y administradores también crean estas entradas de forma legítima, así que hace falta contexto."
+    },
+    "en": {
+      "summary": "A registry value was written under the PortProxy v4tov4 TCP key, which means a netsh interface portproxy forwarding rule was created or changed on this host. The host may now relay inbound TCP traffic to another address and port.",
+      "what_it_detects": "Registry events where TargetObject contains \\Services\\PortProxy\\v4tov4\\tcp\\. The value name is the listen address and port (for example 0.0.0.0/1337), and the data is the destination address and port.",
+      "why_it_matters": "Attackers use port forwarding (ATT&CK T1090, Proxy) to tunnel RDP or other services through a compromised host. This lets them bypass network segmentation, reach internal systems and hide where their traffic really comes from.",
+      "triage_steps": [
+        "Read TargetObject and Details: record the listen address/port and the forwarding destination. Check whether the destination is internal, external or the RDP port 3389.",
+        "Identify the writing process (Image, User). Expect netsh.exe or svchost.exe (iphlpsvc). Pivot to process creation for 'netsh interface portproxy add' and to its parent.",
+        "Review the same host within +/- 15 minutes for logons (4624 type 3/10), new firewall rules allowing the listen port, and remote shells.",
+        "Run 'netsh interface portproxy show all' on the host and compare the output with the registry entry.",
+        "Check network telemetry for inbound connections to the listen port and outbound connections to the destination.",
+        "Look for earlier alerts for the same user and host. Ask the owner whether WSL2, Docker, Kubernetes or Synergy is in use."
+      ],
+      "false_positives": [
+        "WSL2 network bridge PowerShell scripts that forward host ports to the WSL/Docker/Kubernetes VM, usually on developer workstations.",
+        "Synergy Software KVM configuring port forwarding.",
+        "Administrators intentionally publishing a service through netsh portproxy, ideally under a documented change."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether the forwarding is authorized.",
+        "If it is unauthorized, isolate the host and block the listen port and destination at the firewall.",
+        "Remove the rule with 'netsh interface portproxy delete v4tov4' only after you have exported the registry key as evidence.",
+        "Investigate the account that created it: reset its credentials and hunt for the same PortProxy keys on other hosts.",
+        "Add tuning exceptions for verified WSL2 or Synergy hosts, scoped by Image and host."
+      ],
+      "severity_rationale": "Medium fits because PortProxy is a known tunneling technique, but developer tools and admins also create these entries legitimately, so context is needed."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "netsh creates a portproxy that forwards 0.0.0.0:1337 to an internal RDP host",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\netsh.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\PortProxy\\v4tov4\\tcp\\0.0.0.0/1337",
+          "Details": "10.10.5.20/3389"
+        }
+      },
+      {
+        "description": "The iphlpsvc service host writes a portproxy entry listening on 8443",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SYSTEM\\ControlSet001\\Services\\PortProxy\\v4tov4\\tcp\\192.0.2.15/8443",
+          "Details": "198.51.100.40/443"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "An IPv6-to-IPv4 portproxy entry (v6tov4) does not match the v4tov4 path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\netsh.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\PortProxy\\v6tov4\\tcp\\::/8080",
+          "Details": "10.10.5.20/80"
+        }
+      },
+      {
+        "description": "Routine write to the iphlpsvc service parameters, outside the PortProxy key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\iphlpsvc\\Parameters\\IPHTTPS\\IPHTTPSInterface\\IPHTTPS_ClientState",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "6daac7fc-77d1-449a-a71a-e6b4d59a0e54",
+    "title": "User Couldn't Call a Privileged Service 'LsaRegisterLogonProcess'",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (source), Ilyas Ochkov (rule), oscd.community",
+    "path": "windows/builtin/security/win_security_user_couldnt_call_priv_service_lsaregisterlogonprocess.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_user_couldnt_call_priv_service_lsaregisterlogonprocess.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso intentó llamar a LsaRegisterLogonProcess() sin tener SeTcbPrivilege, y Windows registró el intento fallido (evento 4673, Audit Failure). Este patrón coincide con herramientas de abuso de Kerberos como Rubeus cuando intentan obtener un handle a LSA.",
+      "what_it_detects": "Eventos 4673 (Sensitive Privilege Use) del log Security cuyo Service es 'LsaRegisterLogonProcess()' y cuyo Keywords es 0x8010000000000000 (fallo). Indica que un proceso sin privilegio de logon process intentó registrarse ante LSA.",
+      "why_it_matters": "Si un proceso se registra como logon process, puede pedirle a LSA los tickets Kerberos de otras sesiones. Herramientas como Rubeus lo intentan para extraer o monitorear tickets y luego usarlos en Kerberoasting (T1558.003), movimiento lateral o escalamiento de privilegios. El fallo indica un intento sin SYSTEM, a menudo seguido de otras técnicas.",
+      "triage_steps": [
+        "Identifica SubjectUserName, SubjectDomainName y SubjectLogonId del evento; confirma si la cuenta es de usuario normal, de servicio o administrativa.",
+        "Revisa ProcessName y ProcessId: un ejecutable en rutas de usuario, Temp, Downloads o con nombre genérico es muy sospechoso.",
+        "Busca el proceso en EDR o Sysmon (evento 1): CommandLine, ParentImage, hash y firma; identifica argumentos como asktgt, kerberoast, dump, monitor o triage.",
+        "En el mismo host, +/- 15 minutos, revisa eventos 4768, 4769 y 4771 en los controladores de dominio, sobre todo solicitudes TGS con cifrado RC4 (0x17).",
+        "Busca inicios de sesión 4624 con la misma cuenta desde otros hosts y eventos 4672 que indiquen obtención posterior de privilegios.",
+        "Revisa alertas anteriores para el mismo host, usuario y hash del binario, y busca el hash en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Software legítimo de autenticación, agentes de SSO o de seguridad mal configurados que se ejecutan sin SYSTEM y llaman a LsaRegisterLogonProcess.",
+        "Pruebas autorizadas de red team o pentest que usan Rubeus; valida con el ticket o la ventana de pruebas aprobada."
+      ],
+      "response_steps": [
+        "Confirma con el dueño del host o el equipo de seguridad si hay actividad autorizada; si no la hay, escala como incidente.",
+        "Aísla el endpoint desde el EDR y conserva memoria y el binario sospechoso para análisis forense.",
+        "Restablece la contraseña de la cuenta implicada y la de las cuentas de servicio con SPN que pudieron ser blanco de Kerberoasting; invalida sesiones activas.",
+        "Elimina el binario y los mecanismos de persistencia tras confirmarlos; bloquea su hash en el EDR.",
+        "Supervisa nuevas solicitudes TGS anómalas y aplica AES y contraseñas largas a las cuentas de servicio."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los procesos legítimos que llaman a esta función ya corren como SYSTEM, así que un fallo sugiere con fuerza una herramienta de robo de tickets Kerberos."
+    },
+    "en": {
+      "summary": "A process tried to call LsaRegisterLogonProcess() without SeTcbPrivilege, and Windows logged the failed attempt (event 4673, Audit Failure). This pattern matches Kerberos abuse tools such as Rubeus trying to get a handle to LSA.",
+      "what_it_detects": "Security log event 4673 (Sensitive Privilege Use) where Service is 'LsaRegisterLogonProcess()' and Keywords is 0x8010000000000000 (failure). A process without logon-process privilege tried to register with LSA.",
+      "why_it_matters": "A process registered as a logon process can ask LSA for Kerberos tickets from other sessions. Tools like Rubeus attempt this to dump or monitor tickets for Kerberoasting (T1558.003), lateral movement or privilege escalation. A failure means the attempt ran without SYSTEM, and other techniques often follow.",
+      "triage_steps": [
+        "Note SubjectUserName, SubjectDomainName and SubjectLogonId; determine whether the account is a regular user, service or admin account.",
+        "Check ProcessName and ProcessId; binaries in user profiles, Temp, Downloads or with generic names are highly suspicious.",
+        "Pivot to EDR or Sysmon event 1: CommandLine, ParentImage, hash and signature; look for arguments like asktgt, kerberoast, dump, monitor or triage.",
+        "Within +/- 15 minutes, review 4768, 4769 and 4771 on domain controllers for this user or host, especially TGS requests using RC4 (0x17).",
+        "Look for 4624 logons with the same account on other hosts and 4672 events showing later privilege gain.",
+        "Check earlier alerts for the same host, user and binary hash, and search for the hash on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Legitimate authentication, SSO or security agents misconfigured to run without SYSTEM that call LsaRegisterLogonProcess.",
+        "Authorized red team or penetration tests using Rubeus; confirm against the approved test window or ticket."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or security team whether activity was authorized; if not, escalate as an incident.",
+        "Isolate the endpoint via EDR and preserve memory and the suspicious binary for forensics.",
+        "Reset the involved account and any SPN service accounts possibly targeted by Kerberoasting; revoke active sessions.",
+        "Remove the binary and confirmed persistence; block its hash in EDR.",
+        "Monitor for further anomalous TGS requests and enforce AES and long passwords on service accounts."
+      ],
+      "severity_rationale": "High fits because legitimate callers of this function already run as SYSTEM, so a failure strongly suggests a Kerberos ticket-theft tool."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Rubeus run by a standard user fails to register as a logon process",
+        "event": {
+          "EventID": 4673,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Keywords": "0x8010000000000000",
+          "SubjectUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e1a7f",
+          "ObjectServer": "NT Local Security Authority / Authentication Service",
+          "Service": "LsaRegisterLogonProcess()",
+          "PrivilegeList": "SeTcbPrivilege",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\r.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Successful call by a legitimate SYSTEM process (Audit Success keywords)",
+        "event": {
+          "EventID": 4673,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Keywords": "0x8020000000000000",
+          "SubjectUserSid": "S-1-5-18",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e7",
+          "ObjectServer": "NT Local Security Authority / Authentication Service",
+          "Service": "LsaRegisterLogonProcess()",
+          "PrivilegeList": "SeTcbPrivilege",
+          "ProcessId": "0x2f8",
+          "ProcessName": "C:\\Windows\\System32\\winlogon.exe"
+        }
+      },
+      {
+        "description": "Failed sensitive privilege use for a different service",
+        "event": {
+          "EventID": 4673,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Keywords": "0x8010000000000000",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e1a7f",
+          "ObjectServer": "Security",
+          "Service": "-",
+          "PrivilegeList": "SeProfileSingleProcessPrivilege",
+          "ProcessId": "0x1b40",
+          "ProcessName": "C:\\Program Files\\Example\\monitor.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "155c7fd5-47b4-49b2-bbeb-eb4fab335429",
+    "title": "Add Windows Capability Via PowerShell Script",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_add_windows_capability.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_add_windows_capability.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell ejecutó Add-WindowsCapability para instalar una capacidad de OpenSSH (Server o Client). Puede ser administración legítima o un atacante preparando acceso o túneles SSH.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene a la vez 'Add-WindowsCapability ' y '-Name OpenSSH.', por ejemplo OpenSSH.Server~~~~0.0.1.0 u OpenSSH.Client~~~~0.0.1.0.",
+      "why_it_matters": "OpenSSH Server da una shell remota. Con el cliente, ssh puede reenviar puertos o sacar tráfico de la red por túneles. Los atacantes lo instalan con herramientas nativas para mantener el acceso pasando por actividad administrativa (ATT&CK Execution vía PowerShell, que lleva a persistencia o acceso remoto).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote qué capacidad se instaló (Server o Client) y si hay comandos Start-Service sshd, Set-Service -StartupType Automatic o reglas de firewall.",
+        "Identifique el host y el usuario que lo ejecutó. Verifique si es un administrador autorizado y si existe un ticket de cambio.",
+        "Reconstruya el script block si quedó dividido en varios eventos 4104 con el mismo ScriptBlockId. Revise el campo Path para ubicar el archivo de script.",
+        "Busque el proceso padre de powershell.exe en los eventos de creación de procesos del mismo host en +/- 15 minutos. ¿Fue una consola interactiva, RMM, SCCM, Office o un servidor web?",
+        "Revise si se creó el servicio sshd, si hay conexiones entrantes al TCP 22, archivos authorized_keys o administrators_authorized_keys nuevos y conexiones salientes de ssh.exe con -R, -L o -D.",
+        "Busque alertas previas del mismo host y usuario, y el mismo comando en otros equipos."
+      ],
+      "false_positives": [
+        "Administradores que habilitan OpenSSH para la administración remota, según la documentación de Microsoft.",
+        "Desarrolladores que instalan el cliente OpenSSH para Git o para conectarse a servidores remotos.",
+        "Scripts de gestión de configuración o de imágenes (SCCM, Intune, DSC) que despliegan OpenSSH en un grupo conocido de hosts."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable del activo si la instalación era esperada y estaba aprobada.",
+        "Si no estaba autorizada, aísle el endpoint, detenga y deshabilite sshd y bloquee el puerto 22 en el firewall local.",
+        "Elimine las llaves SSH y las cuentas no autorizadas. Desinstale la capacidad con Remove-WindowsCapability después de preservar la evidencia.",
+        "Restablezca las credenciales de los usuarios involucrados y busque la misma actividad en todo el entorno.",
+        "Si fue legítimo, documéntelo y agregue un filtro para ese grupo de hosts o ese script de despliegue."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque instalar OpenSSH es una tarea administrativa común, pero también da un canal de acceso remoto potente, así que hace falta contexto para distinguir un caso del otro."
+    },
+    "en": {
+      "summary": "A PowerShell script block ran Add-WindowsCapability to install an OpenSSH capability (Server or Client). This may be routine administration or an attacker setting up SSH access or tunneling.",
+      "what_it_detects": "Script Block Logging events (4104) where ScriptBlockText contains both 'Add-WindowsCapability ' and '-Name OpenSSH.', for example OpenSSH.Server~~~~0.0.1.0 or OpenSSH.Client~~~~0.0.1.0.",
+      "why_it_matters": "OpenSSH Server gives a remote shell. With the client, ssh can forward ports or tunnel traffic out of the network. Attackers install it with built-in tools to keep access while blending in with admin activity (ATT&CK Execution via PowerShell, leading to persistence or remote access).",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note which capability was installed (Server or Client), plus any Start-Service sshd, Set-Service -StartupType Automatic or firewall rule commands.",
+        "Identify the host and the user who ran it. Check whether they are an authorized admin and whether a change ticket covers it.",
+        "Rebuild the script block if it was split across several 4104 events with the same ScriptBlockId. Check the Path field for the script file.",
+        "Find the parent of powershell.exe using process creation events on the same host within +/- 15 minutes. Was it an interactive console, RMM, SCCM, Office, or a web server?",
+        "Check for sshd service creation, inbound TCP 22 connections, new authorized_keys or administrators_authorized_keys files, and outbound ssh.exe connections that use -R, -L or -D.",
+        "Look for earlier alerts for the same host and user, and for the same command on other hosts."
+      ],
+      "false_positives": [
+        "Administrators enabling OpenSSH for remote management, as described in Microsoft documentation.",
+        "Developers installing the OpenSSH client for Git or remote servers.",
+        "Configuration management or imaging scripts (SCCM, Intune, DSC) that deploy OpenSSH to a known set of hosts."
+      ],
+      "response_steps": [
+        "Confirm with the user or asset owner whether the installation was intended and approved.",
+        "If it was not authorized, isolate the host, then stop and disable sshd and block port 22 on the host firewall.",
+        "Remove any unauthorized SSH keys and accounts. Uninstall the capability with Remove-WindowsCapability once evidence has been preserved.",
+        "Reset credentials for the users involved and hunt for the same activity across the environment.",
+        "If it was legitimate, document it and add a filter for that host group or deployment script."
+      ],
+      "severity_rationale": "Medium fits because installing OpenSSH is a common admin task but also gives a strong remote access channel, so analysts need context to tell the two apart."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "OpenSSH Server installed and the sshd service started from a PowerShell script block",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b44-4d2e-9a1f-0c5e8d7b6a21",
+          "Path": "C:\\Users\\Public\\setup.ps1",
+          "ScriptBlockText": "Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; Set-Service -Name sshd -StartupType Automatic"
+        }
+      },
+      {
+        "description": "OpenSSH Client installed interactively",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "a81d0c55-2e9b-4f6a-b3d7-5c1e2f9a0b44",
+          "Path": "",
+          "ScriptBlockText": "Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Only checks which OpenSSH capabilities are present, without installing anything",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "c4e7b2a0-91d3-4a6f-8e2b-7d0f1a3c5b66",
+          "Path": "",
+          "ScriptBlockText": "Get-WindowsCapability -Online | Where-Object Name -like 'OpenSSH*'"
+        }
+      },
+      {
+        "description": "Add-WindowsCapability used to install RSAT tools, not OpenSSH",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "ADM-0003.andes.example.com",
+          "ScriptBlockId": "e19f3b7d-5a2c-4c8e-b6d1-2f4a9e0c7d88",
+          "Path": "C:\\Scripts\\install-rsat.ps1",
+          "ScriptBlockText": "Add-WindowsCapability -Online -Name Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

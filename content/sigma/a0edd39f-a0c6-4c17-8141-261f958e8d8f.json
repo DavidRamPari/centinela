@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "a0edd39f-a0c6-4c17-8141-261f958e8d8f",
+    "title": "PowerShell Remote Session Creation",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_remote_session_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_remote_session_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell ejecutó New-PSSession con -ComputerName, lo que abre una sesión de PowerShell remoting hacia otro equipo. Puede tratarse de administración rutinaria o de movimiento lateral.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene tanto 'New-PSSession' como '-ComputerName '. Esto indica que se creó una sesión remota persistente de PowerShell sobre WinRM.",
+      "why_it_matters": "PowerShell (T1059.001) permite a un atacante ejecutar comandos en equipos remotos mediante WinRM. Suele combinar la sesión remota con Invoke-Command o Enter-PSSession para moverse lateralmente o ejecutar payloads en más sistemas.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote los equipos indicados en -ComputerName, si se usa -Credential y los comandos posteriores, como Invoke-Command, Enter-PSSession o Copy-Item -ToSession.",
+        "Identifique el usuario y el equipo de origen. Confirme si la cuenta es de un administrador o de un servicio autorizado que usa remoting habitualmente.",
+        "Verifique si los equipos destino son esperables para ese usuario. Es sospechoso el remoting hacia controladores de dominio, servidores o muchos equipos a la vez.",
+        "Revise la creación de procesos en el equipo de origen en una ventana de +/- 15 minutos. Busque el proceso padre de powershell.exe, como Office, un navegador o un host de scripts.",
+        "En los destinos, busque procesos hijos de wsmprovhost.exe y logons de tipo 3 desde el equipo de origen a la misma hora.",
+        "Busque otros eventos 4104 de la misma sesión, como comandos codificados o download cradles, y revise alertas previas del usuario o del equipo."
+      ],
+      "false_positives": [
+        "Scripts administrativos legítimos que gestionan servidores de forma remota.",
+        "Herramientas de gestión de configuración, despliegue o monitoreo que usan PowerShell remoting.",
+        "Personal de soporte o de TI que diagnostica equipos remotos."
+      ],
+      "response_steps": [
+        "Pida al usuario o al dueño del script que confirme que la actividad corresponde a una tarea o un cambio aprobado.",
+        "Si no está autorizada, aísle el equipo de origen y revise la actividad en todos los equipos destino.",
+        "Deshabilite o restablezca las credenciales usadas. Elimine la persistencia o los payloads que encuentre en los destinos.",
+        "Restrinja WinRM a los jump hosts de administración y luego ajuste la regla con filtros para los scripts administrativos verificados."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque las sesiones remotas son comunes en administración, pero también son un método clave de movimiento lateral, por lo que cada alerta requiere revisar el contexto."
+    },
+    "en": {
+      "summary": "A PowerShell script block called New-PSSession with -ComputerName, which opens a PowerShell remoting session to another host. This could be routine administration or lateral movement.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains both 'New-PSSession' and '-ComputerName '. This shows that a persistent WinRM-based remote PowerShell session was created.",
+      "why_it_matters": "PowerShell (T1059.001) lets attackers run commands on remote hosts through WinRM. They often follow a remote session with Invoke-Command or Enter-PSSession to move laterally or run payloads on more systems.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note the target -ComputerName values, any -Credential use and the commands that follow, such as Invoke-Command, Enter-PSSession or Copy-Item -ToSession.",
+        "Identify the user and source host. Confirm whether the account is an approved admin or service account that normally uses remoting.",
+        "Check whether the target hosts are expected for this user. Remoting to domain controllers, servers or many hosts at once is suspicious.",
+        "Pivot to process creation on the source host within +/- 15 minutes. Look for the parent of powershell.exe, such as Office, a browser or a script host.",
+        "On the targets, look for wsmprovhost.exe child processes and logon events of type 3 from the source host at the same time.",
+        "Look for other 4104 events from the same session, such as encoded commands or download cradles, and check earlier alerts for this user or host."
+      ],
+      "false_positives": [
+        "Legitimate administrative scripts that manage servers remotely.",
+        "Configuration management, deployment or monitoring tools that use PowerShell remoting.",
+        "Help desk or IT staff troubleshooting remote machines."
+      ],
+      "response_steps": [
+        "Ask the user or script owner to confirm the activity matches an approved task or change ticket.",
+        "If it is unauthorized, isolate the source host and review activity on every target host.",
+        "Disable or reset the credentials used. Remove any persistence or payloads you find on the targets.",
+        "Limit WinRM access to admin jump hosts, then tune the rule with filters for verified admin scripts."
+      ],
+      "severity_rationale": "Medium fits because remote sessions are common in administration but are also a key lateral movement method, so each alert needs context review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Script creates a remote session to a server with explicit credentials and runs a command",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$cred = Get-Credential ANDES\\jperez; $s = New-PSSession -ComputerName SRV-FS01 -Credential $cred; Invoke-Command -Session $s -ScriptBlock { whoami }",
+          "ScriptBlockId": "3f2a1c9e-7b44-4d1a-9c3e-2b8f6d0a1e55",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Lowercase variant opening sessions to multiple hosts",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockText": "$sessions = new-pssession -computername DC01,SRV-APP02 -ErrorAction SilentlyContinue",
+          "ScriptBlockId": "9d1e0b77-1c2f-4a6b-8e3d-5f4a2c7b9e10",
+          "Path": "C:\\Users\\mlopez\\Desktop\\check.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Local session via New-PSSession without -ComputerName",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "$s = New-PSSession -ConfigurationName Microsoft.PowerShell; Invoke-Command -Session $s -ScriptBlock { Get-Date }",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Remote query using -ComputerName without creating a PSSession",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Get-Service -ComputerName SRV-FS01 -Name Spooler",
+          "ScriptBlockId": "6c7d8e9f-0a1b-4c2d-9e3f-4a5b6c7d8e9f",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "36e037c4-c228-4866-b6a3-48eb292b9955",
+    "title": "DNS Query Request By Regsvr32.EXE",
+    "level": "medium",
+    "status": "test",
+    "author": "Dmitriy Lifanov, oscd.community",
+    "path": "windows/dns_query/dns_query_win_regsvr32_dns_query.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/dns_query/dns_query_win_regsvr32_dns_query.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218.010",
+      "T1559.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso regsvr32.exe realizó una consulta DNS. Regsvr32 rara vez necesita resolver nombres, por lo que esto puede indicar la carga remota de un scriptlet (técnica \"Squiblydoo\") o un DLL malicioso que se comunica con un servidor externo.",
+      "what_it_detects": "Eventos de consulta DNS (por ejemplo, Sysmon EventID 22) en los que el campo Image termina en \\regsvr32.exe, sin importar el dominio consultado.",
+      "why_it_matters": "Regsvr32 es un binario firmado por Microsoft que permite ejecutar scriptlets COM remotos (/i:http://... scrobj.dll) y evadir AppLocker (T1218.010). También puede cargar DLLs que se comunican con servidores de comando y control. Se relaciona con la ejecución mediante COM (T1559.001).",
+      "triage_steps": [
+        "Revise QueryName y QueryResults: identifique el dominio y las IP resueltas, y verifique su reputación y antigüedad en inteligencia de amenazas.",
+        "Obtenga el evento de creación de regsvr32.exe por ProcessId en el mismo host y revise el CommandLine en busca de /i:http, scrobj.dll, /s, /u o rutas a DLLs en carpetas temporales o de usuario.",
+        "Revise ParentImage: si el proceso padre es Office, un navegador, wscript, mshta, cmd o powershell, aumente la prioridad.",
+        "Correlacione la conexión de red del mismo proceso (Sysmon EventID 3) y los registros del proxy hacia el dominio consultado, incluyendo el user agent y la respuesta descargada.",
+        "Busque procesos hijo, archivos creados y cambios en el registro desde el mismo host en una ventana de +/- 15 minutos.",
+        "Verifique al usuario y busque alertas previas del mismo host, usuario o dominio, así como otros endpoints que hayan consultado ese dominio."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos; valide caso por caso.",
+        "Instaladores o actualizadores legítimos que registran DLLs cuyo código verifica licencias o actualizaciones en línea.",
+        "Validación de certificados o revocación (CRL/OCSP) hacia dominios de Microsoft o del fabricante del software durante el registro de un DLL firmado."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa revisando el CommandLine, el dominio consultado y el hash del DLL o scriptlet antes de tomar acciones.",
+        "Si se confirma, aísle el endpoint y bloquee el dominio y las IP resueltas en DNS, proxy y firewall.",
+        "Recupere y analice el scriptlet o el DLL; elimine los artefactos y la persistencia encontrados, como las claves COM registradas.",
+        "Restablezca las credenciales del usuario si hubo ejecución de payload y busque el mismo indicador en toda la flota.",
+        "Considere bloquear la salida a Internet de regsvr32.exe y aplicar reglas ASR o WDAC."
+      ],
+      "severity_rationale": "El nivel medium es adecuado porque es poco común que regsvr32 consulte DNS y la actividad se asocia a una técnica conocida de evasión, pero sin el CommandLine y el dominio no confirma por sí sola una actividad maliciosa."
+    },
+    "en": {
+      "summary": "regsvr32.exe performed a DNS query. Regsvr32 rarely needs name resolution, so this may indicate remote scriptlet loading (\"Squiblydoo\") or a malicious DLL reaching out to an external server.",
+      "what_it_detects": "DNS query events (for example Sysmon EventID 22) where Image ends with \\regsvr32.exe, regardless of the queried domain.",
+      "why_it_matters": "Regsvr32 is a Microsoft-signed binary that can run remote COM scriptlets (/i:http://... scrobj.dll) and bypass AppLocker (T1218.010). It may also load DLLs that contact command-and-control servers. It is linked to COM-based execution (T1559.001).",
+      "triage_steps": [
+        "Review QueryName and QueryResults: identify the domain and resolved IPs and check their reputation and age in threat intelligence.",
+        "Pull the regsvr32.exe process creation by ProcessId on the same host; inspect CommandLine for /i:http, scrobj.dll, /s, /u or DLLs in temp or user folders.",
+        "Check ParentImage: escalate if the parent is Office, a browser, wscript, mshta, cmd or powershell.",
+        "Correlate network connections from the same process (Sysmon EventID 3) and proxy logs to the domain, including user agent and downloaded content.",
+        "Look for child processes, file writes and registry changes on the host within +/- 15 minutes.",
+        "Validate the user and search for earlier alerts on the same host, user or domain, and for other endpoints querying that domain."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; validate each case.",
+        "Legitimate installers or updaters registering DLLs whose code checks licenses or updates online.",
+        "Certificate revocation checks (CRL/OCSP) to Microsoft or vendor domains while registering a signed DLL."
+      ],
+      "response_steps": [
+        "Confirm malicious activity by reviewing the CommandLine, the queried domain and the DLL or scriptlet hash before acting.",
+        "If confirmed, isolate the endpoint and block the domain and resolved IPs at DNS, proxy and firewall.",
+        "Retrieve and analyze the scriptlet or DLL; remove artifacts and persistence found, such as registered COM keys.",
+        "Reset the user's credentials if a payload ran, and hunt for the same indicators fleet-wide.",
+        "Consider blocking internet egress for regsvr32.exe and enforcing ASR or WDAC rules."
+      ],
+      "severity_rationale": "Medium fits because regsvr32 DNS activity is uncommon and tied to a known evasion technique, but on its own it does not confirm malicious activity without the CommandLine and domain."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Sysmon DNS query from regsvr32.exe resolving an external domain, consistent with remote scriptlet loading.",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\System32\\regsvr32.exe",
+          "QueryName": "cdn.example.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:203.0.113.45;"
+        }
+      },
+      {
+        "description": "32-bit regsvr32 from SysWOW64 querying a domain.",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0207",
+          "User": "ANDES\\mrodriguez",
+          "ProcessId": 4388,
+          "Image": "C:\\Windows\\SysWOW64\\regsvr32.exe",
+          "QueryName": "update.example.org",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:198.51.100.23;"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "DNS query from rundll32.exe, a different binary, which the rule does not cover.",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "ProcessId": 5012,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "QueryName": "cdn.example.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:203.0.113.45;"
+        }
+      },
+      {
+        "description": "Near-miss: an image whose name only contains regsvr32 but does not end with \\regsvr32.exe.",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0310",
+          "User": "ANDES\\lgomez",
+          "ProcessId": 7740,
+          "Image": "C:\\Program Files\\Vendor\\regsvr32helper.exe",
+          "QueryName": "licensing.example.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:192.0.2.10;"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

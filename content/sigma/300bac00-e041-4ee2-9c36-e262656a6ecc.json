@@ -1,0 +1,142 @@
+{
+  "rule": {
+    "id": "300bac00-e041-4ee2-9c36-e262656a6ecc",
+    "title": "Active Directory User Backdoors",
+    "level": "high",
+    "status": "test",
+    "author": "@neu5ron",
+    "path": "windows/builtin/security/win_security_alert_ad_user_backdoors.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_alert_ad_user_backdoors.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó una cuenta de Active Directory de forma que otro principal puede actuar en su nombre o solicitar tickets Kerberos para ella. Podría ser un backdoor por delegación o SPN que permite tomar la cuenta sin conocer su contraseña.",
+      "what_it_detects": "Evento 4738 con AllowedToDelegateTo no vacío (delegación restringida). También eventos 5136 que modifican msDS-AllowedToDelegateTo, msDS-AllowedToActOnBehalfOfOtherIdentity (delegación restringida basada en recursos) o servicePrincipalName en objetos de clase user.",
+      "why_it_matters": "Estos atributos le permiten al atacante suplantar usuarios ante servicios (S4U/RBCD) o volver Kerberoasteable a un usuario. Eso facilita la escalada de privilegios y una persistencia discreta mediante la manipulación de cuentas (ATT&CK T1098).",
+      "triage_steps": [
+        "Identifique al actor (SubjectUserName, SubjectLogonId) y el objeto modificado (TargetUserName u ObjectDN, ObjectClass).",
+        "Revise AllowedToDelegateTo o AttributeValue para saber qué SPN o qué SID recibió delegación, y resuelva ese SID a una cuenta.",
+        "Busque un ticket de cambio asociado. Confirme si el actor administra habitualmente la delegación o las cuentas de servicio.",
+        "En cambios RBCD (5136), verifique si el principal agregado es una cuenta de equipo creada hace poco (4741). Busque abuso de MachineAccountQuota.",
+        "Pivotee sobre la sesión del actor: busque la IP de origen y el equipo en el 4624, y herramientas como PowerView, Rubeus o impacket ejecutadas en +/- 15 minutos.",
+        "Busque actividad Kerberos posterior: solicitudes S4U (4769) hacia los SPN delegados, o TGS con RC4 para el nuevo SPN de usuario (Kerberoasting).",
+        "Revise alertas previas del mismo actor, del mismo objeto y del mismo host de origen."
+      ],
+      "false_positives": [
+        "Administradores que configuran delegación restringida o RBCD para aplicaciones como IIS, SQL Server o front ends web.",
+        "Registro de SPN para nuevas cuentas de servicio durante el despliegue de aplicaciones.",
+        "Herramientas de gestión de identidades o de aprovisionamiento que sincronizan atributos de delegación."
+      ],
+      "response_steps": [
+        "Valide el cambio con el responsable de la cuenta y con el equipo de AD antes de actuar.",
+        "Si no está autorizado, respalde el valor actual y luego elimine la delegación, el descriptor RBCD o el SPN no autorizado.",
+        "Deshabilite o restablezca la cuenta del actor y cualquier cuenta de equipo creada por el atacante. Cambie la contraseña de la cuenta objetivo si pudieron emitirse tickets.",
+        "Busque otros objetos con delegación o SPN agregados por el mismo actor. Revise los privilegios administrativos en todo el dominio.",
+        "Establezca MachineAccountQuota en 0 y restrinja los permisos de escritura sobre los atributos de delegación."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque estos cambios abren caminos directos de suplantación o de ataque a credenciales en Active Directory y rara vez ocurren fuera de una administración planificada."
+    },
+    "en": {
+      "summary": "An Active Directory account was changed in a way that lets another principal act on its behalf or request Kerberos tickets for it. This could be a delegation or SPN backdoor that gives account takeover without the account's password.",
+      "what_it_detects": "Event 4738 where AllowedToDelegateTo is set to a non-empty value (constrained delegation). Event 5136 changes to msDS-AllowedToDelegateTo, msDS-AllowedToActOnBehalfOfOtherIdentity (resource-based constrained delegation), or servicePrincipalName on objects of class user.",
+      "why_it_matters": "These attributes give an attacker a way to impersonate users toward services (S4U/RBCD) or make a user Kerberoastable. That leads to privilege escalation and stealthy persistence through account manipulation (ATT&CK T1098).",
+      "triage_steps": [
+        "Identify the actor (SubjectUserName, SubjectLogonId) and the changed object (TargetUserName or ObjectDN, ObjectClass).",
+        "Read AllowedToDelegateTo or AttributeValue to see which SPNs or which SID was granted delegation, and resolve that SID to an account.",
+        "Check for a matching change ticket. Confirm whether the actor normally administers delegation or service accounts.",
+        "On 5136 RBCD changes, check whether the principal that was added is a recently created computer account (4741). Look for MachineAccountQuota abuse.",
+        "Pivot on the actor's logon session: look for 4624 source IP and workstation, and for tools such as PowerView, Rubeus or impacket run within +/- 15 minutes.",
+        "Look for later Kerberos activity: 4769 S4U ticket requests to the delegated SPNs, or RC4 TGS requests for a new user SPN (Kerberoasting).",
+        "Review earlier alerts for the same actor, the same target object and the same source host."
+      ],
+      "false_positives": [
+        "Administrators configuring constrained delegation or RBCD for applications such as IIS, SQL Server or web front ends.",
+        "Registering SPNs for new service accounts during application deployment.",
+        "Identity management or provisioning tools that sync delegation attributes."
+      ],
+      "response_steps": [
+        "Verify the change with the account owner and the AD team before acting.",
+        "If it is unauthorized, back up the current value, then remove the delegation entry, the RBCD descriptor or the rogue SPN.",
+        "Disable or reset the actor account and any attacker-created computer account. Reset the password of the target account if tickets may have been issued.",
+        "Hunt for other objects with delegation or SPNs added by the same actor. Review admin rights across the domain.",
+        "Set MachineAccountQuota to 0 and limit write rights on delegation attributes."
+      ],
+      "severity_rationale": "High fits because these changes give direct impersonation or credential-attack paths in Active Directory and are rarely made outside planned administration."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "4738: a user account gets constrained delegation to the domain controller's CIFS service",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e7a1f",
+          "TargetUserName": "svc_web",
+          "TargetDomainName": "ANDES",
+          "AllowedToDelegateTo": "cifs/DC01.andes.example.com"
+        }
+      },
+      {
+        "description": "5136: resource-based constrained delegation written on a server object",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "mlopez",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=SRV-FILE01,OU=Servers,DC=andes,DC=example,DC=com",
+          "ObjectClass": "computer",
+          "AttributeLDAPDisplayName": "msDS-AllowedToActOnBehalfOfOtherIdentity",
+          "AttributeValue": "O:BAD:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21-1111111111-2222222222-3333333333-4120)",
+          "OperationType": "%%14674"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "4738: routine user change with no delegation set (AllowedToDelegateTo is '-')",
+        "event": {
+          "EventID": 4738,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "helpdesk01",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "AllowedToDelegateTo": "-"
+        }
+      },
+      {
+        "description": "5136: SPN update on a computer object, not a user, so it does not match",
+        "event": {
+          "EventID": 5136,
+          "Channel": "Security",
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "ObjectDN": "CN=WS-0142,OU=Workstations,DC=andes,DC=example,DC=com",
+          "ObjectClass": "computer",
+          "AttributeLDAPDisplayName": "servicePrincipalName",
+          "AttributeValue": "HOST/WS-0142.andes.example.com",
+          "OperationType": "%%14674"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

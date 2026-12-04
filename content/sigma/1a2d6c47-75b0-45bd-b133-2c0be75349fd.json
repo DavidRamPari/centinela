@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "1a2d6c47-75b0-45bd-b133-2c0be75349fd",
+    "title": "Wdigest CredGuard Registry Modification",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/registry/registry_event/registry_event_disable_wdigest_credential_guard.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_disable_wdigest_credential_guard.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó, modificó o eliminó el valor de registro IsCredGuardEnabled de WDigest. Este valor se usa para debilitar la protección de Credential Guard sobre WDigest y permitir que se almacenen credenciales en texto claro en memoria.",
+      "what_it_detects": "Eventos de registro donde TargetObject termina en \\IsCredGuardEnabled, normalmente bajo HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest.",
+      "why_it_matters": "Los atacantes modifican el registro (T1112) para debilitar defensas y facilitar el robo de credenciales. Junto con UseLogonCredential=1, WDigest guarda contraseñas en texto claro en LSASS, que luego se extraen con herramientas de volcado.",
+      "triage_steps": [
+        "Revisar TargetObject, Details (valor nuevo), EventType e Image para saber qué proceso cambió el valor y a qué.",
+        "Identificar el usuario y el proceso padre de Image; marcar reg.exe, powershell.exe, cmd.exe o binarios sin firma en rutas escribibles por el usuario.",
+        "Buscar en el mismo host, +/- 15 minutos, cambios en \\WDigest\\UseLogonCredential u otras claves de LSA/SecurityProviders.",
+        "Buscar accesos a LSASS o alertas de volcado de credenciales (procdump, comsvcs.dll MiniDump, mimikatz) posteriores al cambio.",
+        "Revisar inicios de sesión, sesiones RDP o bloqueos/cierres de sesión forzados tras el cambio, usados para capturar credenciales nuevas.",
+        "Consultar alertas previas del mismo host y usuario, y verificar si existe un ticket de cambio aprobado."
+      ],
+      "false_positives": [
+        "Desconocidos según la regla; posiblemente scripts de hardening, cumplimiento o GPO que configuran IsCredGuardEnabled explícitamente.",
+        "Pruebas de seguridad o ejercicios de red team autorizados y documentados."
+      ],
+      "response_steps": [
+        "Confirmar con el responsable del equipo si el cambio estaba autorizado; si no, tratarlo como robo de credenciales en curso.",
+        "Aislar el host de la red y capturar memoria y las hives de registro relevantes antes de remediar.",
+        "Restaurar IsCredGuardEnabled y UseLogonCredential a valores seguros y eliminar las herramientas o la persistencia responsables.",
+        "Restablecer las credenciales de todas las cuentas que iniciaron sesión en el host desde el cambio, priorizando las privilegiadas.",
+        "Buscar la misma modificación en otros endpoints y forzar la configuración segura mediante GPO."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este valor no tiene un uso legítimo habitual y su modificación expone directamente credenciales en texto claro."
+    },
+    "en": {
+      "summary": "A process created, modified or deleted the WDigest registry value IsCredGuardEnabled. This value is used to weaken Credential Guard protections for WDigest so cleartext credentials can be cached in memory.",
+      "what_it_detects": "Registry events where TargetObject ends with \\IsCredGuardEnabled, typically under HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest.",
+      "why_it_matters": "Attackers modify the registry (T1112) to impair defenses and enable credential theft. Combined with UseLogonCredential=1, WDigest stores plaintext passwords in LSASS, which credential dumpers then harvest at the next logon.",
+      "triage_steps": [
+        "Review TargetObject, Details (new value), EventType and Image to see which process changed the value and to what.",
+        "Identify the user and parent process of Image; flag reg.exe, powershell.exe, cmd.exe, or unsigned binaries in user-writable paths.",
+        "Search the same host within +/- 15 minutes for changes to \\WDigest\\UseLogonCredential or other LSA/SecurityProviders keys.",
+        "Look for LSASS access or credential dumping alerts (procdump, comsvcs.dll MiniDump, mimikatz) on the host after the change.",
+        "Check for logons, RDP sessions, or forced lock/logoff events following the change, which attackers use to capture fresh credentials.",
+        "Review earlier alerts for the same host and user, and whether the change matches an approved change ticket or baseline."
+      ],
+      "false_positives": [
+        "Unknown per the rule; possibly hardening or compliance scripts and GPOs that explicitly set IsCredGuardEnabled.",
+        "Security testing or red team exercises that are authorized and documented."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the change was authorized; if not, treat as credential theft in progress.",
+        "Isolate the host from the network and capture memory and the relevant registry hives before remediation.",
+        "Restore IsCredGuardEnabled and UseLogonCredential to secure values and remove the responsible tooling or persistence.",
+        "Reset credentials of every account that logged on to the host since the change, prioritizing privileged accounts.",
+        "Hunt for the same registry modification across other endpoints and enforce the secure setting via GPO."
+      ],
+      "severity_rationale": "High fits because the value has no common legitimate use and its modification directly enables cleartext credential exposure."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets IsCredGuardEnabled to 0 under the WDigest key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\SecurityProviders\\WDigest\\IsCredGuardEnabled",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell creates the IsCredGuardEnabled value",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest\\IsCredGuardEnabled",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Change to UseLogonCredential only; does not end with IsCredGuardEnabled",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\SecurityProviders\\WDigest\\UseLogonCredential",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Similar value name with a suffix so endswith does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\IsCredGuardEnabledBackup",
+          "Details": "DWORD (0x00000001)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

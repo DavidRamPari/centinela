@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "03d83090-8cba-44a0-b02f-0b756a050306",
+    "title": "Potential WinAPI Calls Via PowerShell Scripts",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems), Nikita Nazarov, oscd.community",
+    "path": "windows/powershell/powershell_script/posh_ps_win_api_susp_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_win_api_susp_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001",
+      "T1106",
+      "T1620"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell contenía un conjunto de nombres de API de Windows que, en conjunto, son típicos de inyección de código en memoria, ejecución local de shellcode o manipulación de tokens.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene todas las API de al menos un grupo: inyección remota (VirtualAlloc, OpenProcess, WriteProcessMemory, CreateRemoteThread), ajuste de privilegios del token, duplicación de tokens, lectura/escritura de memoria remota o shellcode local (VirtualAlloc, GetDelegateForFunctionPointer, Marshal.Copy).",
+      "why_it_matters": "Los atacantes invocan API nativas desde PowerShell (T1059.001, T1106) para inyectar o cargar código en memoria de forma reflectiva (T1620), robar tokens o escalar privilegios sin escribir archivos. Invoke-Shellcode de PowerSploit y los stagers de Cobalt Strike funcionan así.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Reconstruya los bloques divididos por ScriptBlockId e identifique qué grupo de API coincidió y a qué apunta el script.",
+        "Busque arreglos de bytes, cadenas base64, FromBase64String, IEX o download cradles que sugieran shellcode o un payload por etapas.",
+        "Identifique el host, el usuario y el proceso de PowerShell (ProcessId, Path) y pivote a eventos de creación de procesos para ver el proceso padre y su línea de comandos.",
+        "Revise el mismo host en +/- 15 minutos: conexiones de red, procesos nuevos, acceso a LSASS o creación de hilos remotos en otros procesos.",
+        "Verifique si la ruta o el firmante del script corresponden a herramientas conocidas de administración, EDR o proveedores, y confírmelo con el responsable.",
+        "Busque alertas previas o eventos 4104 con contenido similar del mismo usuario y host, y en el resto del entorno."
+      ],
+      "false_positives": [
+        "Scripts legítimos de administración o de proveedores que usan P/Invoke para privilegios del token, como habilitar SeBackupPrivilege.",
+        "Actividad autorizada de red team o pruebas de penetración.",
+        "Scripts de investigación de seguridad, pruebas de EDR o depuración de desarrolladores."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa con el contenido del script, el proceso padre y la actividad relacionada antes de actuar.",
+        "Si es maliciosa, aísle el endpoint y capture la memoria antes de reiniciar; luego recopile los registros de PowerShell.",
+        "Termine el proceso de PowerShell y los procesos inyectados después de preservar la evidencia.",
+        "Restablezca las credenciales del usuario afectado y de las cuentas cuyos tokens pudieron haber sido robados.",
+        "Busque el mismo contenido de script e indicadores de C2 en otros hosts; elimine la persistencia y restaure el sistema."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estas combinaciones de API rara vez aparecen en scripts normales e indican con fuerza inyección en memoria o abuso de tokens."
+    },
+    "en": {
+      "summary": "A PowerShell script block contained a set of Windows API names that together are typical of in-memory code injection, local shellcode execution or token manipulation.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains every API name in at least one group: remote injection (VirtualAlloc, OpenProcess, WriteProcessMemory, CreateRemoteThread), token privilege adjustment, token duplication, remote memory read/write, or local shellcode execution (VirtualAlloc, GetDelegateForFunctionPointer, Marshal.Copy).",
+      "why_it_matters": "Attackers call native APIs from PowerShell (T1059.001, T1106) to inject or load code reflectively in memory (T1620), steal tokens or escalate privileges without writing files to disk. Tools such as PowerSploit's Invoke-Shellcode and Cobalt Strike stagers work this way.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Reassemble multi-part blocks by ScriptBlockId and identify which API group matched and what the script targets.",
+        "Look for embedded byte arrays, base64 blobs, FromBase64String, IEX or download cradles that suggest shellcode or a staged payload.",
+        "Identify the host, user and PowerShell process (ProcessId, Path) and pivot to process creation events to find the parent process and command line.",
+        "Check the same host within +/- 15 minutes for network connections, new processes, LSASS access or remote thread creation into other processes.",
+        "Check whether the script path or signer belongs to known admin, EDR or vendor tooling, and confirm with the script owner.",
+        "Search for earlier alerts or 4104 events with similar content for the same user and host and across the environment."
+      ],
+      "false_positives": [
+        "Legitimate admin or vendor scripts that use P/Invoke for token privileges, such as enabling SeBackupPrivilege.",
+        "Authorized red team or penetration testing activity.",
+        "Security research, EDR testing or developer debugging scripts."
+      ],
+      "response_steps": [
+        "Confirm maliciousness from the script content, parent process and related activity before acting.",
+        "If malicious, isolate the endpoint and capture memory before rebooting, then collect PowerShell logs.",
+        "Kill the injecting PowerShell process and any injected target processes after preserving evidence.",
+        "Reset credentials for the affected user and any accounts whose tokens may have been stolen.",
+        "Hunt for the same script content and C2 indicators on other hosts, then remove persistence and restore the system."
+      ],
+      "severity_rationale": "High fits because these API combinations rarely appear in normal scripts and strongly indicate in-memory injection or token abuse."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Local shellcode loader compiled through Add-Type C# code that calls VirtualAlloc, Marshal.Copy and Marshal.GetDelegateForFunctionPointer (payload bytes replaced by a placeholder).",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "7c1f3a2e-5b6d-4e8f-9a01-23456789abcd",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.ps1",
+          "ScriptBlockText": "Add-Type -TypeDefinition @'\nusing System; using System.Runtime.InteropServices;\npublic class Ldr {\n  [DllImport(\"kernel32.dll\")] public static extern IntPtr VirtualAlloc(IntPtr a, uint s, uint t, uint p);\n  public delegate void Run();\n  public static void Go(byte[] buf) {\n    IntPtr addr = VirtualAlloc(IntPtr.Zero, (uint)buf.Length, 0x3000, 0x40);\n    Marshal.Copy(buf, 0, addr, buf.Length);\n    Run fn = (Run)Marshal.GetDelegateForFunctionPointer(addr, typeof(Run));\n    fn();\n  }\n}\n'@\n$buf = [byte[]](0x00,0x00)\n[Ldr]::Go($buf)"
+        }
+      },
+      {
+        "description": "Token privilege adjustment via P/Invoke: OpenProcessToken, LookupPrivilegeValue and AdjustTokenPrivileges.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-FS01.andes.example.com",
+          "ScriptBlockId": "1a2b3c4d-0000-4111-8222-333344445555",
+          "Path": "",
+          "ScriptBlockText": "Add-Type -TypeDefinition $sig ; [Adv]::OpenProcessToken($h, 0x28, [ref]$tok) ; [Adv]::LookupPrivilegeValue($null, 'SeDebugPrivilege', [ref]$luid) ; [Adv]::AdjustTokenPrivileges($tok, $false, [ref]$tp, 0, [IntPtr]::Zero, [IntPtr]::Zero)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Script that opens a process token and closes the handle but never duplicates or adjusts it; no selection is fully satisfied.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "9f8e7d6c-1111-4222-8333-444455556666",
+          "Path": "C:\\Scripts\\Get-TokenInfo.ps1",
+          "ScriptBlockText": "[Adv]::OpenProcessToken($h, 0x8, [ref]$tok) ; [Adv]::GetTokenInformation($tok, 1, $buf, $len, [ref]$ret) ; [Adv]::CloseHandle($tok)"
+        }
+      },
+      {
+        "description": "Memory diagnostics script that mentions VirtualAlloc and OpenProcess only, missing WriteProcessMemory and CreateRemoteThread.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "abcdef01-2345-4678-9abc-def012345678",
+          "Path": "C:\\Tools\\MemReport.ps1",
+          "ScriptBlockText": "# Reports VirtualAlloc usage statistics\n$p = [Diag]::OpenProcess(0x0410, $false, $pid) ; Get-Process -Id $pid | Select-Object Name, WorkingSet64"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7.",
+    "repairs": [
+      {
+        "tool": "content-pack/1",
+        "model": "claude-opus-5-5",
+        "at": "2026-12-02T19:41:26+00:00",
+        "fixtures": [
+          "positive/0"
+        ]
+      }
+    ]
+  }
+}

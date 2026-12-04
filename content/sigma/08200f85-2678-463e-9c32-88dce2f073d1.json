@@ -1,0 +1,119 @@
+{
+  "rule": {
+    "id": "08200f85-2678-463e-9c32-88dce2f073d1",
+    "title": "MSSQL Add Account To Sysadmin Role",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_add_sysadmin_account.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_add_sysadmin_account.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un evento de auditoría de SQL Server (EventID 33205) muestra una sentencia ALTER SERVER ROLE [sysadmin] ADD MEMBER. Se le dio control total de la instancia de SQL Server a un login.",
+      "what_it_detects": "Eventos del registro Application con un proveedor MSSQL cuyo campo de auditoría Data incluye object_name:sysadmin y la sentencia 'alter server role [sysadmin] add member'. Para que se registren, la auditoría de MSSQL debe estar habilitada.",
+      "why_it_matters": "Los miembros de sysadmin pueden hacer cualquier cosa en la instancia: leer todas las bases, activar xp_cmdshell, crear procedimientos de inicio y ejecutar comandos del sistema operativo. Los atacantes agregan su propio login a este rol para conservar el acceso (persistencia).",
+      "triage_steps": [
+        "En Data, anote el miembro agregado, server_principal_name (quién lo ejecutó), la IP del cliente, application_name, host_name, la base de datos y event_time.",
+        "Verifique si existe un ticket de cambio aprobado o una solicitud de DBA, y si quien ejecutó la sentencia suele administrar esta instancia.",
+        "Determine si el login agregado es nuevo. Busque eventos 33205 en el mismo servidor +/- 15 minutos con CREATE LOGIN, ALTER LOGIN o cambios de contraseña.",
+        "Busque actividad posterior: sp_configure 'xp_cmdshell', procedimientos de inicio con sp_procoption, CREATE ASSEMBLY, nuevos jobs de SQL Agent o SELECT masivos sobre bases sensibles.",
+        "Pivotee por la IP del cliente y el usuario: inicios de sesión en el host de origen, alertas previas de las mismas entidades y herramientas inusuales en application_name (scripts, frameworks ofensivos).",
+        "Revise el proceso sqlservr.exe en el servidor de base de datos en busca de procesos hijo inusuales como cmd.exe o powershell.exe."
+      ],
+      "false_positives": [
+        "Administración legítima poco frecuente: un DBA otorga sysadmin a un nuevo administrador o a una cuenta de servicio durante un cambio planificado.",
+        "Scripts de despliegue, migración o aprovisionamiento que configuran roles de servidor en instancias nuevas o restauradas."
+      ],
+      "response_steps": [
+        "Pida al responsable de la instancia y a quien ejecutó la sentencia que confirmen el cambio. Escale si nadie puede explicarlo.",
+        "Si no está autorizado, retire al miembro con ALTER SERVER ROLE [sysadmin] DROP MEMBER, luego deshabilite el login y conserve los registros de auditoría.",
+        "Rote las contraseñas del principal que ejecutó la sentencia y de otros logins privilegiados de SQL. Revise cómo se comprometió ese principal.",
+        "Elimine cualquier persistencia que encuentre, como procedimientos de inicio, jobs de Agent, assemblies o un xp_cmdshell activado. Después revise si el host está comprometido.",
+        "Para recuperar, compare la membresía de sysadmin con una línea base aprobada y configure alertas ante cambios futuros."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque un otorgamiento inesperado de sysadmin da control total de la instancia y con frecuencia del host, y los otorgamientos legítimos son poco frecuentes y deberían ser cambios planificados."
+    },
+    "en": {
+      "summary": "A SQL Server audit event (EventID 33205) shows an ALTER SERVER ROLE [sysadmin] ADD MEMBER statement. A login was given full control of the SQL Server instance.",
+      "what_it_detects": "Application log events from an MSSQL provider where the audit Data field includes object_name:sysadmin and the statement 'alter server role [sysadmin] add member'. The MSSQL audit policy must be enabled for these events to be logged.",
+      "why_it_matters": "Members of sysadmin can do anything on the instance: read all databases, turn on xp_cmdshell, create startup procedures and run OS commands. Attackers add their own login to this role so they keep access (persistence).",
+      "triage_steps": [
+        "From Data, record the member that was added, server_principal_name (who ran it), client IP, application_name, host_name, database and event_time.",
+        "Check if the change is covered by an approved change ticket or DBA request, and if the person who ran it normally administers this instance.",
+        "Find out if the added login is new. Search 33205 events on the same server +/- 15 minutes for CREATE LOGIN, ALTER LOGIN or password changes.",
+        "Search for follow-up activity: sp_configure 'xp_cmdshell', sp_procoption startup procedures, CREATE ASSEMBLY, new SQL Agent jobs, or bulk SELECTs on sensitive databases.",
+        "Pivot on the client IP and the user: logon events on the source host, earlier alerts for the same entities, and unusual tools in application_name (scripts, offensive frameworks).",
+        "Check the SQL Server process (sqlservr.exe) on the database host for unusual child processes such as cmd.exe or powershell.exe."
+      ],
+      "false_positives": [
+        "Rare, legitimate administration: a DBA giving sysadmin to a new administrator or service account during a planned change.",
+        "Deployment, migration or provisioning scripts that set up server roles on new or restored instances."
+      ],
+      "response_steps": [
+        "Ask the instance owner and the person who ran the statement to confirm the change. Escalate if nobody can explain it.",
+        "If it is unauthorized, remove the member with ALTER SERVER ROLE [sysadmin] DROP MEMBER, then disable the login and keep the audit logs.",
+        "Rotate passwords for the principal that ran the statement and for other privileged SQL logins. Review how that principal was compromised.",
+        "Remove any persistence you find, such as startup procedures, Agent jobs, assemblies or an enabled xp_cmdshell. Then check the host for compromise.",
+        "Recover by comparing sysadmin membership with an approved baseline, and alert on future changes."
+      ],
+      "severity_rationale": "High fits because unexpected sysadmin grants give full control of the instance and often the host, and legitimate grants are rare and should be planned changes."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unfamiliar login is added to the sysadmin role from a remote client using sqlcmd.",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PROD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-06-27 02:14:09.5531 action_id:APRL succeeded:true session_id:61 server_principal_name:ANDES\\jperez server_instance_name:SQL-PROD-01 database_name:master object_name:sysadmin client_ip:198.51.100.23 application_name:SQLCMD host_name:WS-0142 statement:ALTER SERVER ROLE [sysadmin] ADD MEMBER [svc_backup2]"
+        }
+      },
+      {
+        "description": "A named instance whose provider is MSSQL$FINANZAS, with the statement written in lowercase.",
+        "event": {
+          "Provider_Name": "MSSQL$FINANZAS",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-FIN-02.andes.example.com",
+          "Data": "action_id:APRL succeeded:true server_principal_name:sa object_name:sysadmin client_ip:203.0.113.45 application_name:Microsoft SQL Server Management Studio statement:alter server role [sysadmin] add member [ANDES\\mrojas]"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate DBA adds a login to the dbcreator role, not sysadmin.",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PROD-01.andes.example.com",
+          "Data": "action_id:APRL succeeded:true server_principal_name:ANDES\\dba_lgomez object_name:dbcreator client_ip:192.0.2.10 application_name:Microsoft SQL Server Management Studio statement:ALTER SERVER ROLE [dbcreator] ADD MEMBER [svc_app]"
+        }
+      },
+      {
+        "description": "An audit event that refers to the sysadmin object but only reads role membership with a SELECT, not ADD MEMBER.",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PROD-01.andes.example.com",
+          "Data": "action_id:SL succeeded:true server_principal_name:ANDES\\dba_lgomez object_name:sysadmin client_ip:192.0.2.10 statement:SELECT IS_SRVROLEMEMBER('sysadmin')"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

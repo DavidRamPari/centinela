@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "174afcfa-6e40-4ae9-af64-496546389294",
+    "title": "Credential Dumping Attempt Via Svchost",
+    "level": "high",
+    "status": "test",
+    "author": "Florent Labouyrie",
+    "path": "windows/process_access/proc_access_win_svchost_credential_dumping.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_svchost_credential_dumping.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de services.exe o msiexec.exe abrió un handle a svchost.exe con la máscara de acceso 0x143a. Ese acceso le permite leer y escribir la memoria del proceso, por lo que podría tratarse de un intento de volcar credenciales desde svchost.",
+      "what_it_detects": "Eventos de acceso a procesos (Sysmon Event ID 10) en los que TargetImage termina en \\svchost.exe y GrantedAccess es exactamente 0x143a. La máscara incluye VM_READ, VM_WRITE, VM_OPERATION, CREATE_THREAD y QUERY_INFORMATION. Se excluyen los accesos cuyo SourceImage termina en \\services.exe o \\msiexec.exe.",
+      "why_it_matters": "Algunas instancias de svchost guardan material de credenciales, como servicios de RDP o de credenciales. Leer su memoria puede exponer contraseñas o tokens que permiten movimiento lateral o escalamiento de privilegios. La regla está etiquetada con ATT&CK T1548 (abuso de mecanismos de control de elevación), aunque su descripción apunta al volcado de credenciales.",
+      "triage_steps": [
+        "Revise SourceImage: ruta, firma, hash y reputación. Considere sospechosos los binarios en carpetas escribibles por el usuario, como Users, Temp o ProgramData.",
+        "Identifique qué servicio aloja el svchost destino (TargetProcessId → tasklist /svc o eventos de servicios), por ejemplo TermService.",
+        "Verifique SourceUser y el nivel de integridad del proceso origen. Determine si se usó una cuenta administrativa o SYSTEM.",
+        "Revise el evento de creación del proceso origen: ParentImage, CommandLine y cualquier argumento o nombre de herramienta relacionado con volcados.",
+        "Pivotee en el mismo host ±15 minutos: archivos .dmp nuevos, creación de comprimidos, transferencias salientes u otros process_access contra lsass.exe.",
+        "Busque el mismo hash de SourceImage en otros endpoints y alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Aun así, agentes legítimos de seguridad, EDR o respaldo podrían abrir svchost con esta máscara.",
+        "Instaladores o actualizadores distintos de msiexec.exe que interactúan con procesos de servicio.",
+        "Herramientas de depuración o diagnóstico que los administradores ejecutan bajo un cambio documentado."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme con el responsable del activo el binario origen y si la actividad es legítima.",
+        "Si es malicioso, aísle el endpoint y preserve la memoria, el binario origen y cualquier archivo de volcado.",
+        "Restablezca las credenciales de las cuentas con sesión en el host, priorizando las cuentas privilegiadas y los usuarios de RDP.",
+        "Elimine la herramienta y cualquier persistencia, y busque el reúso de las credenciales expuestas antes de devolver el host a producción."
+      ],
+      "severity_rationale": "La severidad alta es adecuada porque el acceso de lectura y escritura a la memoria de svchost desde un proceso inesperado rara vez es benigno y puede llevar directamente al robo de credenciales."
+    },
+    "en": {
+      "summary": "A process other than services.exe or msiexec.exe opened a handle to svchost.exe with access mask 0x143a. This access lets it read and write the process memory, so someone may be trying to dump credentials from svchost.",
+      "what_it_detects": "Process access events (Sysmon Event ID 10) where TargetImage ends with \\svchost.exe and GrantedAccess is exactly 0x143a. The mask includes VM_READ, VM_WRITE, VM_OPERATION, CREATE_THREAD and QUERY_INFORMATION. Accesses whose SourceImage ends with \\services.exe or \\msiexec.exe are excluded.",
+      "why_it_matters": "Some svchost instances hold credential material, such as RDP or credential-related services. Reading their memory can expose passwords or tokens that allow lateral movement or privilege escalation. The rule is tagged ATT&CK T1548 (Abuse Elevation Control Mechanism), but its description points to credential dumping.",
+      "triage_steps": [
+        "Check SourceImage: path, signer, hash and reputation. Treat binaries in user-writable folders like Users, Temp or ProgramData as suspicious.",
+        "Find which service the target svchost hosts (TargetProcessId → tasklist /svc or service events), for example TermService.",
+        "Check SourceUser and the source process's integrity level. Find out whether an admin or SYSTEM account was used.",
+        "Look at the source process's creation event: ParentImage, CommandLine, and any dump-related arguments or tool names.",
+        "Pivot on the same host ±15 minutes for new .dmp files, archive creation, outbound transfers, or other process_access events against lsass.exe.",
+        "Search for the same SourceImage hash on other endpoints and for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. Legitimate security, EDR or backup agents may still open svchost with this mask.",
+        "Software installers or updaters other than msiexec.exe that interact with service processes.",
+        "Debugging or troubleshooting tools that administrators run under a documented change."
+      ],
+      "response_steps": [
+        "Confirm the source binary and whether the activity is legitimate with the asset owner before acting.",
+        "If malicious, isolate the endpoint and preserve memory, the source binary and any dump files.",
+        "Reset credentials for accounts that were logged on to the host, prioritizing privileged and RDP users.",
+        "Remove the tool and any persistence, then hunt for reuse of the exposed credentials before restoring the host to service."
+      ],
+      "severity_rationale": "High fits because memory read/write access to svchost from an unexpected process rarely has a benign reason and can lead directly to credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in a public folder opens svchost.exe with access mask 0x143a",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\Public\\svcdump.exe",
+          "TargetProcessId": 1184,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x143a",
+          "SourceUser": "ANDES\\jperez",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|UNKNOWN(00007FF6A1B2C3D4)"
+        }
+      },
+      {
+        "description": "Rundll32 opens svchost.exe with the same mask; the uppercase path still matches because matching is case-insensitive",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-APP-03",
+          "SourceProcessId": 4432,
+          "SourceImage": "C:\\Windows\\System32\\rundll32.exe",
+          "TargetProcessId": 988,
+          "TargetImage": "C:\\WINDOWS\\SYSTEM32\\SVCHOST.EXE",
+          "GrantedAccess": "0x143a",
+          "SourceUser": "ANDES\\adm.mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "services.exe opens svchost.exe with 0x143a; the filter excludes it",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 712,
+          "SourceImage": "C:\\Windows\\System32\\services.exe",
+          "TargetProcessId": 1184,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x143a",
+          "SourceUser": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Same suspicious binary, but only query-information access (0x1400), so the GrantedAccess value does not match",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\Public\\svcdump.exe",
+          "TargetProcessId": 1184,
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1400",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "61a7697c-cb79-42a8-a2ff-5f0cdfae0130",
+    "title": "Potential CobaltStrike Service Installations - Registry",
+    "level": "high",
+    "status": "test",
+    "author": "Wojciech Lesicki",
+    "path": "windows/registry/registry_set/registry_set_cobaltstrike_service_installs.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_cobaltstrike_service_installs.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1543.003",
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor de servicio en el registro que apunta a un .exe en el recurso ADMIN$, o a un comando %COMSPEC% que inicia PowerShell. Cobalt Strike crea servicios de esta forma para escalar privilegios y moverse lateralmente.",
+      "what_it_detects": "Escrituras de registro bajo la clave Services (CurrentControlSet o cualquier ControlSet) en las que Details contiene 'ADMIN$' y '.exe', o bien '%COMSPEC%', 'start' y 'powershell'.",
+      "why_it_matters": "Los atacantes crean servicios de Windows para ejecutar payloads como SYSTEM, ya sea en el equipo local o en equipos remotos vía SMB (T1543.003, T1569.002, T1021.002). Los comandos jump y elevate de tipo psexec de Cobalt Strike dejan exactamente estos valores de ImagePath.",
+      "triage_steps": [
+        "Revise TargetObject para obtener el nombre del servicio. Un nombre corto y aleatorio, como 7 caracteres hexadecimales, sugiere Cobalt Strike.",
+        "Revise Details. Decodifique cualquier blob de PowerShell -enc/-EncodedCommand e identifique download cradles, IPs o dominios.",
+        "Verifique Image (normalmente services.exe) y correlacione con los eventos 7045 de System y 4697 de Security para el mismo servicio en ese equipo.",
+        "Busque el origen: eventos 4624 tipo 3 y 5145 con acceso a ADMIN$ en este equipo dentro de +/- 15 minutos. Anote la IP de origen y la cuenta.",
+        "Si se dejó un .exe en ADMIN$, obtenga su hash y busque el mismo hash o nombre de servicio en otros equipos.",
+        "Busque procesos hijos de services.exe que ejecuten rundll32, powershell o cmd, y revise si generan conexiones de red con patrón de beaconing.",
+        "Revise alertas previas del equipo y de la cuenta de origen para encontrar el punto de acceso inicial."
+      ],
+      "false_positives": [
+        "La regla no declara falsos positivos, así que trate cualquier coincidencia como sospechosa hasta verificarla.",
+        "En casos poco frecuentes, una herramienta propia de despliegue o administración remota instala servicios desde \\\\host\\ADMIN$\\*.exe. Confirme la herramienta y el cambio con TI."
+      ],
+      "response_steps": [
+        "Confirme que el servicio es malicioso con el payload decodificado, el hash del binario y el inicio de sesión de origen.",
+        "Aísle el equipo afectado y el equipo de origen, y deshabilite o restablezca la cuenta utilizada en el inicio de sesión.",
+        "Detenga y elimine el servicio malicioso. Retire los binarios dejados en el equipo después de preservarlos como evidencia.",
+        "Bloquee los indicadores de C2 encontrados y busque en todo el parque los mismos nombres de servicio, hashes e IPs de origen.",
+        "Rote las credenciales expuestas en los equipos afectados y vigile si la actividad reaparece."
+      ],
+      "severity_rationale": "La severidad alta corresponde porque estos valores de servicio están fuertemente asociados a Cobalt Strike, los usos legítimos son raros y la actividad indica ejecución como SYSTEM o movimiento lateral en curso."
+    },
+    "en": {
+      "summary": "A service registry value was set to a path on an ADMIN$ share ending in .exe, or to a %COMSPEC% command that starts PowerShell. Cobalt Strike creates services this way for privilege escalation and lateral movement.",
+      "what_it_detects": "Registry writes under the Services key (CurrentControlSet or any ControlSet) where Details holds both 'ADMIN$' and '.exe', or holds '%COMSPEC%', 'start' and 'powershell'.",
+      "why_it_matters": "Attackers create Windows services to run payloads as SYSTEM, locally or on remote hosts over SMB (T1543.003, T1569.002, T1021.002). Cobalt Strike's psexec-style jump and elevate commands leave exactly these ImagePath values.",
+      "triage_steps": [
+        "Read TargetObject to get the service name. Random short names such as 7 hex characters point to Cobalt Strike.",
+        "Read Details. Decode any PowerShell -enc/-EncodedCommand blob and note download cradles, IPs or domains.",
+        "Check Image (usually services.exe) and correlate with System event 7045 and Security 4697 for the same service on that host.",
+        "Find the source: look for Security 4624 logon type 3 and 5145 ADMIN$ access on this host within +/- 15 minutes and note the source IP and account.",
+        "If an ADMIN$ .exe was dropped, collect its hash and look for the same hash or service name on other hosts.",
+        "Look for child processes of services.exe running rundll32, powershell or cmd, and check for beaconing network connections from them.",
+        "Review earlier alerts for the source host and account to find the initial access point."
+      ],
+      "false_positives": [
+        "The rule lists none, so treat any hit as suspicious until verified.",
+        "In rare cases a custom deployment or remote admin tool installs services from \\\\host\\ADMIN$\\*.exe. Confirm the tool and the change with IT."
+      ],
+      "response_steps": [
+        "Confirm the service is malicious using the decoded payload, binary hash and source logon.",
+        "Isolate the affected host and the source host and disable or reset the account used for the logon.",
+        "Stop and delete the malicious service. Remove dropped binaries after you collect them as evidence.",
+        "Block the C2 indicators you found and search the whole fleet for the same service names, hashes and source IPs.",
+        "Rotate the credentials exposed on the affected hosts and watch for the activity to come back."
+      ],
+      "severity_rationale": "High fits because these service values are strongly tied to Cobalt Strike, legitimate uses are rare, and the activity means SYSTEM-level execution or lateral movement is underway."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service ImagePath pointing to an executable on the ADMIN$ share (Cobalt Strike psexec-style jump)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\7f3a2b1\\ImagePath",
+          "Details": "\\\\WS-0142\\ADMIN$\\7f3a2b1.exe",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Service ImagePath under ControlSet001 using %COMSPEC% to start hidden PowerShell",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\ControlSet001\\Services\\a1b2c3d\\ImagePath",
+          "Details": "%COMSPEC% /b /c start /b /min powershell -nop -w hidden -encodedcommand SQBFAFgAIAAoAE4AZQB3AA==",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate agent service installed from a local Program Files path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\ExampleAgent\\ImagePath",
+          "Details": "\"C:\\Program Files\\ExampleAgent\\agent.exe\" -service",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Same %COMSPEC% start powershell string written to a Run key, not a service key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
+          "Details": "%COMSPEC% /c start powershell -File C:\\Users\\jperez\\scripts\\sync.ps1",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

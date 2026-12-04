@@ -1,0 +1,106 @@
+{
+  "rule": {
+    "id": "09570ae5-889e-43ea-aac0-0e1221fb3d95",
+    "title": "Remove Exported Mailbox from Exchange Webserver",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/builtin/msexchange/win_exchange_proxyshell_remove_mailbox_export.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/msexchange/win_exchange_proxyshell_remove_mailbox_export.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1070"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El log de MSExchange Management registra Remove-MailboxExportRequest con -Identity y -Confirm \"False\", lo que elimina una solicitud de exportación de buzón sin pedir confirmación. Puede indicar que un atacante está borrando los rastros de una exportación usada para dejar una web shell, como en ProxyShell.",
+      "what_it_detects": "Coincidencias de palabras clave en el log de MSExchange Management cuando una misma entrada contiene las tres cadenas: Remove-MailboxExportRequest, ' -Identity ' y ' -Confirm \"False\"'. Este patrón coincide con el paso de limpieza del código público de explotación de ProxyShell.",
+      "why_it_matters": "En ProxyShell, el atacante abusa de New-MailboxExportRequest para escribir en el servidor Exchange un buzón con un payload como archivo de web shell y luego elimina la solicitud. Esto es eliminación de indicadores (ATT&CK T1070) y suele significar que el servidor ya está comprometido.",
+      "triage_steps": [
+        "Lea el mensaje completo del log: anote el valor de Identity (buzón y nombre de la solicitud), el usuario o cuenta que lo ejecutó y la hora exacta.",
+        "Busque un New-MailboxExportRequest previo y cercano, sobre todo uno cuyo -FilePath apunte a una carpeta accesible por web o a un archivo .aspx, .ashx o similar.",
+        "Verifique si la cuenta suele ejecutar cmdlets de administración de Exchange. Si es SYSTEM o una cuenta de máquina vía PowerShell remoto, considérelo sospechoso.",
+        "Revise los logs de IIS del mismo servidor en +/- 15 minutos y busque solicitudes a autodiscover.json con 'powershell' o '/mapi/' en cs-uri-query. Registre las IP de origen.",
+        "Busque archivos .aspx nuevos o modificados recientemente en inetpub y en las carpetas FrontEnd y HttpProxy de Exchange. Recolecte los archivos y sus hashes.",
+        "Revise los procesos hijos de w3wp.exe (app pools de MSExchange) en busca de cmd.exe o powershell.exe. Revise también las alertas previas del mismo host."
+      ],
+      "false_positives": [
+        "Un administrador limpia solicitudes de exportación de eDiscovery o de migración ya completadas con un script que omite la confirmación. Valide con el ticket de cambio y con el administrador.",
+        "Una herramienta automatizada de retención o archivado de buzones elimina solicitudes de exportación sin interacción. Valide la cuenta de servicio y el horario."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de Exchange si la acción estaba autorizada. Si no lo estaba, trate el servidor como comprometido.",
+        "Aísle el servidor Exchange de Internet o bloquee el acceso externo, preservando la evidencia. No lo reinstale antes de la recolección forense.",
+        "Preserve y elimine las web shells confirmadas. Busque persistencia, como cuentas nuevas, asignaciones de roles y tareas programadas, y rote las credenciales expuestas en el servidor.",
+        "Instale las actualizaciones de seguridad de Exchange, bloquee las IP de origen identificadas y busque los mismos indicadores en los demás servidores Exchange."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque eliminar en silencio una solicitud de exportación coincide con la limpieza conocida de ProxyShell y es poco común en la administración rutinaria."
+    },
+    "en": {
+      "summary": "An MSExchange Management log entry shows Remove-MailboxExportRequest run with -Identity and -Confirm \"False\", which removes a mailbox export request without prompting. This can be an attacker deleting the traces of a ProxyShell-style mailbox export used to drop a web shell.",
+      "what_it_detects": "Keyword matches in the MSExchange Management event log where one entry contains all three strings: Remove-MailboxExportRequest, ' -Identity ' and ' -Confirm \"False\"'. The pattern matches the cleanup step in public ProxyShell exploit code.",
+      "why_it_matters": "In ProxyShell exploitation, attackers abuse New-MailboxExportRequest to write a mailbox containing a payload as a web shell file on the Exchange server, then remove the export request. This is indicator removal (ATT&CK T1070) and usually means the server is already compromised.",
+      "triage_steps": [
+        "Read the full log message: note the Identity value (mailbox and request name), the executing user or account and the exact timestamp.",
+        "Look for a matching New-MailboxExportRequest from shortly before, especially one whose -FilePath points to a web-reachable folder or an .aspx, .ashx or similar file.",
+        "Check whether the account normally runs Exchange management cmdlets. Note that SYSTEM or a machine account running them through remote PowerShell is suspicious.",
+        "Check IIS logs on the same server within +/- 15 minutes for autodiscover.json requests containing 'powershell' or '/mapi/' in cs-uri-query, and record the source IPs.",
+        "Search inetpub and the Exchange FrontEnd and HttpProxy folders for new or recently modified .aspx files. Collect them and their hashes.",
+        "Review processes spawned by w3wp.exe (MSExchange app pools) and look for cmd.exe or powershell.exe children. Also check for earlier alerts on this host."
+      ],
+      "false_positives": [
+        "An administrator cleaning up completed eDiscovery or migration export requests with a script that suppresses confirmation. Confirm with the change ticket and administrator.",
+        "Automated mailbox-retention or archiving tooling that deletes export requests non-interactively. Validate the service account and schedule."
+      ],
+      "response_steps": [
+        "Confirm with the Exchange administrators whether the action was authorized. If not, treat the server as compromised.",
+        "Isolate the Exchange server from the internet, or block external access to it, while keeping evidence. Do not reimage it before forensic collection.",
+        "Preserve and remove any confirmed web shells. Check for persistence such as new accounts, role assignments and scheduled tasks, and rotate credentials exposed on the server.",
+        "Install the Exchange security updates, block the source IPs you identified, and hunt for the same indicators on other Exchange servers."
+      ],
+      "severity_rationale": "High fits because silently removing an export request matches known ProxyShell cleanup and rarely appears in routine administration."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ProxyShell-style cleanup: export request removed silently via remote PowerShell",
+        "event": {
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet succeeded: Remove-MailboxExportRequest -Identity \"andes.example.com/Users/jperez\\MailboxExport\" -Confirm \"False\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Administrator removes an export request interactively without suppressing confirmation",
+        "event": {
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet succeeded: Remove-MailboxExportRequest -Identity \"andes.example.com/Users/mlopez\\MailboxExport1\""
+        }
+      },
+      {
+        "description": "Export request lookup only, no removal cmdlet",
+        "event": {
+          "EventID": 1,
+          "Channel": "MSExchange Management",
+          "Computer": "EXCH-01.andes.example.com",
+          "message": "Cmdlet succeeded: Get-MailboxExportRequest -Identity \"andes.example.com/Users/mlopez\\MailboxExport1\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "a8f866e1-bdd4-425e-a27a-37619238d9c7",
+    "title": "Potential Hidden Directory Creation Via NTFS INDEX_ALLOCATION Stream",
+    "level": "medium",
+    "status": "test",
+    "author": "Scoubi (@ScoubiMtl)",
+    "path": "windows/file/file_event/file_event_win_susp_hidden_dir_index_allocation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_susp_hidden_dir_index_allocation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1564.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un archivo o carpeta cuyo TargetFilename contiene el sufijo de stream NTFS '::$index_allocation'. Este truco crea directorios que Explorer y PowerShell no pueden abrir normalmente, así que los payloads o los datos preparados quedan ocultos.",
+      "what_it_detects": "Eventos de creación de archivos (file_event) donde TargetFilename contiene '::$index_allocation'. Por ejemplo, directorios creados como 'C:\\Users\\Public\\...::$index_allocation' o carpetas cuyo nombre son solo puntos.",
+      "why_it_matters": "ATT&CK T1564.004 (Hide Artifacts: NTFS File Attributes). El atacante puede guardar herramientas o datos recolectados en directorios que las herramientas comunes no logran explorar ni borrar. Así facilita la persistencia y evade la revisión forense. El software legítimo casi nunca hace esto.",
+      "triage_steps": [
+        "Revisar TargetFilename: la ruta completa, el nombre del directorio (atención a nombres de solo puntos como '...') y el perfil o la carpeta pública que lo contiene.",
+        "Identificar el Image creador, el ProcessId y el usuario. Verificar si es cmd.exe, powershell.exe, un intérprete de scripts o un binario desconocido.",
+        "Revisar el árbol de procesos: ParentImage, la línea de comandos y los procesos hijos. Consultar el historial de consola del EDR si está disponible, porque Sysmon no registra el stream en CommandLine.",
+        "Pivotar en el mismo host +/- 15 minutos para buscar escrituras en esa ruta, procesos ejecutados desde ella y conexiones de red.",
+        "Listar el contenido del directorio con herramientas que abran el stream, como 'dir \"ruta::$index_allocation\"' o una imagen forense. Calcular el hash de los archivos encontrados.",
+        "Buscar alertas previas para el mismo host y usuario, y revisar si el mismo patrón de TargetFilename aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla indica 'Unlikely'. Los casos esperados son ejercicios de red team o la prueba T1564.004 de Atomic Red Team, confirmables con un ticket de cambio o el calendario de pruebas.",
+        "Investigadores o administradores que prueban el comportamiento de NTFS en equipos de laboratorio."
+      ],
+      "response_steps": [
+        "Confirmar con el responsable del equipo o con el red team si la actividad estaba autorizada.",
+        "Si no estaba autorizada, aislar el endpoint y preservar el contenido del directorio y el proceso creador para su análisis.",
+        "Analizar los archivos ocultos y bloquear sus hashes. Luego eliminar el directorio con comandos que manejen el stream, pero solo después de recolectar la evidencia.",
+        "Buscar la misma técnica en todo el entorno, restablecer las credenciales que el usuario pudo haber expuesto y monitorear el host por si se repite."
+      ],
+      "severity_rationale": "Medium es adecuado porque la técnica es claramente evasiva y rara en uso legítimo, pero el directorio oculto por sí solo no prueba ejecución maliciosa ni impacto."
+    },
+    "en": {
+      "summary": "A process created a file or folder whose TargetFilename contains the NTFS '::$index_allocation' stream suffix. This trick makes directories that Explorer and PowerShell cannot open normally, so payloads or staged data stay hidden.",
+      "what_it_detects": "File creation events (file_event) where TargetFilename contains '::$index_allocation'. Examples include directories created with names such as 'C:\\Users\\Public\\...::$index_allocation' or a folder name made only of dots.",
+      "why_it_matters": "ATT&CK T1564.004 (Hide Artifacts: NTFS File Attributes). Adversaries can store tools or collected data in directories that standard tooling cannot browse or delete. This helps them persist and avoid forensic review. Legitimate software rarely does this.",
+      "triage_steps": [
+        "Read TargetFilename and note the full path, the directory name (watch for dot-only names such as '...') and the user profile or public folder that holds it.",
+        "Identify the creating Image, the ProcessId and the user. Check whether it is cmd.exe, powershell.exe, a script host or an unknown binary.",
+        "Review the process tree: ParentImage, the command line and the child processes. Check EDR console history if you have it, because Sysmon does not log the stream in CommandLine.",
+        "Pivot on the same host within +/- 15 minutes for file writes into that path, process launches from it and network connections.",
+        "List the directory contents with tooling that can open the stream, such as 'dir \"path::$index_allocation\"' or a forensic image. Hash any files you find.",
+        "Search for earlier alerts for the same host and user, and check whether the same TargetFilename pattern appears on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists 'Unlikely'. Expected hits are red team exercises or Atomic Red Team test T1564.004, which a change ticket or test schedule should confirm.",
+        "Security researchers or administrators testing NTFS behavior on lab machines."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or the red team whether the activity was authorized.",
+        "If it was not authorized, isolate the endpoint and preserve the directory contents and the creating process for analysis.",
+        "Analyze the hidden files and block their hashes. Then remove the directory with stream-aware commands, but only after collecting evidence.",
+        "Hunt for the same technique across the environment, reset credentials the user might have exposed and monitor the host for recurrence."
+      ],
+      "severity_rationale": "Medium fits because the technique is clearly evasive and rare in legitimate use, but the hidden directory alone does not prove malicious execution or impact."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "cmd.exe creates a dot-named hidden directory via the $index_allocation stream in the Public folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 5124,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Users\\Public\\...::$index_allocation",
+          "CreationUtcTime": "2024-05-14 10:22:31.512"
+        }
+      },
+      {
+        "description": "Unknown binary creates a hidden folder using an upper-case stream name (case-insensitive match)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\upd.exe",
+          "ProcessId": 7740,
+          "User": "ANDES\\mrojas",
+          "TargetFilename": "C:\\ProgramData\\cache::$INDEX_ALLOCATION",
+          "CreationUtcTime": "2024-05-14 11:05:02.004"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal folder creation with a dot-prefixed name but no index_allocation stream",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 3312,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\.config",
+          "CreationUtcTime": "2024-05-14 10:30:11.200"
+        }
+      },
+      {
+        "description": "Browser writes a Zone.Identifier alternate data stream, which is a different stream type",
+        "event": {
+          "EventID": 15,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "ProcessId": 8820,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Users\\jperez\\Downloads\\report.pdf:Zone.Identifier",
+          "CreationUtcTime": "2024-05-14 10:41:55.870"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

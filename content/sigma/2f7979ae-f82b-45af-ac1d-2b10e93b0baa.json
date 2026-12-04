@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "2f7979ae-f82b-45af-ac1d-2b10e93b0baa",
+    "title": "Potential DCOM InternetExplorer.Application DLL Hijack",
+    "level": "critical",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g, Open Threat Research (OTR), wagga",
+    "path": "windows/file/file_event/file_event_win_dcom_iertutil_dll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_dcom_iertutil_dll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1021.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso System (PID 4) escribió iertutil.dll en la carpeta de Internet Explorer, normalmente un archivo copiado por SMB. Esto coincide con una técnica conocida de movimiento lateral: dejar una DLL y luego iniciar InternetExplorer.Application por DCOM para que iexplore.exe la cargue.",
+      "what_it_detects": "Eventos de creación de archivos donde Image es 'System' y TargetFilename termina en '\\Internet Explorer\\iertutil.dll'. La iertutil.dll legítima está en System32, así que una copia en la carpeta de IE escrita por el kernel (servidor SMB) es sospechosa.",
+      "why_it_matters": "Un atacante con credenciales de administrador copia una DLL maliciosa por un recurso compartido administrativo (T1021.002) y luego crea el objeto COM InternetExplorer.Application de forma remota (T1021.003). iexplore.exe carga la DLL y así se ejecuta código en el equipo destino.",
+      "triage_steps": [
+        "Registre el host, TargetFilename y la hora. Obtenga el hash del archivo, revise su firma y compárelo con C:\\Windows\\System32\\iertutil.dll.",
+        "Busque inicios de sesión de red (4624, tipo 3) en el host en +/- 15 minutos. Anote la IP de origen y la cuenta.",
+        "Busque el evento 5145 de acceso a ADMIN$ o C$ que mencione Program Files\\Internet Explorer\\iertutil.dll. Esto confirma la escritura remota y muestra quién la hizo.",
+        "Verifique si svchost (DcomLaunch) inició iexplore.exe con -Embedding después de la escritura. Revise también si cargó iertutil.dll desde la carpeta de IE (Sysmon evento 7).",
+        "Revise los procesos hijos y las conexiones de red de iexplore.exe, y verifique si el host de origen tuvo actividad DCOM o SMB contra otros equipos.",
+        "Busque alertas previas con la misma cuenta, IP de origen y hash, incluidas las reglas relacionadas de DLL hijack por DCOM."
+      ],
+      "false_positives": [
+        "No se conocen. La regla indica Unknown. Puede ocurrir un despliegue de software inusual o una reparación de IE que copie archivos por SMB, pero es raro; confírmelo con los registros de cambios."
+      ],
+      "response_steps": [
+        "Si el archivo no está firmado o no coincide con la versión de System32, aísle el host destino y conserve la DLL como evidencia.",
+        "Deshabilite o restablezca la cuenta de origen y bloquee SMB/DCOM desde el host de origen mientras lo investiga.",
+        "Después de reunir la evidencia, termine los procesos iexplore.exe relacionados y elimine la DLL. Busque mecanismos de persistencia que el payload haya creado.",
+        "Si es necesario, restaure el host a un estado confiable. Limite el acceso a recursos administrativos y DCOM remoto a los equipos de administración."
+      ],
+      "severity_rationale": "El nivel crítico es adecuado porque la actividad legítima casi nunca genera esta escritura, y esta indica movimiento lateral manual con credenciales de administrador."
+    },
+    "en": {
+      "summary": "The System process (PID 4) wrote iertutil.dll into the Internet Explorer program folder, usually a file dropped over SMB. This matches a known lateral movement method: plant a DLL, then start InternetExplorer.Application through DCOM so iexplore.exe loads it.",
+      "what_it_detects": "File creation events where Image is 'System' and TargetFilename ends with '\\Internet Explorer\\iertutil.dll'. The genuine iertutil.dll is in System32, so a copy in the IE folder written by the kernel (SMB server) is suspicious.",
+      "why_it_matters": "An attacker with admin credentials copies a malicious DLL through an admin share (T1021.002), then creates the InternetExplorer.Application COM object remotely (T1021.003). iexplore.exe loads the planted DLL, which runs code on the target host.",
+      "triage_steps": [
+        "Record the host, TargetFilename and timestamp. Hash the file, then check its signature and compare it with C:\\Windows\\System32\\iertutil.dll.",
+        "Look for network logons (4624, logon type 3) on the host within +/- 15 minutes. Note the source IP and account.",
+        "Look for event 5145 share access to ADMIN$ or C$ that references Program Files\\Internet Explorer\\iertutil.dll. This confirms a remote write and shows who did it.",
+        "Check for iexplore.exe started with -Embedding by svchost (DcomLaunch) after the file write. Also check whether it loaded iertutil.dll from the IE folder (Sysmon event 7).",
+        "Review the child processes and network connections of iexplore.exe, and check the source host for DCOM or SMB activity against other systems.",
+        "Search earlier alerts for the same account, source IP and file hash, including related DCOM DLL hijack rules."
+      ],
+      "false_positives": [
+        "None known. The rule lists Unknown. An unusual software deployment or IE repair that copies files over SMB is possible but rare, so verify it with change records."
+      ],
+      "response_steps": [
+        "If the file is unsigned or doesn't match the System32 version, isolate the target host and keep the DLL as evidence.",
+        "Disable or reset the source account and block SMB/DCOM from the source host while you investigate it.",
+        "After collecting evidence, end the related iexplore.exe processes and remove the planted DLL. Look for persistence the payload may have created.",
+        "Restore the host from a known-good state if needed. Limit admin share and remote DCOM access to management hosts."
+      ],
+      "severity_rationale": "Critical fits because legitimate activity almost never produces this write, and it shows hands-on-keyboard lateral movement with admin credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "System process writes iertutil.dll to the IE folder after a remote SMB copy",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "TargetFilename": "C:\\Program Files\\Internet Explorer\\iertutil.dll",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "Same drop into the 32-bit Internet Explorer folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-03.andes.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "TargetFilename": "C:\\Program Files (x86)\\Internet Explorer\\iertutil.dll",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 14:05:40.112"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "System writes the legitimate iertutil.dll into System32 during servicing (path doesn't end with \\Internet Explorer\\iertutil.dll)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "TargetFilename": "C:\\Windows\\System32\\iertutil.dll",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 03:10:02.900"
+        }
+      },
+      {
+        "description": "Windows servicing process, not System, writes a file in the IE folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\WinSxS\\amd64_microsoft-windows-servicingstack_31bf3856ad364e35_10.0.19041.3570_none_7e3f0c4a1b0f2a10\\TiWorker.exe",
+          "ProcessId": 5120,
+          "TargetFilename": "C:\\Program Files\\Internet Explorer\\iertutil.dll",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 03:12:44.300"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

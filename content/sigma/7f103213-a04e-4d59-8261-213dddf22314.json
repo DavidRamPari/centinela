@@ -1,0 +1,119 @@
+{
+  "rule": {
+    "id": "7f103213-a04e-4d59-8261-213dddf22314",
+    "title": "MSSQL XPCmdshell Suspicious Execution",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_xp_cmdshell_audit_log.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_xp_cmdshell_audit_log.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "La auditoría de SQL Server registró una ejecución EXEC del procedimiento extendido xp_cmdshell. Una sesión SQL usó el motor de base de datos para ejecutar un comando del sistema operativo.",
+      "what_it_detects": "Evento 33205 del log Application con un proveedor MSSQL (SQL Server Audit), cuyo campo Data contiene 'object_name:xp_cmdshell' y también 'statement:EXEC'. Se necesita una auditoría de servidor que capture xp_cmdshell.",
+      "why_it_matters": "xp_cmdshell ejecuta comandos con la cuenta de servicio de SQL Server (ATT&CK Execution, T1059 mediante la base de datos). Tras obtener acceso por contraseñas débiles de sa o inyección SQL, los atacantes lo usan para reconocimiento, descargar payloads, instalar mineros y persistir.",
+      "triage_steps": [
+        "Analice Data: revise el texto completo del statement, server_principal_name, session_server_principal_name, IP del cliente, application_name y database_name para saber quién ejecutó qué y desde dónde.",
+        "Clasifique el comando: whoami, net user, certutil, powershell, bitsadmin, curl o escrituras en carpetas temporales son indicios fuertes de abuso.",
+        "Verifique si el principal es sa o un login compartido y si la IP del cliente corresponde a un servidor de aplicación o a una estación DBA autorizada.",
+        "Busque eventos 33205 y sp_configure anteriores en la misma instancia (unas 24 horas) para saber cuándo y quién habilitó xp_cmdshell.",
+        "En el host, revise +/- 15 minutos los procesos hijos de sqlservr.exe (cmd.exe, powershell.exe), archivos y servicios nuevos, tareas programadas y conexiones salientes.",
+        "Revise logins SQL fallidos (evento 18456) desde la misma IP para detectar fuerza bruta previa al acceso."
+      ],
+      "false_positives": [
+        "La regla indica Unknown, pero existen usos legítimos.",
+        "Jobs heredados de mantenimiento o pasos de SQL Agent que usan xp_cmdshell para respaldos, copias de archivos o exportaciones.",
+        "DBA que ejecutan comandos administrativos aprobados dentro de una ventana de cambio."
+      ],
+      "response_steps": [
+        "Confirme con el DBA o el dueño de la aplicación si el comando y el login son esperados. Si están documentados, registre una excepción acotada.",
+        "Si no está autorizado, aísle el host SQL o bloquee la IP del cliente, y preserve los archivos de auditoría SQL y los logs de procesos del host.",
+        "Deshabilite xp_cmdshell con sp_configure, restablezca o deshabilite el login abusado y revise los miembros del rol sysadmin.",
+        "Elimine archivos, servicios, tareas y procedimientos de inicio maliciosos. Busque mineros o herramientas y, si hace falta, restaure desde un estado confiable."
+      ],
+      "severity_rationale": "Es alta porque ejecutar comandos del sistema operativo desde SQL Server es poco común y da al atacante ejecución de código con la cuenta de servicio."
+    },
+    "en": {
+      "summary": "SQL Server audit recorded an EXEC call to the xp_cmdshell extended stored procedure. A SQL session used the database engine to run an operating system command.",
+      "what_it_detects": "Application log event 33205 from an MSSQL provider (SQL Server Audit) where the Data field contains both 'object_name:xp_cmdshell' and 'statement:EXEC'. A server audit must be set up to capture xp_cmdshell execution.",
+      "why_it_matters": "xp_cmdshell runs OS commands as the SQL Server service account (ATT&CK Execution, T1059 command interpreter via a database). Attackers who get SQL access through weak sa passwords or SQL injection use it for reconnaissance, payload downloads, cryptominers and persistence.",
+      "triage_steps": [
+        "Parse Data: read the full statement text, server_principal_name, session_server_principal_name, client IP, application_name and database_name to see who ran which command and from where.",
+        "Classify the command: whoami, net user, certutil, powershell, bitsadmin, curl or file writes to temp folders are strong indicators of abuse.",
+        "Check whether the principal is sa or a shared SQL login, and whether the client IP is an approved app server or DBA workstation.",
+        "Search earlier 33205 and sp_configure events on the same instance, within about 24 hours, for when xp_cmdshell was enabled and by whom.",
+        "On the host, pivot +/- 15 minutes to child processes of sqlservr.exe (cmd.exe, powershell.exe), new files, services, scheduled tasks and outbound connections.",
+        "Review failed SQL logins (event 18456) from the same source IP to spot brute force that came before access."
+      ],
+      "false_positives": [
+        "The rule lists Unknown; legitimate uses do exist.",
+        "Legacy maintenance jobs or SQL Agent steps that call xp_cmdshell for backups, file copies or exports.",
+        "DBAs running approved administrative commands during a change window."
+      ],
+      "response_steps": [
+        "Confirm with the DBA or application owner whether the command and login are expected. If they are documented, record the exception narrowly.",
+        "If the command is not authorized, isolate the SQL host or block the client IP, and preserve the SQL audit files and the host's process logs.",
+        "Disable xp_cmdshell with sp_configure, reset or disable the abused login, and review sysadmin role memberships.",
+        "Remove dropped files, services, tasks and startup procedures. Check for miners or tools, then restore from a known-good state if needed."
+      ],
+      "severity_rationale": "High fits because OS command execution through SQL Server is uncommon and gives an attacker code execution as the service account."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "sa login runs whoami through xp_cmdshell from an unexpected client",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-07-02 03:14:22.1830000 sequence_number:1 action_id:EX succeeded:true session_id:57 server_principal_name:sa server_instance_name:SQL-PRD-01 database_principal_name:dbo database_name:master schema_name:sys object_name:xp_cmdshell statement:EXEC xp_cmdshell 'whoami' client_ip:203.0.113.45 application_name:Microsoft SQL Server Management Studio additional_information:"
+        }
+      },
+      {
+        "description": "Named instance provider, lowercase exec running a directory listing",
+        "event": {
+          "Provider_Name": "MSSQL$SQLEXPRESS",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "WS-0142",
+          "Data": "audit_schema_version:1 event_time:2024-07-02 10:01:05.4400000 action_id:EX succeeded:true server_principal_name:ANDES\\jperez database_name:master schema_name:sys object_name:xp_cmdshell statement:exec master..xp_cmdshell 'dir C:\\Users\\Public' client_ip:198.51.100.20 application_name:sqlcmd"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same audit event for sp_configure: the statement mentions xp_cmdshell, but object_name is sp_configure",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-07-02 03:13:50.0010000 action_id:EX succeeded:true server_principal_name:sa database_name:master schema_name:sys object_name:sp_configure statement:EXEC sp_configure 'xp_cmdshell', 1 client_ip:203.0.113.45 application_name:Microsoft SQL Server Management Studio"
+        }
+      },
+      {
+        "description": "xp_cmdshell appears as object, but the statement is a SELECT permission check, not EXEC",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2024-07-02 09:00:00.0000000 action_id:VWDS succeeded:true server_principal_name:ANDES\\dba_mlopez database_name:master schema_name:sys object_name:xp_cmdshell statement:SELECT * FROM fn_my_permissions('xp_cmdshell','OBJECT') client_ip:192.0.2.10 application_name:Microsoft SQL Server Management Studio"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

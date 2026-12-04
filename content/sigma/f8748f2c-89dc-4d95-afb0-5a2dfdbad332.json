@@ -1,0 +1,148 @@
+{
+  "rule": {
+    "id": "f8748f2c-89dc-4d95-afb0-5a2dfdbad332",
+    "title": "SAM Registry Hive Handle Request",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez @Cyb3rWard0g",
+    "path": "windows/builtin/security/win_security_sam_registry_hive_handle_request.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_sam_registry_hive_handle_request.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1012",
+      "T1552.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso solicitó un handle a la sección SAM del registro (evento de seguridad 4656, ObjectType Key, ObjectName terminado en \\SAM). Puede ser un intento de leer o volcar los hash de contraseñas de las cuentas locales.",
+      "what_it_detects": "Solicitudes de handle con Event ID 4656 en las que ObjectType es 'Key' y ObjectName termina en '\\SAM', por ejemplo \\REGISTRY\\MACHINE\\SAM. Solo se genera si una SACL audita la clave SAM.",
+      "why_it_matters": "La sección SAM almacena los hash NTLM de las cuentas locales. Los atacantes la consultan o la exportan (por ejemplo, con 'reg save HKLM\\SAM') para descifrar los hash o usar pass-the-hash. Corresponde a Query Registry (T1012) y Credentials in Registry (T1552.002).",
+      "triage_steps": [
+        "Identifique ProcessName, ProcessId, SubjectUserName y SubjectDomainName en el evento. Verifique si se espera que ese proceso acceda a SAM, como un agente de respaldo conocido.",
+        "Revise AccessMask/AccessList. READ_CONTROL o KEY_READ junto con privilegios de respaldo sugieren una exportación. Busque el evento 4663 correspondiente y el uso de privilegios (4673/4674).",
+        "Obtenga la creación del proceso (4688 o Sysmon 1) para ese ProcessId. Busque 'reg save', 'reg export' o SAM/SYSTEM/SECURITY en CommandLine y revise el proceso padre.",
+        "Busque archivos creados en el mismo host dentro de +/- 15 minutos: copias de SAM/SYSTEM, archivos .hiv/.save, acceso a shadow copies y archivos comprimidos en carpetas temporales o públicas.",
+        "Pivote por SubjectUserName. Revise los inicios de sesión (4624), con su tipo de logon e IP de origen, y las alertas recientes de ese usuario o host.",
+        "Verifique si hubo movimiento lateral posterior. Busque logons NTLM con cuentas locales desde este host o el uso de la misma cuenta de administrador local en otros equipos."
+      ],
+      "false_positives": [
+        "Software de respaldo o de imágenes que exporta secciones del registro de forma programada.",
+        "EDR, escáneres de vulnerabilidades o herramientas forenses que leen la clave SAM con una cuenta de servicio.",
+        "Administradores que hacen diagnósticos o auditorías de contraseñas legítimas y documentadas."
+      ],
+      "response_steps": [
+        "Confirme la actividad con el responsable del equipo y los registros de cambios. Si es legítima, cree una exclusión acotada por ruta del proceso y cuenta.",
+        "Si no está autorizada, aísle el host y preserve la evidencia: copias de las secciones, memoria del proceso y los logs relevantes.",
+        "Considere expuestos los hash locales. Rote las contraseñas de las cuentas locales, incluida la de Administrador integrada, con LAPS si está disponible.",
+        "Elimine las herramientas del atacante y cualquier persistencia. Busque reutilización de las credenciales expuestas en el entorno antes de restaurar el host."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque acceder a SAM es un paso directo hacia el robo de credenciales, y pocos procesos legítimos lo solicitan una vez configurada la auditoría."
+    },
+    "en": {
+      "summary": "A process requested a handle to the SAM registry hive (Security event 4656, ObjectType Key, ObjectName ending in \\SAM). This may be an attempt to read or dump local account password hashes.",
+      "what_it_detects": "Event ID 4656 handle requests where ObjectType is 'Key' and ObjectName ends with '\\SAM', such as \\REGISTRY\\MACHINE\\SAM. It only fires when a SACL audits the SAM key.",
+      "why_it_matters": "The SAM hive stores local account NTLM hashes. Attackers query or export it (for example 'reg save HKLM\\SAM') to crack hashes or use pass-the-hash. This maps to Query Registry (T1012) and Credentials in Registry (T1552.002).",
+      "triage_steps": [
+        "Identify ProcessName, ProcessId, SubjectUserName and SubjectDomainName in the event. Note whether the process is expected to touch SAM, such as a known backup agent.",
+        "Review AccessMask/AccessList. READ_CONTROL or KEY_READ combined with backup privileges points to an export. Check for a matching 4663 event and any privilege use (4673/4674).",
+        "Pull process creation events (4688 or Sysmon 1) for that ProcessId. Look for 'reg save', 'reg export', or SAM/SYSTEM/SECURITY in CommandLine, and inspect the parent process.",
+        "Look for files written on the same host within +/- 15 minutes: SAM/SYSTEM hive copies, .hiv/.save files, shadow copy access and archives in temp or public folders.",
+        "Pivot on SubjectUserName. Look for logon events (4624) and their logon type and source IP, plus recent alerts for this user or host.",
+        "Check for lateral movement afterward. Look for NTLM logons with local accounts from this host, or the same local admin account used on other hosts."
+      ],
+      "false_positives": [
+        "Backup or imaging software that exports registry hives on a schedule.",
+        "EDR, vulnerability scanners or forensic tools that read the SAM key under a service account.",
+        "Administrators doing legitimate troubleshooting or password audits that have been documented."
+      ],
+      "response_steps": [
+        "Confirm the activity with the asset owner and the change records. If it is legitimate, add a narrow exclusion by process path and account.",
+        "If it is unauthorized, isolate the host and preserve evidence: hive copies, process memory and the relevant logs.",
+        "Assume local hashes are exposed. Rotate local account passwords, including built-in Administrator, using LAPS where available.",
+        "Remove the attacker's tools and any persistence. Hunt for reuse of the exposed credentials across the environment before you restore the host."
+      ],
+      "severity_rationale": "High fits because access to SAM is a direct step toward credential theft, and few legitimate processes request it once auditing is in place."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe requests a handle to HKLM\\SAM while running 'reg save'",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SAM",
+          "ProcessName": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": "0x1a2c",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "AccessMask": "0x20019",
+          "HandleId": "0x0"
+        }
+      },
+      {
+        "description": "Unknown binary in a temp folder opens the SAM key",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "SRV-FS01.andes.example.com",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SAM",
+          "ProcessName": "C:\\Users\\Public\\tmp\\svc.exe",
+          "ProcessId": "0x0f40",
+          "SubjectUserName": "adm_mrojas",
+          "SubjectDomainName": "ANDES",
+          "AccessMask": "0x20000",
+          "HandleId": "0x2b4"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Handle request for the SAM hive file on disk; ObjectType is File, not Key",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ObjectServer": "Security",
+          "ObjectType": "File",
+          "ObjectName": "C:\\Windows\\System32\\config\\SAM",
+          "ProcessName": "C:\\Program Files\\BackupAgent\\agent.exe",
+          "ProcessId": "0x0b10",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "AccessMask": "0x120089"
+        }
+      },
+      {
+        "description": "Handle request for a SAM subkey; ObjectName does not end with \\SAM",
+        "event": {
+          "EventID": 4656,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SAM\\SAM\\Domains\\Account",
+          "ProcessName": "C:\\Windows\\System32\\lsass.exe",
+          "ProcessId": "0x2d4",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "AccessMask": "0x20019"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

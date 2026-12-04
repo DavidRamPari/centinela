@@ -1,0 +1,140 @@
+{
+  "rule": {
+    "id": "09706624-b7f6-455d-9d02-adee024cee1d",
+    "title": "HackTool - CobaltStrike BOF Injection Pattern",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/process_access/proc_access_win_hktl_cobaltstrike_bof_injection_pattern.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_hktl_cobaltstrike_bof_injection_pattern.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1106",
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso abrió un handle hacia otro proceso con permisos que permiten inyección, y la pila de llamadas termina en memoria sin respaldo en disco. Esto coincide con la forma en que los Beacon Object Files (BOF) de Cobalt Strike inyectan código en otros procesos.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10). El CallTrace tiene exactamente tres marcos: ntdll.dll, KERNELBASE.dll y un marco UNKNOWN(<dirección de 16 caracteres>). GrantedAccess debe ser 0x1028 o 0x1fffff (PROCESS_ALL_ACCESS).",
+      "why_it_matters": "Un marco UNKNOWN indica que la llamada provino de memoria sin un archivo en disco que la respalde, algo típico de implantes en memoria. La regla se asocia con el abuso de la API nativa (T1106) y con el debilitamiento de defensas, por ejemplo al inyectar un bypass de AMSI en otro proceso.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId y el usuario. Son señales de alerta las rutas inusuales, los binarios firmados usados como anfitriones (rundll32, dllhost, werfault) y los procesos de Office o del navegador.",
+        "Identifique TargetImage. Una inyección en powershell.exe, notepad.exe, explorer.exe o en un proceso de sacrificio recién creado refuerza la alerta.",
+        "Confirme GrantedAccess y el CallTrace. El marco UNKNOWN muestra que hay código ejecutándose desde memoria sin respaldo en el proceso de origen.",
+        "Revise el proceso padre, los procesos hijos y la línea de comandos del proceso de origen en el mismo host, en una ventana de +/- 15 minutos.",
+        "Verifique las conexiones de red de los procesos de origen y destino en busca de beaconing regular hacia hosts externos poco comunes.",
+        "Busque alertas previas del mismo host y del mismo usuario, en especial otros CallTrace sin respaldo, manipulación de AMSI o acceso a credenciales.",
+        "Si dispone de EDR o de análisis forense de memoria, examine el proceso de origen en busca de regiones RWX o ejecutables sin respaldo y de artefactos conocidos de Beacon."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos ('Unknown').",
+        "Algunas herramientas de seguridad, EDR o anti-cheat y algunos runtimes con compilación JIT se ejecutan desde memoria sin respaldo y pueden abrir procesos con acceso total. Verifique el proveedor y la firma antes de cerrar la alerta."
+      ],
+      "response_steps": [
+        "Antes de actuar, verifique la alerta con evidencia de memoria y con el linaje de procesos; luego preserve una imagen de memoria de los procesos de origen y destino.",
+        "Aísle el endpoint de la red mediante el EDR, pero manténgalo encendido para el análisis forense.",
+        "Bloquee los dominios e IP de C2 relacionados y restablezca las credenciales de los usuarios que iniciaron sesión en el equipo.",
+        "Busque en toda la organización el mismo SourceImage, los mismos hash y los mismos indicadores de red.",
+        "Una vez delimitado el alcance, reinstale o limpie el equipo y vigile que no haya recurrencia."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque la combinación de una pila de llamadas sin respaldo con permisos de acceso propios de una inyección rara vez es legítima e indica un implante de post-explotación activo."
+    },
+    "en": {
+      "summary": "A process opened a handle to another process with injection-capable access rights, and the call stack ends in unbacked memory. This matches how Cobalt Strike Beacon Object Files (BOFs) inject code into other processes.",
+      "what_it_detects": "Sysmon process access events (Event ID 10). The CallTrace has exactly three frames: ntdll.dll, KERNELBASE.dll, then an UNKNOWN(<16-char address>) frame. GrantedAccess must be 0x1028 or 0x1fffff (PROCESS_ALL_ACCESS).",
+      "why_it_matters": "An UNKNOWN frame means the call came from memory not backed by a file on disk, which is typical of in-memory implants. The rule maps to native API abuse (T1106) and to defense impairment, for example injecting an AMSI bypass into another process.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId and the user. Unusual paths, signed binaries used as hosts (rundll32, dllhost, werfault) or Office/browser processes are red flags.",
+        "Identify TargetImage. Injection into powershell.exe, notepad.exe, explorer.exe or a newly spawned sacrificial process supports the alert.",
+        "Confirm GrantedAccess and the CallTrace. The UNKNOWN frame shows code running from unbacked memory in the source process.",
+        "Review the source process's parent and child processes, and its command line, on the same host within +/- 15 minutes.",
+        "Check network connections from the source and target processes for regular beaconing to rare external hosts.",
+        "Search for earlier alerts on the same host and user, especially other unbacked CallTrace events, AMSI tampering or credential access.",
+        "If EDR or memory forensics is available, scan the source process for RWX or unbacked executable regions and known Beacon artifacts."
+      ],
+      "false_positives": [
+        "None documented in the rule ('Unknown').",
+        "Some security, EDR or anti-cheat tools and JIT-compiled runtimes run from unbacked memory and may open processes with full access. Verify the vendor and signer before closing."
+      ],
+      "response_steps": [
+        "Verify with memory evidence and process lineage before taking action, then preserve a memory image of the source and target processes.",
+        "Isolate the endpoint from the network through EDR while keeping it powered on for forensics.",
+        "Block related C2 domains and IPs, and reset credentials for users logged on to the host.",
+        "Hunt across the fleet for the same SourceImage, file hashes and network indicators.",
+        "Reimage or clean the host once the scope is understood, then monitor it for recurrence."
+      ],
+      "severity_rationale": "High fits because the combination of an unbacked call stack and injection-level access rights is rarely legitimate and points to an active post-exploitation implant."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "rundll32 hosting a Beacon opens powershell.exe with PROCESS_ALL_ACCESS from unbacked memory",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\rundll32.exe",
+          "SourceProcessId": 6412,
+          "TargetImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetProcessId": 7720,
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|UNKNOWN(00000000027F0A3B)",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Injection pattern with access 0x1028 into a sacrificial notepad process",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\dllhost.exe",
+          "SourceProcessId": 5120,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "TargetProcessId": 8836,
+          "GrantedAccess": "0x1028",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+a0c14|C:\\Windows\\System32\\KERNELBASE.dll+71a2f|UNKNOWN(000001F4A3C20B91)",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate access with a fully file-backed call stack (extra signed module frame instead of UNKNOWN)",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Program Files\\Contoso\\Agent\\agent.exe",
+          "SourceProcessId": 2210,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "TargetProcessId": 4048,
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Program Files\\Contoso\\Agent\\agent.exe+1a2b3",
+          "SourceUser": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Same call stack shape but only query-level access rights (0x1410), not in the GrantedAccess list",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\svchost.exe",
+          "SourceProcessId": 1312,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "TargetProcessId": 8836,
+          "GrantedAccess": "0x1410",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|UNKNOWN(00000000027F0A3B)",
+          "SourceUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

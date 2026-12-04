@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "63bf8794-9917-45bc-88dd-e1b5abc0ecfd",
+    "title": "Powershell Install a DLL in System Directory",
+    "level": "high",
+    "status": "test",
+    "author": "frack113, Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_copy_item_system_directory.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_copy_item_system_directory.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1556.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó Copy-Item (o su alias cpi) con -Destination apuntando a \\Windows\\System32 o \\Windows\\SysWOW64. El malware suele dejar así un DLL, por ejemplo un filtro de contraseñas u otro DLL que se carga automáticamente.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText coincide con una regex sensible a mayúsculas: 'Copy-Item' o 'cpi', de 2 a 128 caracteres, ' -Destination ' y hasta 32 caracteres antes de '\\Windows\\System32' o '\\Windows\\SysWOW64'.",
+      "why_it_matters": "Escribir DLL en directorios del sistema es un paso de preparación habitual para la persistencia y el robo de credenciales. Un ejemplo es T1556.002, donde un DLL malicioso registrado como filtro de contraseñas en LSASS recibe las contraseñas en texto claro cada vez que cambian.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote el archivo origen, el nombre del archivo destino y los comandos siguientes, como escrituras en HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa 'Notification Packages'.",
+        "Use ScriptBlockId para reconstruir los script blocks divididos en varias partes. Verifique qué usuario ejecutó el script y si esa cuenta administra este host normalmente.",
+        "Identifique el proceso PowerShell padre y su antecesor con eventos de creación de procesos del mismo host en un margen de +/- 15 minutos.",
+        "Obtenga el hash del archivo copiado en System32/SysWOW64. Revise su firma, la información de versión y la fecha de creación, y compárelo con archivos conocidos del fabricante.",
+        "Busque cambios en los valores LSA Notification Packages, Security Packages o Authentication Packages, y servicios o entradas AppInit que referencien el nuevo DLL.",
+        "Revise alertas previas del mismo host y usuario, y busque el mismo nombre de archivo o hash en otros equipos."
+      ],
+      "false_positives": [
+        "Scripts de administración o despliegue que copian DLL o drivers firmados de un fabricante a System32 durante una instalación.",
+        "Pruebas autorizadas de Atomic Red Team o de purple team sobre T1556.002.",
+        "Instaladores de aplicaciones heredadas escritos como scripts de PowerShell."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema o en los registros de cambios si la copia estaba autorizada.",
+        "Si no lo estaba, aísle el host y preserve el DLL, los logs de script block y el estado del registro antes de modificar nada.",
+        "Elimine el DLL malicioso y sus referencias en el registro solo después de respaldarlos, y luego reinicie para que LSASS lo descargue.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión o cambiaron contraseña en el host después de que se instaló el DLL. Busque el mismo hash en otros endpoints."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque los scripts de usuario rara vez copian archivos a directorios del sistema, y esta acción habilita directamente la persistencia y la captura de credenciales en texto claro."
+    },
+    "en": {
+      "summary": "A PowerShell script block used Copy-Item (or its alias cpi) with -Destination pointing to \\Windows\\System32 or \\Windows\\SysWOW64. Malware often plants a DLL this way, for example a password filter or another DLL that is loaded automatically.",
+      "what_it_detects": "Script Block Logging events (4104) where ScriptBlockText matches a case-sensitive regex: 'Copy-Item' or 'cpi', 2-128 characters, ' -Destination ', then up to 32 characters before '\\Windows\\System32' or '\\Windows\\SysWOW64'.",
+      "why_it_matters": "Writing DLLs into system directories is a common setup step for persistence and credential theft. One example is T1556.002, where a malicious password filter DLL registered with LSASS receives plaintext passwords whenever they change.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note the source file, the destination file name and any follow-up commands, such as registry writes to HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa 'Notification Packages'.",
+        "Use ScriptBlockId to rebuild multi-part script blocks. Check the user running the script and whether that account normally does administration on this host.",
+        "Find the parent PowerShell process and its parent through process creation events on the same host within +/- 15 minutes.",
+        "Hash the copied file in System32/SysWOW64. Check its signature, version info and creation time, and compare it with known vendor files.",
+        "Look for changes to the LSA Notification Packages, Security Packages or Authentication Packages values, and for services or AppInit entries that reference the new DLL.",
+        "Search for earlier alerts on this host and user, and for the same file name or hash elsewhere in the environment."
+      ],
+      "false_positives": [
+        "Administrator or deployment scripts that copy signed vendor DLLs or drivers into System32 during software installation.",
+        "Atomic Red Team or other authorized purple-team tests of T1556.002.",
+        "Legacy application installers built as PowerShell scripts."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether the copy was authorized.",
+        "If it was not, isolate the host and preserve the DLL, the script block logs and the registry state before you change anything.",
+        "Remove the malicious DLL and its registry references only after you have backed them up, then reboot so LSASS unloads it.",
+        "Reset passwords for accounts that logged on or changed passwords on the host after the DLL was planted. Hunt for the same hash across endpoints."
+      ],
+      "severity_rationale": "High fits because user scripts rarely copy files into system directories, and this action directly enables persistence and plaintext credential capture."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Copying a password filter DLL into System32, as in the Atomic Red Team T1556.002 test",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f1c2a9e-7b4d-4e21-9a6f-0c5d8e2b1a77",
+          "ScriptBlockText": "Copy-Item -Path C:\\Users\\Public\\pwfilter.dll -Destination C:\\Windows\\System32\nSet-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' -Name 'Notification Packages' -Value @('scecli','pwfilter')",
+          "Path": "C:\\Users\\Public\\setup.ps1"
+        }
+      },
+      {
+        "description": "Using the cpi alias to copy a DLL into SysWOW64",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockId": "a8d0e6b2-11c4-4f3e-8e57-6b2f9d4c0e13",
+          "ScriptBlockText": "cpi .\\helper32.dll -Destination C:\\Windows\\SysWOW64\\helper32.dll -Force",
+          "Path": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Copy-Item into a vendor folder under Program Files, not a system directory",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "5e7a9c13-2d6f-4b80-b1e4-9f03a2c7d655",
+          "ScriptBlockText": "Copy-Item -Path \\\\fs01.example.com\\deploy\\agent.dll -Destination 'C:\\Program Files\\ExampleVendor\\Agent'",
+          "Path": "C:\\ProgramData\\ExampleVendor\\install.ps1"
+        }
+      },
+      {
+        "description": "Copy-Item that only reads from System32; the destination is a temp folder",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "c4b1f8e0-6a3d-49d2-8f71-2e9b0d5a4c38",
+          "ScriptBlockText": "Copy-Item -Path C:\\Windows\\System32\\drivers\\etc\\hosts -Destination C:\\Temp\\hosts.bak",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

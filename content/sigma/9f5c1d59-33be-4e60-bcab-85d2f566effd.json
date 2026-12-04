@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "9f5c1d59-33be-4e60-bcab-85d2f566effd",
+    "title": "Suspicious Process Access to LSASS with Dbgcore/Dbghelp DLLs",
+    "level": "high",
+    "status": "experimental",
+    "author": "Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/process_access/proc_access_win_susp_dbgcore_dbghelp_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_susp_dbgcore_dbghelp_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001",
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ejecutado desde una carpeta poco común o con permisos de escritura del usuario abrió un handle a lsass.exe, con dbgcore.dll o dbghelp.dll en el call trace. Esto suele indicar un intento de volcar la memoria de LSASS para robar credenciales.",
+      "what_it_detects": "Eventos de acceso a procesos (Sysmon Event ID 10) en los que TargetImage termina en \\lsass.exe, CallTrace contiene dbgcore.dll o dbghelp.dll y SourceImage está en una ruta sospechosa, como Downloads, Desktop, AppData\\Roaming, Users\\Public, Windows\\Temp, Perflogs o inetpub\\wwwroot.",
+      "why_it_matters": "dbghelp.dll y dbgcore.dll exportan MiniDumpWriteDump, que las herramientas básicas y heredadas de volcado usan para escribir la memoria de LSASS a disco. Así se obtienen sin conexión contraseñas, hashes NTLM y tickets Kerberos (T1003.001, memoria de LSASS) para el movimiento lateral.",
+      "triage_steps": [
+        "Revise SourceImage, SourceUser, GrantedAccess y CallTrace. Las máscaras de acceso 0x1fffff, 0x1010, 0x1410 o 0x1438 hacen más probable un volcado.",
+        "Obtenga el hash, el firmante y la fecha de creación del binario de origen. Consulte su reputación y si aparece en otros endpoints.",
+        "Ubique el proceso padre y su línea de comandos en los eventos de creación de procesos. Busque intérpretes de scripts, shells remotas o lanzadores inesperados.",
+        "En el mismo host, dentro de +/- 15 minutos, busque archivos .dmp nuevos o archivos grandes escritos en Temp, Downloads, Public o wwwroot.",
+        "Después del acceso, busque preparación o exfiltración de datos: herramientas de compresión, conexiones salientes o copias por SMB desde el host.",
+        "Pivotee por SourceUser: revise los inicios de sesión recientes, sus tipos y las IP de origen, y busque alertas previas del mismo usuario o host."
+      ],
+      "false_positives": [
+        "Instaladores o actualizadores que se ejecutan desde Downloads o Temp, cargan dbghelp.dll y acceden a LSASS durante la instalación.",
+        "Administradores o personal de soporte que ejecutan desde su Desktop o Downloads herramientas de volcado o diagnóstico (por ejemplo, ProcDump) con un ticket aprobado."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o con los registros de cambios si la herramienta estaba autorizada. Si no lo estaba, trate el caso como robo de credenciales.",
+        "Aísle el endpoint. Preserve el binario de origen, los volcados que haya y una imagen de memoria antes de eliminar nada.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el host, empezando por las privilegiadas. Si se expusieron credenciales de administrador de dominio, rote krbtgt dos veces.",
+        "Elimine la herramienta y cualquier mecanismo de persistencia después de recolectar la evidencia. Busque el mismo hash en toda la flota y habilite la protección LSA (RunAsPPL)."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el acceso a LSASS mediante las DLL de MiniDump desde rutas escribibles por el usuario apunta con fuerza a volcado de credenciales, y los casos legítimos son poco comunes."
+    },
+    "en": {
+      "summary": "A process running from a user-writable or uncommon folder opened a handle to lsass.exe, and dbgcore.dll or dbghelp.dll appears in the call trace. This often means someone is trying to dump LSASS memory to steal credentials.",
+      "what_it_detects": "Process access events (Sysmon Event ID 10) where TargetImage ends with \\lsass.exe, CallTrace contains dbgcore.dll or dbghelp.dll, and SourceImage is in a suspicious path such as Downloads, Desktop, AppData\\Roaming, Users\\Public, Windows\\Temp, Perflogs or inetpub\\wwwroot.",
+      "why_it_matters": "dbghelp.dll and dbgcore.dll export MiniDumpWriteDump, which basic dumping tools and legacy utilities use to write LSASS memory to disk. Attackers can then extract passwords, NTLM hashes and Kerberos tickets offline (T1003.001, LSASS Memory) and move laterally.",
+      "triage_steps": [
+        "Review SourceImage, SourceUser, GrantedAccess and CallTrace. Access masks such as 0x1fffff, 0x1010, 0x1410 or 0x1438 make a dump more likely.",
+        "Get the source binary's hash, signer and file creation time. Check its reputation and whether other endpoints have it.",
+        "Find the parent process and its command line in process creation events. Look for script hosts, remote shells or unexpected launchers.",
+        "On the same host within +/- 15 minutes, look for new .dmp files or large files written to Temp, Downloads, Public or wwwroot.",
+        "Check for staging or exfiltration after the access, such as archiving tools, outbound connections or SMB copies from the host.",
+        "Pivot on SourceUser: check recent logons, logon types and source IPs, then look for earlier alerts on the same user or host."
+      ],
+      "false_positives": [
+        "Installers or updaters running from Downloads or Temp that load dbghelp.dll and touch LSASS while setting up the software.",
+        "Admins or support staff running crash-dump or diagnostic utilities (for example ProcDump) from their Desktop or Downloads folder with an approved ticket."
+      ],
+      "response_steps": [
+        "Confirm with the user or the change records whether the tool was authorized. If it was not, treat it as credential theft.",
+        "Isolate the endpoint. Preserve the source binary, any dump files and a memory image before you remove anything.",
+        "Reset passwords for accounts that logged on to the host, prioritizing privileged ones. If domain admin credentials were exposed, rotate krbtgt twice.",
+        "Remove the tool and any persistence after you collect the evidence. Hunt for the same hash across the fleet and enable LSA protection (RunAsPPL)."
+      ],
+      "severity_rationale": "High fits because LSASS access via MiniDump DLLs from user-writable paths strongly suggests credential dumping, and legitimate cases are uncommon."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned tool in the user's Downloads folder opens LSASS with dbghelp.dll MiniDumpWriteDump in the call trace",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6412,
+          "SourceImage": "C:\\Users\\jperez\\Downloads\\sysdiag.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\SYSTEM32\\dbghelp.dll+1a2b4|C:\\Users\\jperez\\Downloads\\sysdiag.exe+1123|C:\\Windows\\System32\\KERNEL32.DLL+17034"
+        }
+      },
+      {
+        "description": "Binary staged in C:\\Windows\\Temp accesses LSASS via dbgcore.dll",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SourceProcessId": 4120,
+          "SourceImage": "C:\\Windows\\Temp\\upd.exe",
+          "SourceUser": "ANDES\\svc_backup",
+          "TargetProcessId": 668,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\SYSTEM32\\dbgcore.DLL+6dd5|C:\\Windows\\Temp\\upd.exe+2f40"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate backup agent in Program Files loads dbghelp.dll when touching LSASS; the source path is not in the suspicious location list",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SourceProcessId": 2280,
+          "SourceImage": "C:\\Program Files\\ExampleBackup\\agent.exe",
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetProcessId": 668,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\SYSTEM32\\dbghelp.dll+1a2b4|C:\\Program Files\\ExampleBackup\\agent.exe+4410"
+        }
+      },
+      {
+        "description": "Process from Downloads accesses LSASS but the call trace contains only ntdll/KERNELBASE, with no dbgcore.dll or dbghelp.dll",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 5120,
+          "SourceImage": "C:\\Users\\jperez\\Downloads\\setup.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d234|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Users\\jperez\\Downloads\\setup.exe+8a10"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

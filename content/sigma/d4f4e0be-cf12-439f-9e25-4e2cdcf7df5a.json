@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "d4f4e0be-cf12-439f-9e25-4e2cdcf7df5a",
+    "title": "Potential Persistence Via Disk Cleanup Handler - Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_add/registry_add_persistence_disk_cleanup_handler_entry.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_add/registry_add_persistence_disk_cleanup_handler_entry.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó una subclave nueva bajo la ruta de registro de los Disk Cleanup Handlers (VolumeCaches) que no coincide con ningún handler predeterminado de Windows. Podría ser un handler malicioso registrado para obtener persistencia.",
+      "what_it_detects": "Eventos de creación de clave en el registro (EventType CreateKey) cuyo TargetObject contiene \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\, excluyendo los nombres de los handlers que Windows trae por defecto.",
+      "why_it_matters": "Cada handler apunta a un CLSID de COM. El Liberador de espacio en disco (cleanmgr.exe), que puede ejecutarse de forma manual o programada, carga la DLL registrada para ese CLSID. Así, un atacante logra que su código se ejecute de forma recurrente (persistencia).",
+      "triage_steps": [
+        "Revise el TargetObject para identificar el nombre de la subclave nueva y confirme si corresponde a un software conocido del entorno.",
+        "Identifique el proceso (Image) y el usuario que crearon la clave. Desconfíe de shells, scripts, procesos que corren en %TEMP% o binarios sin firma.",
+        "Consulte el valor predeterminado de la subclave para obtener el CLSID y busque HKCR\\CLSID\\{CLSID}\\InprocServer32 para averiguar la ruta de la DLL.",
+        "Calcule el hash de la DLL y valide su firma, su ruta y su reputación. Las rutas en perfiles de usuario o carpetas temporales son sospechosas.",
+        "Revise la actividad del mismo host en una ventana de +/- 15 minutos: procesos padre e hijo, otras modificaciones del registro, archivos descargados y conexiones de red.",
+        "Busque ejecuciones de cleanmgr.exe que carguen esa DLL y alertas anteriores para el mismo host o usuario."
+      ],
+      "false_positives": [
+        "Windows agrega un handler nuevo durante una actualización o la instalación de una característica.",
+        "Software legítimo de limpieza u optimización que registra su propio handler (los instaladores firmados se pueden verificar).",
+        "Herramientas de despliegue o imágenes corporativas que configuran handlers personalizados."
+      ],
+      "response_steps": [
+        "Verifique la legitimidad del CLSID y de la DLL antes de actuar. Si se trata de software autorizado, documéntelo y considere agregar una excepción específica.",
+        "Si resulta malicioso, aísle el endpoint y conserve como evidencia la clave de registro, la DLL y los registros de eventos.",
+        "Elimine la subclave del handler, la entrada del CLSID y la DLL, y busque otros mecanismos de persistencia en el host.",
+        "Busque el mismo nombre de clave, CLSID o hash en otros equipos. Si el usuario estuvo comprometido, restablezca sus credenciales."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque es un mecanismo de persistencia poco común y valioso de vigilar, aunque las actualizaciones y el software legítimo también pueden crear handlers nuevos."
+    },
+    "en": {
+      "summary": "A new subkey was created under the Disk Cleanup Handlers (VolumeCaches) registry path, and its name does not match any default Windows handler. It may be a malicious handler registered for persistence.",
+      "what_it_detects": "Registry key creation events (EventType CreateKey) whose TargetObject contains \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\, excluding the names of the handlers Windows ships by default.",
+      "why_it_matters": "Each handler points to a COM CLSID. Disk Cleanup (cleanmgr.exe), which can run manually or on a schedule, loads the DLL registered for that CLSID. This lets an attacker get their code executed repeatedly (persistence).",
+      "triage_steps": [
+        "Read TargetObject to get the new subkey name and check whether it maps to known software in your environment.",
+        "Identify the process (Image) and the user that created the key. Be suspicious of shells, scripts, processes running from %TEMP% or unsigned binaries.",
+        "Read the subkey's default value to get the CLSID, then check HKCR\\CLSID\\{CLSID}\\InprocServer32 to find the DLL path.",
+        "Hash the DLL and check its signature, path and reputation. Paths in user profiles or temp folders are suspicious.",
+        "Review activity on the same host within +/- 15 minutes: parent and child processes, other registry changes, downloaded files and network connections.",
+        "Look for cleanmgr.exe runs that load the DLL and for earlier alerts on the same host or user."
+      ],
+      "false_positives": [
+        "Windows adds a new built-in handler during an update or a feature install.",
+        "Legitimate cleanup or optimization software registers its own handler (signed installers can be verified).",
+        "Deployment tools or corporate images that configure custom handlers."
+      ],
+      "response_steps": [
+        "Confirm whether the CLSID and the DLL are legitimate before acting. If the software is authorized, document it and consider a narrow exclusion.",
+        "If it is malicious, isolate the endpoint and keep the registry key, the DLL and the event logs as evidence.",
+        "Remove the handler subkey, the CLSID entry and the DLL, then look for other persistence mechanisms on the host.",
+        "Search other endpoints for the same key name, CLSID or hash. If the user account was compromised, reset its credentials."
+      ],
+      "severity_rationale": "Medium fits because this is a rare persistence mechanism worth watching, but updates and legitimate software can also create new handlers."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in a user's temp folder creates a non-default handler key named 'SysCacheCleaner'.",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\SysCacheCleaner",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "ProcessId": 6120,
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-14 10:22:41.115"
+        }
+      },
+      {
+        "description": "reg.exe creates a custom VolumeCaches subkey.",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\Telemetry Leftovers",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 4388,
+          "User": "ANDES\\admin.rgomez",
+          "Computer": "WS-0207.andes.example.com",
+          "UtcTime": "2024-03-15 08:05:12.402"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Default 'Temporary Files' handler key created during Windows servicing, which the default-keys filter excludes.",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\Temporary Files",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ProcessId": 1340,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-14 03:10:05.871"
+        }
+      },
+      {
+        "description": "A value is set under a custom handler key (SetValue, not CreateKey), so the selection does not match.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\SysCacheCleaner\\(Default)",
+          "Details": "{11111111-2222-3333-4444-555555555555}",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-14 10:22:41.130"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "ca8b77a9-d499-4095-b793-5d5f330d450e",
+    "title": "PowerShell Credential Prompt",
+    "level": "high",
+    "status": "test",
+    "author": "John Lambert (idea), Florian Roth (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_prompt_credentials.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_prompt_credentials.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un script block de PowerShell que contiene 'PromptForCredential', es decir, un script intentó mostrar un cuadro de diálogo de credenciales de Windows. Los atacantes usan avisos falsos para robar contraseñas a los usuarios.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) cuyo ScriptBlockText contiene 'PromptForCredential', por ejemplo $Host.UI.PromptForCredential, que muestra un cuadro de usuario y contraseña con apariencia nativa.",
+      "why_it_matters": "Un aviso de inicio de sesión falso pero convincente puede capturar en texto claro las credenciales de dominio del usuario conectado (acceso a credenciales mediante ejecución de PowerShell, T1059.001). Con ellas, el atacante puede moverse lateralmente o escalar privilegios.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y reconstruya los bloques fragmentados con ScriptBlockId. Revise el título y el mensaje del aviso, bucles que se repitan hasta obtener credenciales y código que las guarde o envíe.",
+        "Identifique el usuario, el host y el Path del script en el evento. Verifique si el script proviene de una ubicación conocida de herramientas administrativas o de TI.",
+        "Revise los eventos de creación de procesos en el mismo host (+/- 15 minutos). Identifique el proceso padre de powershell.exe (Office, wscript, mshta) y su línea de comandos, buscando -enc o ventanas ocultas.",
+        "Busque conexiones de red, consultas DNS o escritura de archivos justo después del aviso, que indiquen exfiltración o almacenamiento de las credenciales.",
+        "Revise los registros de inicio de sesión del usuario afectado para detectar autenticaciones inusuales desde hosts o IPs nuevos después de la alerta.",
+        "Busque alertas previas para el mismo host y usuario, y el mismo hash o texto del script en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno, pero scripts administrativos o de TI pueden solicitar credenciales alternativas de forma legítima, por ejemplo para administración remota o para mapear unidades.",
+        "Instaladores o herramientas de despliegue que usan PowerShell y solicitan credenciales elevadas."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y con el responsable del script si el aviso era esperado. Preserve el script block y el árbol de procesos relacionado.",
+        "Si la actividad es maliciosa, aísle el endpoint y detenga el proceso de PowerShell y su proceso padre.",
+        "Restablezca la contraseña del usuario, revoque las sesiones y tokens activos y revise las autenticaciones realizadas con la cuenta desde la alerta.",
+        "Elimine el script y su vector de entrega o persistencia (documento, tarea programada, clave Run) y bloquee los IOCs relacionados.",
+        "Si el script es legítimo, documéntelo y cree una exclusión acotada por ruta o hash del script."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el uso legítimo es poco común y un aviso falso exitoso entrega credenciales en texto claro directamente al atacante."
+    },
+    "en": {
+      "summary": "A PowerShell script block containing 'PromptForCredential' was logged, meaning a script tried to show a Windows credential dialog. Attackers use fake prompts to phish users for their passwords.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains 'PromptForCredential', for example $Host.UI.PromptForCredential, which shows a native-looking username and password dialog.",
+      "why_it_matters": "A convincing fake login prompt can capture cleartext domain credentials from the logged-on user (credential access through PowerShell execution, T1059.001). Attackers can then use those credentials to move laterally or escalate privileges.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and rebuild multi-part blocks using ScriptBlockId. Look for the prompt's caption and message text, any loop that repeats until the user enters credentials, and code that writes or sends them.",
+        "Find the user, host and script Path in the event. Check whether the script comes from a known admin or IT tool location.",
+        "Pivot to process creation events on the same host within +/- 15 minutes. Find the powershell.exe parent process (for example Office, wscript or mshta) and its command line, looking for -enc or hidden windows.",
+        "Check for network connections, DNS queries or file writes right after the prompt that might show the credentials being exfiltrated or stored.",
+        "Look at sign-in logs for the prompted user to spot unusual authentications from new hosts or IPs after the alert.",
+        "Look for earlier alerts on the same host and user, and for the same script hash or text on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists none, but admin or IT scripts may legitimately request alternate credentials, for example for remote management or mapping drives.",
+        "Software installers or deployment tools that wrap PowerShell and ask for elevated credentials."
+      ],
+      "response_steps": [
+        "Confirm with the user and the script owner whether the prompt was expected. Preserve the script block and the related process tree.",
+        "If the activity is malicious, isolate the endpoint and stop the PowerShell process and its parent.",
+        "Reset the user's password, revoke active sessions and tokens, and review authentications made with the account since the alert.",
+        "Remove the script and its persistence or delivery vector, such as a document, scheduled task or Run key, and block related IOCs.",
+        "If the script is legitimate, document it and add a narrow exclusion by script path or hash."
+      ],
+      "severity_rationale": "High fits because legitimate use is rare and a successful fake prompt hands cleartext credentials straight to an attacker."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Fake credential prompt in a loop that writes captured credentials to a temp file",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "while($true){$c=$Host.UI.PromptForCredential('Microsoft Outlook','Your session has expired. Please sign in again.',\"$env:USERDOMAIN\\$env:USERNAME\",'');if($c){$c.GetNetworkCredential().Password | Out-File $env:TEMP\\o.txt;break}}",
+          "ScriptBlockId": "3f2a6c1e-8b4d-4e2a-9c71-0d5e6f7a8b90",
+          "Path": "",
+          "UserID": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Script calling the method in different casing via the UI object",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockText": "$ui = $host.ui; $cred = $ui.promptforcredential('Windows Security','Enter your credentials','','')",
+          "ScriptBlockId": "a1b2c3d4-0000-4e2a-9c71-112233445566",
+          "Path": "C:\\Users\\mlopez\\AppData\\Local\\Temp\\upd.ps1",
+          "UserID": "ANDES\\mlopez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin script that uses Get-Credential, not PromptForCredential",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "ADM-01.andes.example.com",
+          "ScriptBlockText": "$cred = Get-Credential -Message 'Enter admin credentials'; Enter-PSSession -ComputerName SRV-FS01 -Credential $cred",
+          "ScriptBlockId": "b7c8d9e0-1111-4f3a-8d22-aabbccddeeff",
+          "Path": "C:\\Scripts\\Connect-FileServer.ps1",
+          "UserID": "ANDES\\adm_rquiroga"
+        }
+      },
+      {
+        "description": "Script block that only builds a PSCredential object with no prompt",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP02.andes.example.com",
+          "ScriptBlockText": "$sec = Read-Host -AsSecureString; $cred = New-Object System.Management.Automation.PSCredential('svc_backup',$sec)",
+          "ScriptBlockId": "c9d0e1f2-2222-4a4b-9e33-ffeeddccbbaa",
+          "Path": "C:\\Ops\\backup.ps1",
+          "UserID": "ANDES\\svc_ops"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

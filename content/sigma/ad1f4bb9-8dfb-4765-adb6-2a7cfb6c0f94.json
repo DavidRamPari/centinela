@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "ad1f4bb9-8dfb-4765-adb6-2a7cfb6c0f94",
+    "title": "Suspicious WSMAN Provider Image Loads",
+    "level": "medium",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/image_load/image_load_wsman_provider_image_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_wsman_provider_image_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.003",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso poco común cargó una DLL cliente de WS-Management (WinRM), o svchost cargó el proveedor WMI de WSMAN. Puede indicar ejecución local o remota de comandos vía WinRM fuera de PowerShell.",
+      "what_it_detects": "Eventos de carga de imagen donde ImageLoaded u OriginalFileName es WsmSvc.dll, WsmAuto.dll (WSMANAUTOMATION.DLL) o Microsoft.WSMan.Management. También detecta svchost.exe cargando WsmWmiPl.dll. Se excluyen hosts legítimos conocidos: PowerShell, mmc, Server Manager, mscorsvw, Citrix, actualizaciones de Windows y algunos grupos de svchost.",
+      "why_it_matters": "Un atacante puede usar WinRM mediante el objeto COM WSMan.Automation desde scripts o binarios propios para ejecutar comandos en equipos remotos (T1021, movimiento lateral) o locales (T1059.001) sin lanzar powershell.exe, evadiendo detecciones centradas en PowerShell.",
+      "triage_steps": [
+        "Identifique el Image que cargó la DLL, su ruta, firma y hash. Hosts de scripts (cscript, wscript, mshta), Office o binarios en rutas escribibles por el usuario son muy sospechosos.",
+        "Revise CommandLine y ParentImage del proceso; busque archivos de script, uso de COM (WSMan.Automation) o argumentos codificados.",
+        "Si es svchost con WsmWmiPl.dll, verifique el grupo de servicio en CommandLine y conexiones WinRM entrantes (TCP 5985/5986) simultáneas.",
+        "Pivotee en el mismo host +/- 15 minutos: conexiones a 5985/5986, procesos hijos de wsmprovhost.exe y nuevos inicios de sesión (evento 4624, tipo 3).",
+        "Valide el usuario del proceso y si esa cuenta administra equipos remotos habitualmente.",
+        "Busque el mismo Image o hash en otros endpoints y alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "Agentes de gestión o monitoreo que usan WinRM vía COM, como herramientas de inventario, respaldo o RMM.",
+        "Scripts administrativos (VBScript/JScript) de TI para configuración remota.",
+        "Instaladores de proveedores o componentes nuevos de Windows aún no cubiertos por los filtros."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del activo o con TI si el proceso y el uso de WinRM son esperados.",
+        "Si no está autorizado, aísle el host de origen y los destinos WinRM, y recolecte el binario o script para análisis.",
+        "Deshabilite o restablezca las credenciales del usuario involucrado y revise sus inicios de sesión remotos recientes.",
+        "Elimine archivos maliciosos y persistencia; restrinja WinRM a hosts de administración aprobados y agregue exclusiones para herramientas verificadas."
+      ],
+      "severity_rationale": "Media es adecuada porque WinRM desde procesos inusuales es una señal fuerte de movimiento lateral, aunque herramientas administrativas legítimas pueden generar las mismas cargas."
+    },
+    "en": {
+      "summary": "An unusual process loaded a WS-Management (WinRM) client DLL, or svchost loaded the WSMAN WMI provider. This can mean local or remote command execution through WinRM outside of PowerShell.",
+      "what_it_detects": "Image load events where ImageLoaded or OriginalFileName is WsmSvc.dll, WsmAuto.dll (WSMANAUTOMATION.DLL) or Microsoft.WSMan.Management. It also catches svchost.exe loading WsmWmiPl.dll. Known legitimate hosts are excluded: PowerShell, mmc, Server Manager, mscorsvw, Citrix, Windows upgrade and some svchost service groups.",
+      "why_it_matters": "Attackers can drive WinRM through the WSMan.Automation COM object from scripts or custom binaries. This lets them run commands on remote hosts (T1021 lateral movement) or locally (T1059.001) without launching powershell.exe, which evades PowerShell-focused detections.",
+      "triage_steps": [
+        "Identify the Image that loaded the DLL, its path, signer and hash. Scripts hosts (cscript, wscript, mshta), Office apps or binaries in user-writable paths are highly suspicious.",
+        "Review the process CommandLine and ParentImage; look for script files, COM usage (WSMan.Automation) or encoded arguments.",
+        "For svchost with WsmWmiPl.dll, check the CommandLine service group and look for WinRM inbound connections (TCP 5985/5986) at the same time.",
+        "Pivot on the same host +/- 15 minutes: network connections to 5985/5986, child processes of wsmprovhost.exe, and new logons (event 4624, type 3).",
+        "Check the user behind the process and whether that account normally administers remote hosts.",
+        "Search for the same Image or hash on other endpoints and for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "Management or monitoring agents that use WinRM through COM, such as inventory, backup or RMM tools.",
+        "Administrative scripts (VBScript/JScript) used by IT for remote configuration.",
+        "Vendor installers or new Windows components not yet covered by the filters."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or IT team whether the process and WinRM usage are expected.",
+        "If unauthorized, isolate the source host and any WinRM target hosts and collect the binary or script for analysis.",
+        "Disable or reset credentials of the user involved and review their recent remote logons.",
+        "Remove malicious files and persistence, then restrict WinRM to approved admin hosts and add tuned exclusions for verified tools."
+      ],
+      "severity_rationale": "Medium fits because WinRM via unusual processes is a strong lateral-movement signal, but legitimate admin tooling can produce the same loads."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "cscript.exe running a VBScript loads WsmAuto.dll to use the WSMan.Automation COM object",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cscript.exe",
+          "CommandLine": "cscript.exe //nologo C:\\Users\\jperez\\AppData\\Local\\Temp\\wsrun.vbs",
+          "ImageLoaded": "C:\\Windows\\System32\\WsmAuto.dll",
+          "OriginalFileName": "WSMANAUTOMATION.DLL",
+          "Signed": "true"
+        }
+      },
+      {
+        "description": "svchost.exe hosting the WinRM service loads the WSMAN WMI provider WsmWmiPl.dll",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "CommandLine": "C:\\Windows\\system32\\svchost.exe -k NetworkService -p -s WinRM",
+          "ImageLoaded": "C:\\Windows\\System32\\WsmWmiPl.dll",
+          "OriginalFileName": "WsmWmiPl.dll",
+          "Signed": "true"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Windows PowerShell loading the WSMan management assembly is excluded by filter_general",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "CommandLine": "powershell.exe -NoProfile",
+          "ImageLoaded": "C:\\Windows\\assembly\\NativeImages_v4.0.30319_64\\Microsoft.WSMan.Management\\a1b2c3\\Microsoft.WSMan.Management.ni.dll",
+          "OriginalFileName": "Microsoft.WSMan.Management.dll",
+          "Signed": "true"
+        }
+      },
+      {
+        "description": "mmc.exe loading WsmSvc.dll during console administration is excluded by filter_mmc",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-ADM-01.andes.example.com",
+          "User": "ANDES\\admin.lgomez",
+          "Image": "C:\\Windows\\System32\\mmc.exe",
+          "CommandLine": "\"C:\\Windows\\system32\\mmc.exe\" \"C:\\Windows\\system32\\compmgmt.msc\"",
+          "ImageLoaded": "C:\\Windows\\System32\\WsmSvc.dll",
+          "OriginalFileName": "WsmSvc.dll",
+          "Signed": "true"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

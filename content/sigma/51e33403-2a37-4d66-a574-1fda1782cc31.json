@@ -1,0 +1,149 @@
+{
+  "rule": {
+    "id": "51e33403-2a37-4d66-a574-1fda1782cc31",
+    "title": "RDP Login from Localhost",
+    "level": "high",
+    "status": "test",
+    "author": "Thomas Patzke",
+    "path": "windows/builtin/security/account_management/win_security_rdp_localhost_login.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/account_management/win_security_rdp_localhost_login.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un inicio de sesión RemoteInteractive (RDP) exitoso desde una dirección de loopback (127.0.0.1 o ::1). Esto suele indicar que el tráfico RDP llegó al equipo tunelizado mediante un reenvío de puerto local.",
+      "what_it_detects": "Evento de seguridad 4624 con LogonType 10 (RemoteInteractive) cuyo IpAddress es 127.0.0.1 o ::1; es decir, la sesión RDP entró a través del propio equipo y no directamente desde un cliente remoto.",
+      "why_it_matters": "Los atacantes tunelizan RDP con SSH, plink u otros reenviadores de puertos para evadir reglas de firewall y moverse lateralmente con credenciales robadas (T1021.001, Remote Desktop Protocol). Además, la dirección de loopback oculta el origen real.",
+      "triage_steps": [
+        "Anote TargetUserName, TargetDomainName, WorkstationName, Computer y TargetLogonId del evento 4624 y verifique si la cuenta suele usar RDP en este equipo.",
+        "Revise los procesos del equipo en +/- 15 minutos buscando herramientas de túnel (plink.exe, ssh.exe, ngrok, chisel, socat) y analice su CommandLine en busca de reenvíos -L/-R.",
+        "Use netstat o la telemetría de red del EDR para identificar listeners y conexiones de loopback al puerto 3389, y conexiones salientes del proceso de túnel hacia IP externas.",
+        "Busque reglas de netsh interface portproxy y servicios o tareas programadas recientes que inicien reenviadores.",
+        "Correlacione por TargetLogonId los eventos 4688, 4648, 4672 y de Terminal Services (1149, 21, 22) para ver la actividad de la sesión.",
+        "Busque alertas e inicios de sesión previos del mismo usuario y equipo, y si la cuenta se autenticó desde IP inusuales en otros sistemas."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Administradores que se conectan mediante un túnel SSH o jump host aprobado que reenvía RDP a localhost.",
+        "Agentes de acceso remoto o VDI que encapsulan RDP a través de un listener local de loopback."
+      ],
+      "response_steps": [
+        "Confirme con el titular de la cuenta y con TI si la sesión y el túnel estaban autorizados.",
+        "Si no lo estaban, cierre la sesión, aísle el equipo mediante el EDR y deshabilite o restablezca las credenciales de la cuenta afectada.",
+        "Elimine binarios de túnel, reglas portproxy y persistencia solo después de preservar evidencia (binarios, hash, líneas de comando, conexiones).",
+        "Identifique el extremo externo del túnel, bloquéelo y determine qué otros equipos lo contactaron antes de restablecer el acceso normal."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los inicios de sesión RDP desde loopback son raros en uso legítimo y sugieren fuertemente un túnel para evadir controles de red durante el movimiento lateral."
+    },
+    "en": {
+      "summary": "A successful RemoteInteractive (RDP) logon was recorded with a loopback source address (127.0.0.1 or ::1). This often means RDP traffic was tunnelled into the host through a local port forward.",
+      "what_it_detects": "Security event 4624 with LogonType 10 (RemoteInteractive) where IpAddress is 127.0.0.1 or ::1, meaning the RDP session came through the local machine rather than directly from a remote client.",
+      "why_it_matters": "Attackers tunnel RDP through SSH, plink, or other port forwarders to get past firewall rules and move laterally with stolen credentials (T1021.001, Remote Desktop Protocol). The loopback address also hides the real origin of the session.",
+      "triage_steps": [
+        "Record TargetUserName, TargetDomainName, WorkstationName, Computer and TargetLogonId from the 4624 event, and check whether this account normally uses RDP on this host.",
+        "Check processes running on the host at logon time (+/- 15 minutes) for tunnelling tools such as plink.exe, ssh.exe, ngrok, chisel or socat, and review their CommandLine for -L/-R forwards.",
+        "Run netstat or use EDR network data to find listeners and loopback connections to 3389, plus outbound connections from the tunnelling process to external IPs.",
+        "Look for netsh interface portproxy rules and recently created services or scheduled tasks that start forwarders.",
+        "Use TargetLogonId to correlate 4688, 4648, 4672 and Terminal Services events (1149, 21, 22) for the session and see what the user did.",
+        "Search for earlier alerts and logons for the same user and host, and check whether the same account authenticated from unusual IPs elsewhere."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Administrators who connect through an approved SSH tunnel or jump host that forwards to localhost RDP.",
+        "Remote access or VDI agents that proxy RDP over a local loopback listener."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and IT whether the session and tunnel were authorized.",
+        "If unauthorized, log off the session, isolate the host through EDR and disable or reset the affected account's credentials.",
+        "Remove tunnelling binaries, portproxy rules and persistence only after collecting evidence (binaries, hashes, command lines, network connections).",
+        "Find the external endpoint of the tunnel, block it, and scope other hosts that contacted it before restoring normal access."
+      ],
+      "severity_rationale": "High fits because loopback RDP logons are rare in legitimate use and strongly suggest tunnelling to bypass network controls during lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "RDP logon tunnelled through a local IPv4 port forward",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 10,
+          "IpAddress": "127.0.0.1",
+          "IpPort": "50122",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "WorkstationName": "WS-0142",
+          "LogonProcessName": "User32",
+          "AuthenticationPackageName": "Negotiate",
+          "TargetLogonId": "0x3A1F2C"
+        }
+      },
+      {
+        "description": "RDP logon from the IPv6 loopback address",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "LogonType": 10,
+          "IpAddress": "::1",
+          "IpPort": "0",
+          "TargetUserName": "adm_mgomez",
+          "TargetDomainName": "ANDES",
+          "WorkstationName": "SRV-FILE01",
+          "LogonProcessName": "User32",
+          "AuthenticationPackageName": "Negotiate",
+          "TargetLogonId": "0x7B4410"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal RDP logon from a remote client IP",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 10,
+          "IpAddress": "192.0.2.45",
+          "IpPort": "51544",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "WorkstationName": "LAPTOP-0087",
+          "LogonProcessName": "User32",
+          "AuthenticationPackageName": "Negotiate",
+          "TargetLogonId": "0x3A2B11"
+        }
+      },
+      {
+        "description": "Local interactive logon (type 2) with loopback address, not RDP",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 2,
+          "IpAddress": "127.0.0.1",
+          "IpPort": "0",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "WorkstationName": "WS-0142",
+          "LogonProcessName": "User32",
+          "AuthenticationPackageName": "Negotiate",
+          "TargetLogonId": "0x3A0001"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

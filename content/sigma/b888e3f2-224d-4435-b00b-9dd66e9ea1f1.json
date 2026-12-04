@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "b888e3f2-224d-4435-b00b-9dd66e9ea1f1",
+    "title": "Uncommon Extension In Keyboard Layout IME File Registry Value",
+    "level": "high",
+    "status": "test",
+    "author": "X__Junior (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_ime_non_default_extension.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_ime_non_default_extension.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor \"Ime File\" bajo una clave de registro Keyboard Layouts y el valor no termina en .ime. Esto puede registrar una DLL arbitraria como IME para que se cargue en procesos que cambian la distribución del teclado.",
+      "what_it_detects": "Eventos de modificación del registro cuyo TargetObject contiene \\Control\\Keyboard Layouts\\ e \"Ime File\", excluyendo valores (Details) que terminan en .ime, la extensión normal de los Input Method Editors legítimos.",
+      "why_it_matters": "Un atacante que registra una DLL como IME puede hacer que se cargue en otros procesos enviando WM_INPUTLANGCHANGEREQUEST. Así logra ejecución sigilosa dentro de procesos confiables y puede debilitar defensas. La regla se asocia a ATT&CK T1685 (defense impairment).",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el ID de distribución (por ejemplo E0200411) y la ruta de la DLL. Rutas escribibles por usuarios como Users, ProgramData o Temp son muy sospechosas.",
+        "Identifique el proceso que escribió (Image, ProcessId) y el usuario; revise el proceso padre y la línea de comandos en eventos de creación de procesos.",
+        "Obtenga el hash de la DLL, verifique firma y reputación, y confirme si existe en disco y cuándo se creó.",
+        "Verifique si el mismo ID de distribución tiene valores Layout Text o Layout File creados al mismo tiempo, lo que indica una distribución recién registrada.",
+        "Pivotee en el host +/- 15 minutos: cargas de esa DLL, procesos nuevos y conexiones de red de procesos que la cargaron.",
+        "Busque el mismo TargetObject, nombre o hash de la DLL en otros endpoints y revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "Instalación o actualización de software IME legítimo para chino, japonés o coreano que use una extensión no estándar.",
+        "Despliegue de paquetes de idioma o software de entrada por herramientas de TI, reconocible por un instalador firmado y una ruta del fabricante en Program Files o System32."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o TI si se planificó una instalación de IME; valide el firmante y el fabricante de la DLL.",
+        "Si es malicioso, aísle el endpoint y preserve la DLL, una exportación de la clave de registro y la memoria de los procesos que la cargaron.",
+        "Elimine la clave Keyboard Layouts maliciosa y la DLL solo después de recolectar evidencia, y finalice los procesos afectados.",
+        "Busque los mismos artefactos en toda la flota, restablezca credenciales del usuario involucrado y monitoree el host por reincidencia."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un valor Ime File sin extensión .ime es raro en uso legítimo y permite directamente cargar DLL en otros procesos."
+    },
+    "en": {
+      "summary": "A process wrote an \"Ime File\" value under a Keyboard Layouts registry key, and the value does not end in .ime. This can register an arbitrary DLL as an IME so it is loaded into processes that switch keyboard layout.",
+      "what_it_detects": "Registry set events whose TargetObject contains both \\Control\\Keyboard Layouts\\ and \"Ime File\", excluding values (Details) ending in .ime, the normal extension for legitimate Input Method Editors.",
+      "why_it_matters": "An attacker who registers a DLL as an IME can get it loaded into other processes by sending WM_INPUTLANGCHANGEREQUEST. This gives stealthy code execution inside trusted processes and can weaken defenses. The rule maps to ATT&CK T1685 (defense impairment).",
+      "triage_steps": [
+        "Read TargetObject and Details: note the layout ID (for example E0200411) and the DLL path. Paths in user-writable folders like Users, ProgramData or Temp are highly suspicious.",
+        "Identify the writing process (Image, ProcessId) and the user; check its parent process and command line from process creation events.",
+        "Hash the referenced DLL, check signature and reputation, and confirm whether the file exists on disk and when it was created.",
+        "Check whether the same layout ID also has a Layout Text or Layout File value created at the same time, indicating a newly registered layout.",
+        "Pivot on the host +/- 15 minutes for image loads of that DLL, new processes, and network connections from processes that loaded it.",
+        "Search other endpoints for the same TargetObject, DLL name or hash, and review earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Installation or update of legitimate Chinese, Japanese or Korean IME software that uses a non-standard file extension.",
+        "Language pack or input software deployment by IT tooling, recognizable by a signed installer and a vendor path under Program Files or System32."
+      ],
+      "response_steps": [
+        "Verify with the asset owner or IT whether an IME installation was planned; confirm the DLL's signer and vendor.",
+        "If malicious, isolate the endpoint and preserve the DLL, registry key export and memory of processes that loaded it.",
+        "Remove the rogue Keyboard Layouts key and the DLL only after evidence is collected, and terminate affected processes.",
+        "Hunt for the same artifacts fleet-wide, reset credentials of the involved user, and monitor the host for recurrence."
+      ],
+      "severity_rationale": "High fits because a non-.ime Ime File value is rare in legitimate use and directly enables DLL loading into other processes."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned process in a user folder registers a DLL in ProgramData as the Ime File of a new keyboard layout.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\setup32.exe",
+          "ProcessId": 6412,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Keyboard Layouts\\E0200411\\Ime File",
+          "Details": "C:\\ProgramData\\Intel\\imeload.dll"
+        }
+      },
+      {
+        "description": "reg.exe sets an Ime File value pointing to a file with a .dat extension.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 3320,
+          "TargetObject": "HKLM\\SYSTEM\\ControlSet001\\Control\\Keyboard Layouts\\E0110804\\Ime File",
+          "Details": "C:\\Users\\Public\\kbd.dat"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate IME registration with a .ime file, excluded by the filter.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "ProcessId": 2216,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Keyboard Layouts\\E0010411\\Ime File",
+          "Details": "C:\\Windows\\System32\\imjp10.ime"
+        }
+      },
+      {
+        "description": "Layout File value under Keyboard Layouts, not an Ime File value.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "ProcessId": 2216,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Keyboard Layouts\\0000080a\\Layout File",
+          "Details": "KBDLA.DLL"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

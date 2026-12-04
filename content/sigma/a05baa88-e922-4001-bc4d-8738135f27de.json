@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "a05baa88-e922-4001-bc4d-8738135f27de",
+    "title": "Process Monitor Driver Creation By Non-Sysinternals Binary",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_sysinternals_procmon_driver_susp_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_sysinternals_procmon_driver_susp_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1068"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de procmon.exe, procmon64.exe o procmon64a.exe escribió un archivo .sys cuya ruta contiene '\\procmon', como el driver PROCMON24.SYS de Process Monitor. Puede ser malware o una herramienta que suelta el driver firmado de Sysinternals para usarlo con otro fin.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename contiene '\\procmon' y termina en '.sys', y el proceso que escribe (Image) no es un ejecutable de Process Monitor.",
+      "why_it_matters": "El driver de kernel de Process Monitor está firmado. Si un atacante lo suelta y lo carga fuera de procmon, puede abusar del acceso a nivel kernel para escalar privilegios o manipular el monitoreo (T1068, explotación para escalamiento de privilegios). También puede instalarlo como servicio para lograr persistencia.",
+      "triage_steps": [
+        "Revise Image, TargetFilename y User. Valide si Image es un procmon renombrado comparando su hash, firma y OriginalFileName con las versiones de Sysinternals.",
+        "Revise el proceso padre y la línea de comandos de Image, y si se ejecutó desde rutas con permisos de escritura del usuario como Temp, ProgramData o Downloads.",
+        "Calcule el hash del .sys creado y compárelo con el driver legítimo de Sysinternals. Anote si quedó en una ubicación inusual fuera de System32\\drivers.",
+        "En el mismo host, dentro de +/- 15 minutos, busque creación de servicios (eventos 7045/4697), uso de sc.exe o carga de drivers (Sysmon 6) relacionados con ese driver.",
+        "Busque manipulación de herramientas de seguridad después de la creación: servicios de EDR o AV detenidos, logs borrados o cuentas privilegiadas nuevas.",
+        "Pivotee por el hash de Image y por el usuario hacia otros hosts y alertas previas de las mismas entidades."
+      ],
+      "false_positives": [
+        "Binarios legítimos de Process Monitor renombrados, por ejemplo copiados con otro nombre por administradores o incluidos en kits de soporte.",
+        "Herramientas de diagnóstico de proveedores que incluyen el driver de Sysinternals y lo extraen al ejecutarse.",
+        "Agentes de distribución de software que escriben archivos de Process Monitor durante una instalación aprobada."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable de TI si se ejecutó una herramienta de diagnóstico a propósito. Si es así, documéntelo y ajuste la regla por hash o ruta.",
+        "Si no tiene explicación, aísle el endpoint y preserve el binario, el driver y los eventos relevantes.",
+        "Detenga y elimine cualquier servicio malicioso que cargue el driver, y borre los archivos creados solo después de recolectar la evidencia.",
+        "Restablezca las credenciales usadas en el host, verifique la integridad de las herramientas de seguridad y restablezca el monitoreo normal antes de devolver el equipo a producción."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque un procmon renombrado puede activar la regla de forma legítima, pero que un proceso desconocido suelte un driver de kernel firmado es un indicio fuerte de escalamiento de privilegios o de manipulación de defensas."
+    },
+    "en": {
+      "summary": "A process other than procmon.exe, procmon64.exe or procmon64a.exe wrote a .sys file whose path contains '\\procmon', such as the Process Monitor driver PROCMON24.SYS. Malware or tooling may be dropping the signed Sysinternals driver for its own use.",
+      "what_it_detects": "File creation events where TargetFilename contains '\\procmon' and ends with '.sys', and the writing Image is not a Process Monitor executable.",
+      "why_it_matters": "The Process Monitor kernel driver is signed. An attacker who drops and loads it outside procmon may abuse kernel-level access to escalate privileges or tamper with monitoring (T1068, exploitation for privilege escalation). It may also be installed as a service for persistence.",
+      "triage_steps": [
+        "Review Image, TargetFilename and User. Check whether Image is a renamed procmon binary by comparing its hash, signature and OriginalFileName with Sysinternals releases.",
+        "Check the parent process and command line of Image, and whether it came from a user-writable path such as Temp, ProgramData or Downloads.",
+        "Hash the dropped .sys file and compare it with the genuine Sysinternals driver. Note any unusual location outside System32\\drivers.",
+        "On the same host within +/- 15 minutes, look for service creation (Event 7045/4697), sc.exe or driver load events (Sysmon 6) for that driver.",
+        "Search for security tool tampering after the drop: stopped EDR or AV services, cleared logs, or new privileged accounts.",
+        "Pivot on the Image hash and the user to other hosts and earlier alerts for the same entities."
+      ],
+      "false_positives": [
+        "Legitimate renamed Process Monitor binaries, such as Procmon copied under another name by admins or packaged in support toolkits.",
+        "Vendor diagnostic or troubleshooting tools that embed and extract the Sysinternals driver.",
+        "Software deployment agents writing Process Monitor files during an approved install."
+      ],
+      "response_steps": [
+        "Confirm with the user or IT owner whether a diagnostic tool was run on purpose. If so, document it and tune by hash or path.",
+        "If it is unexplained, isolate the endpoint and preserve the binary, the driver and the relevant event logs.",
+        "Stop and remove any malicious service that loads the driver, then delete the dropped files once evidence has been collected.",
+        "Reset credentials used on the host, check the integrity of security tooling, and restore normal monitoring before returning the host to service."
+      ],
+      "severity_rationale": "Medium fits because a renamed procmon can trigger this rule legitimately, but a signed kernel driver dropped by an unknown process is a strong sign of privilege escalation or defense tampering."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in a public user folder drops the Process Monitor driver into System32\\drivers",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 14:03:12.481",
+          "ProcessId": 6120,
+          "Image": "C:\\Users\\Public\\svchelper.exe",
+          "TargetFilename": "C:\\Windows\\System32\\drivers\\PROCMON24.SYS",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Process in ProgramData writes a procmon driver copy to the Temp folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FS-02.andes.example.com",
+          "UtcTime": "2024-03-12 22:47:05.110",
+          "ProcessId": 4388,
+          "Image": "C:\\ProgramData\\Update\\pmloader.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\procmon24.sys",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Procmon64.exe from Sysinternals creates its own driver, so the filter excludes it",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 10:15:44.902",
+          "ProcessId": 7720,
+          "Image": "C:\\Tools\\Sysinternals\\Procmon64.exe",
+          "TargetFilename": "C:\\Windows\\System32\\drivers\\PROCMON24.SYS",
+          "User": "ANDES\\admin.rgomez"
+        }
+      },
+      {
+        "description": "Explorer saves a Process Monitor trace file (.PML, not .sys), so the selection does not match",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 10:32:18.067",
+          "ProcessId": 5012,
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\procmon_trace.PML",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

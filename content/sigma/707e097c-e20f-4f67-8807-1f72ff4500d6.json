@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "707e097c-e20f-4f67-8807-1f72ff4500d6",
+    "title": "Potential Persistence Via App Paths Default Property",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_app_paths.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_app_paths.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.012"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó el valor (Default) o Path de una clave App Paths para que apunte a una ubicación sospechosa, un script o un LOLBin. Todo lo que se ejecute con ese nombre de aplicación podría correr código del atacante.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject está bajo \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths y termina en (Default) o Path, y Details contiene rutas escribibles por usuarios (Public, Temp, Desktop, Downloads), cadenas de PowerShell (iex, Invoke-), LOLBins (rundll32, regsvr32, mshta, cscript, wscript) o .bat/.hta/.dll/.ps1.",
+      "why_it_matters": "App Paths asocia un nombre de ejecutable con su ruta completa y puede anteponer rutas al PATH de ese proceso. Si un atacante redirige un nombre común como msedge.exe, su payload se ejecuta cada vez que se lanza. La regla lo etiqueta como persistencia y escalamiento de privilegios, ATT&CK T1546.012 (ejecución desencadenada por eventos).",
+      "triage_steps": [
+        "Revise TargetObject para saber qué nombre de aplicación se secuestró y si está en HKLM (requiere administrador) o en un hive de usuario (HKU/HKCU).",
+        "Revise Details: el binario, script o carpeta registrado. Verifique si el archivo existe, su hash, firma y fecha de creación.",
+        "Identifique el proceso que escribió (Image) y el User. Un instalador en Program Files es menos sospechoso que powershell.exe, reg.exe, cmd.exe o binarios sin firma.",
+        "Analice procesos padre e hijos de Image en el mismo host en +/- 15 minutos: descargas, ejecución de scripts u otros cambios de registro.",
+        "Busque ejecuciones de la ruta indicada en Details después del cambio y ejecuciones del nombre de aplicación secuestrado.",
+        "Busque el mismo valor de Details o TargetObject en otros hosts y alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "Aplicaciones legítimas o portables que registran su binario desde Desktop, Downloads, Temp o una carpeta de usuario; ajuste con exclusiones para la aplicación y ruta conocidas.",
+        "Instaladores que registran temporalmente rutas en Temp durante la instalación.",
+        "Herramientas internas que registran wrappers .bat o .ps1 en App Paths."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable de la aplicación si el cambio era esperado antes de actuar.",
+        "Si es malicioso, aísle el endpoint y recolecte el archivo referenciado y la clave de registro para análisis.",
+        "Restaure el valor original de (Default)/Path o elimine la clave App Paths falsa, y retire el payload tras conservar una copia.",
+        "Busque el hash y el valor en toda la flota; restablezca credenciales del usuario involucrado si se confirma el compromiso."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque App Paths rara vez apunta a carpetas temporales, scripts o LOLBins, y estos cambios otorgan ejecución de código y persistencia confiables."
+    },
+    "en": {
+      "summary": "A process changed the (Default) or Path value of an App Paths registry key so it points to a suspicious location, script or LOLBin. Anything launched by that application name could then run attacker-controlled code.",
+      "what_it_detects": "Registry set events where TargetObject is under \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths and ends in (Default) or Path, and Details contains user-writable paths (Public, Temp, Desktop, Downloads), PowerShell strings (iex, Invoke-), LOLBins (rundll32, regsvr32, mshta, cscript, wscript) or .bat/.hta/.dll/.ps1.",
+      "why_it_matters": "App Paths maps an executable name to its full path and can prepend to PATH for that process. If an attacker redirects a common name such as msedge.exe, their payload runs whenever a user or the shell launches it. The rule tags this as persistence and privilege escalation under ATT&CK T1546.012 (event triggered execution).",
+      "triage_steps": [
+        "Read TargetObject to find which application name was hijacked, and whether it sits under HKLM (needs admin) or a user hive (HKU/HKCU).",
+        "Read Details: the binary, script or folder now registered. Check whether that file exists, its hash, signature and creation time.",
+        "Identify the writing process (Image) and User. Installers in Program Files are less suspicious than powershell.exe, reg.exe, cmd.exe or unsigned binaries.",
+        "Review the parent and child processes of Image on the same host within +/- 15 minutes for downloads, script execution or other registry changes.",
+        "Look for executions of the Details path after the change, and for executions of the hijacked application name.",
+        "Search for the same Details value or TargetObject on other hosts, and for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "Legitimate or portable applications registering their binary from Desktop, Downloads, Temp or a user folder; tune with exclusions for the known application and path.",
+        "Software installers that briefly register paths under Temp during setup.",
+        "In-house tools that register .bat or .ps1 wrappers under App Paths."
+      ],
+      "response_steps": [
+        "Verify with the user or application owner whether the change was expected before acting.",
+        "If malicious, isolate the endpoint and collect the referenced file and the registry key for analysis.",
+        "Restore the original (Default)/Path value or delete the rogue App Paths key, and remove the payload after preserving a copy.",
+        "Hunt for the payload hash and value across the fleet; reset credentials of the involved user if compromise is confirmed."
+      ],
+      "severity_rationale": "High fits because App Paths values rarely point to temp folders, scripts or LOLBins, and such changes give reliable code execution and persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell redirects the msedge.exe App Paths (Default) value to a binary in C:\\Users\\Public.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe\\(Default)",
+          "Details": "C:\\Users\\Public\\msedge.exe"
+        }
+      },
+      {
+        "description": "reg.exe sets the Path value of wordpad.exe App Paths in a user hive to the user's Temp folder.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\wordpad.exe\\Path",
+          "Details": "C:\\Users\\mrodriguez\\AppData\\Local\\Temp\\"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Chrome installer registers its legitimate binary under Program Files; Details has none of the suspicious strings.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\120.0.6099.110\\Installer\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe\\(Default)",
+          "Details": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+        }
+      },
+      {
+        "description": "Suspicious path written to an App Paths value that ends in neither (Default) nor Path (DropTarget), so the TargetObject endswith condition fails.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\notepad.exe\\DropTarget",
+          "Details": "C:\\Users\\Public\\helper.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

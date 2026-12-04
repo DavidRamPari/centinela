@@ -1,0 +1,119 @@
+{
+  "rule": {
+    "id": "c7c8aa1c-5aff-408e-828b-998e3620b341",
+    "title": "MSI Installation From Suspicious Locations",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/msiinstaller/win_msi_install_from_susp_locations.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/msiinstaller/win_msi_install_from_susp_locations.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Windows Installer (MsiInstaller) registró el inicio o el fin de una transacción de un paquete MSI ubicado en una carpeta inusual: TEMP de Windows, un recurso UNC, el Escritorio, PerfLogs o C:\\Users\\Public. Los atacantes suelen dejar archivos MSI en esas carpetas antes de ejecutarlos.",
+      "what_it_detects": "Eventos 1040 (inicio de transacción) y 1042 (fin de transacción) del proveedor MsiInstaller en el registro Application cuyo campo Data contiene una ruta sospechosa. Se excluyen las instalaciones temporales de WinGet y C:\\Windows\\TEMP\\UpdHealthTools.msi.",
+      "why_it_matters": "Los atacantes usan paquetes MSI para ejecutar payloads, instalar herramientas o cargar drivers, a menudo con privilegios SYSTEM (ATT&CK Execution). En el caso de ransomware de la referencia, las herramientas se dejaron en carpetas con permisos de escritura y poco monitoreadas, como estas.",
+      "triage_steps": [
+        "Revise el campo Data: anote la ruta completa del MSI, el nombre del archivo y el Client Process Id que inició la transacción.",
+        "Relacione el Client Process Id con los eventos de creación de procesos (Sysmon 1 / 4688) y revise Image, CommandLine, ParentImage y el usuario, por ejemplo msiexec /i /q.",
+        "Obtenga el archivo MSI: calcule el hash, consulte su reputación, la firma digital y el ProductName/Manufacturer, y busque los eventos 11707/1033 de MsiInstaller que nombran el producto.",
+        "Si la ruta es UNC, identifique el host remoto y el recurso compartido, y verifique si es un servidor aprobado para distribuir software.",
+        "Pivote en el mismo host +/- 15 minutos: servicios, drivers y tareas programadas nuevos, escrituras de archivos y conexiones de red posteriores a la instalación.",
+        "Busque el mismo nombre de MSI o el mismo hash en otros equipos, y alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "Instalaciones aprobadas desde el Escritorio, C:\\Users\\Public o recursos compartidos, algo común cuando el personal de TI instala software manualmente.",
+        "Herramientas de distribución de software (SCCM, Intune, GPO) que instalan desde recursos UNC o preparan los paquetes en C:\\Windows\\TEMP.",
+        "Actualizadores de fabricantes que extraen archivos MSI en C:\\Windows\\TEMP, además del UpdHealthTools ya excluido."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o con TI si la instalación era esperada y estaba autorizada.",
+        "Si no estaba autorizada, aísle el host y conserve el MSI, los logs de msiexec y el árbol de procesos relacionado.",
+        "Desinstale el producto y elimine los servicios, drivers o mecanismos de persistencia que haya creado, solo después de recolectar la evidencia.",
+        "Bloquee el hash y el recurso de origen, revise otros equipos en busca del mismo MSI y agregue a las exclusiones de la línea base las rutas confirmadas como legítimas."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque instalar desde estas carpetas es una técnica común de los atacantes, pero también ocurre en instalaciones legítimas manuales o administradas, así que debe establecer una línea base de su entorno antes de confiar en la regla."
+    },
+    "en": {
+      "summary": "Windows Installer (MsiInstaller) logged the start or end of an MSI transaction for a package located in an unusual folder: Windows TEMP, a UNC share, a Desktop, PerfLogs or C:\\Users\\Public. Attackers often drop MSI files in these folders before running them.",
+      "what_it_detects": "Application log events 1040 (transaction start) and 1042 (transaction end) from the MsiInstaller provider where the event Data contains a suspicious path. WinGet temp installs and C:\\Windows\\TEMP\\UpdHealthTools.msi are excluded.",
+      "why_it_matters": "Attackers use MSI packages to run payloads, install tools or load drivers, often with SYSTEM privileges (ATT&CK Execution). The referenced ransomware case dropped tooling into writable, rarely monitored folders such as these.",
+      "triage_steps": [
+        "Read the Data field: note the full MSI path, file name and the Client Process Id that started the transaction.",
+        "Map the Client Process Id to process creation events (Sysmon 1 / 4688) and review Image, CommandLine, ParentImage and the user, for example msiexec /i /q.",
+        "Get the MSI file: hash it, check reputation, the digital signature and the ProductName/Manufacturer, and look for MsiInstaller events 11707/1033 naming the product.",
+        "For UNC paths, identify the remote host and share, and check whether it is an approved software distribution server.",
+        "Pivot on the same host for +/- 15 minutes: new services, drivers, scheduled tasks, file writes and network connections after the install.",
+        "Look for the same MSI name or hash on other hosts, and for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "Approved installs from the Desktop, C:\\Users\\Public or remote shares, which are common when IT staff install software by hand.",
+        "Software deployment tools (SCCM, Intune, GPO) that install from UNC shares or stage packages in C:\\Windows\\TEMP.",
+        "Vendor updaters that unpack MSI files into C:\\Windows\\TEMP, other than the excluded UpdHealthTools."
+      ],
+      "response_steps": [
+        "Confirm with the user or IT whether the installation was expected and approved.",
+        "If it was not approved, isolate the host and keep the MSI, the msiexec logs and the related process tree.",
+        "Uninstall the product and remove any services, drivers or persistence it created, only after you have collected the evidence.",
+        "Block the hash and the source share, check other hosts for the same MSI, then add confirmed-legitimate paths to the baseline exclusions."
+      ],
+      "severity_rationale": "Medium fits because installing from these folders is a common attacker technique but also happens during legitimate manual or managed installs, so you must baseline your environment before relying on the rule."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Transaction start for an MSI in C:\\Users\\Public",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1040,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Data": "Beginning a Windows Installer transaction: C:\\Users\\Public\\svc_update.msi. Client Process Id: 4312."
+        }
+      },
+      {
+        "description": "Transaction end for an MSI run from the user's Desktop",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1042,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Data": "Ending a Windows Installer transaction: C:\\Users\\jperez\\Desktop\\tool_setup.msi. Client Process Id: 7720."
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Excluded UpdHealthTools.msi in C:\\Windows\\TEMP, removed by filter_updhealthtools",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1040,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Data": "Beginning a Windows Installer transaction: C:\\Windows\\TEMP\\UpdHealthTools.msi. Client Process Id: 2208."
+        }
+      },
+      {
+        "description": "MSI installed from the Downloads folder, which is not in the suspicious path list",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1040,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Data": "Beginning a Windows Installer transaction: C:\\Users\\jperez\\Downloads\\7z2301-x64.msi. Client Process Id: 5104."
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

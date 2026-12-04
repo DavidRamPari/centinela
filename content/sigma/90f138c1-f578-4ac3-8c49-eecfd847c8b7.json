@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "90f138c1-f578-4ac3-8c49-eecfd847c8b7",
+    "title": "BITS Transfer Job Download From Direct IP",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/bits_client/win_bits_client_new_transfer_via_ip_address.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/bits_client/win_bits_client_new_transfer_via_ip_address.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1197"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó un trabajo de transferencia BITS para descargar un archivo desde una URL con una dirección IP pública directa en lugar de un nombre de host. Los atacantes suelen preparar payloads de esta forma y el software legítimo rara vez lo hace.",
+      "what_it_detects": "Evento 16403 de BITS-Client (nuevo trabajo de transferencia) donde RemoteName contiene http:// o https:// seguido de un dígito. Se excluyen rangos privados, loopback, link-local y URLs de 7-zip.org.",
+      "why_it_matters": "Los BITS Jobs (T1197) permiten que un atacante descargue payloads mediante un servicio confiable de Windows que reintenta y persiste tras reinicios. Así se mezcla con el tráfico normal y evade controles simples de proxy o de procesos.",
+      "triage_steps": [
+        "Revise RemoteName: anote IP, puerto, ruta y extensión del archivo. Consulte la reputación y el propietario de la IP y búsquela en los logs de proxy o firewall.",
+        "Revise LocalName para ver la ruta de destino. Las carpetas donde el usuario puede escribir, como AppData, Temp, ProgramData o Public, son sospechosas.",
+        "Identifique al propietario del trabajo (User), el nombre del trabajo y processPath para saber qué proceso lo creó, por ejemplo bitsadmin.exe, powershell.exe o un binario desconocido.",
+        "Busque eventos de creación de procesos en el host en un rango de +/- 15 minutos con bitsadmin /transfer, /SetNotifyCmdLine o Start-BitsTransfer, y revise sus procesos padre.",
+        "Revise los eventos BITS 16404 y 59/60 para ver si el trabajo terminó, cuántos bytes se transfirieron y qué comando de notificación se ejecuta después de la descarga.",
+        "Si el archivo existe, calcule su hash, consulte su reputación y busque ese hash o la IP en otros endpoints.",
+        "Revise alertas previas del mismo host, usuario e IP."
+      ],
+      "false_positives": [
+        "Actualizadores o instaladores de proveedores que descargan desde servidores por IP.",
+        "Herramientas internas que apuntan a hosts con IPs públicas o fuera de RFC1918, como VMs en la nube direccionadas por IP.",
+        "Scripts administrativos o de prueba que usan bitsadmin contra servidores de laboratorio."
+      ],
+      "response_steps": [
+        "Confirme si el trabajo, la IP y el archivo son esperados. Si hace falta, consulte con el responsable del activo o del software.",
+        "Si es malicioso, registre los detalles del trabajo y luego cancélelo (bitsadmin /reset o Remove-BitsTransfer). Bloquee la IP y aísle el host si el payload se ejecutó.",
+        "Ponga en cuarentena el archivo descargado y elimine la persistencia asociada, incluidos los comandos de notificación de BITS.",
+        "Busque la IP y el hash en toda la flota. Después restaure el host y restablezca las credenciales si pudieron quedar expuestas.",
+        "Si es benigno, documéntelo y agregue una exclusión acotada para esa IP o URL específica."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque las descargas BITS desde IPs públicas directas son una forma conocida de entregar payloads y son poco comunes en el uso legítimo."
+    },
+    "en": {
+      "summary": "A BITS transfer job was created to download a file from a URL that uses a raw public IP address instead of a hostname. Attackers often stage payloads this way, so legitimate software rarely does it.",
+      "what_it_detects": "BITS-Client event 16403 (new transfer job) where RemoteName starts with http:// or https:// followed by a digit. Private, loopback and link-local ranges and 7-zip.org URLs are excluded.",
+      "why_it_matters": "BITS Jobs (T1197) let attackers download payloads through a trusted Windows service that can retry and persist across reboots. This blends with normal traffic and gets around simple proxy or process-based controls.",
+      "triage_steps": [
+        "Read RemoteName: note the IP, port, path and file extension. Check reputation and ownership of the IP and whether it is in your proxy or firewall logs.",
+        "Check LocalName for the destination path; user-writable folders such as AppData, Temp, ProgramData or Public are suspicious.",
+        "Identify the job owner (User), the job name and processPath to see which process created the job, e.g. bitsadmin.exe, powershell.exe or an unknown binary.",
+        "Look at process creation events on the host within +/- 15 minutes for bitsadmin /transfer, /SetNotifyCmdLine or Start-BitsTransfer command lines and their parent processes.",
+        "Check BITS events 16404 and 59/60 for job completion, bytes transferred and the notify command that runs after the download.",
+        "If the file exists, hash it, check its reputation, and search for that hash or IP on other endpoints.",
+        "Review earlier alerts for the same host, user and IP."
+      ],
+      "false_positives": [
+        "Vendor updaters or installers that download from servers by IP address.",
+        "Internal tools pointing to hosts with public or non-RFC1918 IPs, such as cloud VMs addressed by IP.",
+        "Admin or test scripts using bitsadmin against lab servers."
+      ],
+      "response_steps": [
+        "Confirm whether the job, the IP and the downloaded file are expected, asking the asset or software owner if needed.",
+        "If malicious, cancel the job (bitsadmin /reset or Remove-BitsTransfer) after recording its details, block the IP, and isolate the host if the payload ran.",
+        "Quarantine the downloaded file and remove any persistence it created, including BITS notify commands.",
+        "Hunt for the IP and hash across the fleet, then restore the host and reset credentials if they may be exposed.",
+        "If benign, document it and add a narrow exclusion for the specific IP or URL."
+      ],
+      "severity_rationale": "High fits because BITS downloads from public raw IPs are a known way to deliver payloads and are uncommon in legitimate use."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "bitsadmin creates a job downloading an executable from a public raw IP into AppData",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Id": "{6A1F2C3D-4B5E-4F60-9A7B-8C9D0E1F2A3B}",
+          "name": "updjob",
+          "RemoteName": "http://203.0.113.45/files/svc.exe",
+          "LocalName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svc.exe",
+          "processPath": "C:\\Windows\\System32\\bitsadmin.exe",
+          "ProcessId": 4312
+        }
+      },
+      {
+        "description": "PowerShell Start-BitsTransfer over HTTPS with a port to a public IP",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Id": "{0B2C4D6E-1111-4A2B-9C3D-5E6F7A8B9C0D}",
+          "name": "BITS Transfer",
+          "RemoteName": "https://198.51.100.23:8443/a/update.dll",
+          "LocalName": "C:\\ProgramData\\update.dll",
+          "processPath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 7720
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Download from an internal 10.x file server, excluded by the local network filter",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Id": "{9C8B7A6D-2222-4E3F-8A1B-2C3D4E5F6A7B}",
+          "name": "SoftwareDeploy",
+          "RemoteName": "http://10.20.1.5/packages/agent.msi",
+          "LocalName": "C:\\Windows\\Temp\\agent.msi",
+          "processPath": "C:\\Windows\\System32\\bitsadmin.exe",
+          "ProcessId": 2210
+        }
+      },
+      {
+        "description": "Legitimate 7-Zip download from 7-zip.org, excluded by the seven_zip filter",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0300.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "Id": "{1D2E3F4A-3333-4B5C-8D6E-7F8A9B0C1D2E}",
+          "name": "BITS Transfer",
+          "RemoteName": "https://7-zip.org/a/7z2301-x64.exe",
+          "LocalName": "C:\\Users\\lgomez\\Downloads\\7z2301-x64.exe",
+          "processPath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 5096
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

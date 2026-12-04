@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "060c3ef1-fd0a-4091-bf46-e7d625f60b73",
+    "title": "Suspicious Get-ADReplAccount",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_get_adreplaccount.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_get_adreplaccount.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell ejecutó el cmdlet Get-ADReplAccount de DSInternals con -All y -Server. Puede indicar que alguien extrae los hashes de contraseña de todas las cuentas de un controlador de dominio mediante replicación (DCSync).",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene 'Get-ADReplAccount', '-All ' y '-Server '. Este patrón solicita los secretos replicados de todas las cuentas al controlador de dominio indicado.",
+      "why_it_matters": "Get-ADReplAccount usa el protocolo de replicación para leer hashes NT, claves Kerberos y otros secretos de un controlador de dominio. Volcar todas las cuentas, incluida krbtgt, permite pass-the-hash, golden tickets y el compromiso total del dominio (ATT&CK T1003.006, DCSync).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo: anote el destino de -Server, -NamingContext, credenciales usadas y rutas de exportación o salida (por ejemplo Format-Custom, Out-File).",
+        "Identifique el host y el usuario que ejecutó el bloque y verifique si esa cuenta tiene normalmente derechos de replicación (Domain Admins, cuentas de DC, cuentas de auditoría aprobadas).",
+        "Determine si el host es un controlador de dominio, una estación de administración o un endpoint común; un DCSync desde una estación de trabajo es mucho más sospechoso.",
+        "Revise eventos de PowerShell del mismo host en +/- 15 minutos: Install-Module DSInternals, Import-Module, descargas u otros cmdlets de DSInternals.",
+        "En el DC destino, busque eventos 4662 con GUID de replicación (DS-Replication-Get-Changes-All) de esa cuenta y el tráfico de red del host hacia el DC.",
+        "Consulte alertas previas del mismo usuario y host, y los inicios de sesión recientes (4624/4648) que sugieran credenciales robadas.",
+        "Confirme con el responsable de la cuenta o con los registros de cambios si había una auditoría de contraseñas aprobada."
+      ],
+      "false_positives": [
+        "Auditorías aprobadas de calidad de contraseñas del equipo de identidad con DSInternals (por ejemplo con Test-PasswordQuality).",
+        "Scripts legítimos de administración o migración que leen datos replicados de cuentas.",
+        "Pruebas de penetración autorizadas o ejecuciones de Atomic Red Team T1003.006."
+      ],
+      "response_steps": [
+        "Si no está claramente autorizado, escale como posible compromiso de credenciales del dominio y preserve los logs de script block y los archivos de salida.",
+        "Aísle el host de origen y deshabilite o restablezca la cuenta ejecutora tras confirmarlo con su responsable.",
+        "Retire derechos de replicación no esperados y el módulo DSInternals de hosts no aprobados.",
+        "Si se confirma el volcado, planifique un restablecimiento coordinado de contraseñas privilegiadas y doble de krbtgt, y busque uso de golden tickets y pass-the-hash."
+      ],
+      "severity_rationale": "Medium es adecuado porque el comando es un fuerte indicador de volcado de credenciales, aunque los equipos de identidad ejecutan auditorías con DSInternals, así que el contexto define la escalación."
+    },
+    "en": {
+      "summary": "A PowerShell script block ran the DSInternals cmdlet Get-ADReplAccount with -All and -Server. This can mean someone is pulling password hashes for every account from a domain controller through directory replication (DCSync).",
+      "what_it_detects": "Script Block Logging events (4104) where ScriptBlockText contains all of 'Get-ADReplAccount', '-All ' and '-Server '. This pattern requests every account's replicated secrets from the named domain controller.",
+      "why_it_matters": "Get-ADReplAccount uses the replication protocol to read NT hashes, Kerberos keys and other secrets from a domain controller. Dumping all accounts, including krbtgt, enables pass-the-hash, golden tickets and domain-wide compromise (ATT&CK T1003.006, OS Credential Dumping: DCSync).",
+      "triage_steps": [
+        "Read the full ScriptBlockText: note the -Server target, -NamingContext and any credentials, export or output paths (for example Format-Custom, Out-File).",
+        "Identify the host and user that ran the script block, then check whether that account normally has replication rights (Domain Admins, DC computer accounts, approved audit accounts).",
+        "Check whether the host is a domain controller, an admin workstation or a regular endpoint; DCSync from a workstation or server is far more suspicious.",
+        "Pivot to PowerShell events on the same host within +/- 15 minutes: Install-Module DSInternals, Import-Module, downloads, or other DSInternals cmdlets.",
+        "On the target DC, look for 4662 events with replication GUIDs (DS-Replication-Get-Changes-All) from that account, and check network traffic from the host to the DC.",
+        "Review earlier alerts for the same user and host, and recent logons (4624/4648) that may show stolen credentials.",
+        "Confirm with the account owner or change records whether an approved password audit was scheduled."
+      ],
+      "false_positives": [
+        "Approved password-quality audits by the identity team using DSInternals (for example with Test-PasswordQuality).",
+        "Legitimate administrative or migration scripts that read replicated account data.",
+        "Authorized penetration tests or Atomic Red Team T1003.006 runs."
+      ],
+      "response_steps": [
+        "If not clearly authorized, escalate as a potential domain credential compromise and preserve the script block logs and any output files.",
+        "Isolate the originating host and disable or reset the executing account after confirming with its owner.",
+        "Remove unexpected replication rights and the DSInternals module from non-approved hosts.",
+        "If dumping is confirmed, plan a coordinated reset of privileged passwords and a double krbtgt reset, then hunt for golden ticket and pass-the-hash use."
+      ],
+      "severity_rationale": "Medium fits because the command is a strong credential-dumping indicator, yet identity teams do run DSInternals audits, so context decides whether to escalate."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "DSInternals dumps all accounts from a DC via replication and formats hashes",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b4d-4e2a-9f10-5c6d7e8f9a01",
+          "Path": "",
+          "ScriptBlockText": "Get-ADReplAccount -All -Server dc01.andes.example.com -NamingContext 'DC=andes,DC=example,DC=com' | Format-Custom -View HashcatNT | Out-File C:\\Users\\Public\\h.txt"
+        }
+      },
+      {
+        "description": "Script with -Server before -All and explicit credential",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockId": "b81c22d4-0a6e-4c55-8e3b-2d9f4a6b7c12",
+          "Path": "C:\\Temp\\audit.ps1",
+          "ScriptBlockText": "Import-Module DSInternals\r\n$c = Get-Credential\r\nGet-ADReplAccount -Server dc02.andes.example.com -All -Credential $c"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Single-account query without -All",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+          "Path": "",
+          "ScriptBlockText": "Get-ADReplAccount -SamAccountName jperez -Server dc01.andes.example.com -Domain ANDES"
+        }
+      },
+      {
+        "description": "Offline DSInternals audit of an ntds.dit copy, no Get-ADReplAccount",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-IDM-01.andes.example.com",
+          "ScriptBlockId": "d1e2f3a4-5b6c-4d7e-8f90-1a2b3c4d5e6f",
+          "Path": "C:\\Scripts\\pwaudit.ps1",
+          "ScriptBlockText": "$key = Get-BootKey -SystemHivePath 'D:\\IFM\\registry\\SYSTEM'\r\nGet-ADDBAccount -All -DatabasePath 'D:\\IFM\\Active Directory\\ntds.dit' -BootKey $key | Test-PasswordQuality"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

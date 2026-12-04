@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "33efc23c-6ea2-4503-8cfe-bdf82ce8f705",
+    "title": "Potential Persistence Via New AMSI Providers - Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_amsi_providers.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_amsi_providers.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor en la clave de registro AMSI Providers, que registra una DLL que cargan los procesos compatibles con AMSI. Si no lo hizo un producto de seguridad conocido, puede tratarse de persistencia o de un bypass de AMSI.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\SOFTWARE\\Microsoft\\AMSI\\Providers\\ o su equivalente en WOW6432Node. Se excluyen los registros conocidos de Avast, AVG y Avira, identificados por Image y por el GUID del proveedor.",
+      "why_it_matters": "Cada GUID de proveedor apunta a una DLL COM que AMSI carga en procesos como PowerShell y los hosts de scripts. Un proveedor malicioso ejecuta código en esos procesos cada vez que se inician, lo que le da persistencia. Además, puede ver o alterar el contenido que analiza AMSI y debilitar así la detección basada en scripts.",
+      "triage_steps": [
+        "Revise TargetObject para obtener el GUID del proveedor y consulte Image, el usuario y EventType para saber quién hizo la escritura y cómo.",
+        "Consulte HKLM\\SOFTWARE\\Classes\\CLSID\\{GUID}\\InprocServer32 para obtener la ruta de la DLL. Verifique firmante, hash, fecha de creación y ubicación, como carpetas temporales o con permisos de escritura del usuario.",
+        "Compare el GUID y la DLL con el inventario de productos de seguridad instalados y con los proveedores de equipos de referencia sanos.",
+        "Revise el árbol del proceso que hizo la escritura, como regsvr32, rundll32, reg.exe o PowerShell, junto con su proceso padre y el CommandLine.",
+        "En el mismo host, dentro de +/- 15 minutos, busque DLL nuevas, escrituras en claves CLSID y otras manipulaciones de AMSI o Defender.",
+        "Verifique si PowerShell u otros hosts de scripts cargaron la DLL y busque alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "Productos de seguridad legítimos, como un EDR o un antivirus, registran su proveedor AMSI al instalarse o actualizarse desde rutas que los filtros no cubren.",
+        "Avast, AVG o Avira instalados en rutas no predeterminadas o con otros GUID de proveedor.",
+        "Investigación de seguridad o pruebas de red team autorizadas sobre proveedores AMSI."
+      ],
+      "response_steps": [
+        "Si la DLL no está firmada o es desconocida, aísle el host y recolecte la DLL, las claves de registro y el árbol de procesos.",
+        "Una vez confirmada la intención maliciosa, elimine la clave del GUID y su registro CLSID, y borre la DLL después de conservar una copia forense.",
+        "Determine cómo obtuvo acceso el atacante, restablezca las credenciales comprometidas y busque el mismo GUID o hash en toda la flota.",
+        "Agregue a un filtro ajustado los productos aprobados que escriben esta clave, usando la ruta exacta de Image y el GUID."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque los productos de seguridad legítimos también registran proveedores AMSI, pero uno desconocido permite al atacante persistir y evadir la detección."
+    },
+    "en": {
+      "summary": "A process wrote a registry value under the AMSI Providers key, which registers a DLL that AMSI-aware processes load. Unless a known security product did it, this may be persistence or an AMSI bypass.",
+      "what_it_detects": "Registry set events where TargetObject contains \\SOFTWARE\\Microsoft\\AMSI\\Providers\\ or its WOW6432Node equivalent. Known Avast, AVG and Avira registrations, matched by Image and provider GUID, are excluded.",
+      "why_it_matters": "Each provider GUID points to a COM DLL that AMSI loads into processes such as PowerShell and script hosts. A malicious provider runs code in those processes every time they start, which gives persistence. It can also see or interfere with the content that AMSI scans, weakening script-based detection.",
+      "triage_steps": [
+        "Read TargetObject to get the provider GUID, and check Image, the user and EventType to see who wrote it and how.",
+        "Look up HKLM\\SOFTWARE\\Classes\\CLSID\\{GUID}\\InprocServer32 to find the DLL path. Check its signer, hash, creation time and location, such as user-writable or temp folders.",
+        "Compare the GUID and DLL with your inventory of installed security products and with the providers on known-good baseline hosts.",
+        "Review the writing process tree, such as regsvr32, rundll32, reg.exe or PowerShell, along with its parent and CommandLine.",
+        "On the same host within +/- 15 minutes, look for DLL drops, CLSID key writes and other AMSI or Defender tampering.",
+        "Check whether PowerShell or other script hosts loaded the DLL, and search for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "Legitimate security products, such as EDR or antivirus, register their AMSI provider during install or upgrade from paths not covered by the filters.",
+        "Avast, AVG or Avira installed in non-default paths or using different provider GUIDs.",
+        "Authorized security research or red team testing of AMSI providers."
+      ],
+      "response_steps": [
+        "If the DLL is unsigned or unknown, isolate the host and collect the DLL, the registry keys and the process tree.",
+        "Once malicious intent is confirmed, remove the provider GUID key and its CLSID registration, then delete the DLL after taking a forensic copy.",
+        "Find out how the attacker got access, reset any compromised credentials and hunt for the same GUID or hash across the fleet.",
+        "Add approved product writers to a tuned filter, using the exact Image path and GUID."
+      ],
+      "severity_rationale": "Medium fits because legitimate security products also register AMSI providers, but an unknown provider lets an attacker persist and evade detection."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "regsvr32 registers an unknown AMSI provider GUID that points to a DLL in a user-writable folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\regsvr32.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\AMSI\\Providers\\{7A3C1E2B-5D4F-4A6B-9C8D-1E2F3A4B5C6D}\\(Default)",
+          "Details": "FakeProvider"
+        }
+      },
+      {
+        "description": "PowerShell writes a provider under the WOW6432Node AMSI Providers key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\AMSI\\Providers\\{0B1C2D3E-4F50-4617-8293-A4B5C6D7E8F9}\\(Default)",
+          "Details": "(Empty)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Avast RegSvr.exe registers its known AMSI provider GUID, which the Avast filter excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\Avast Software\\Avast\\RegSvr.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\AMSI\\Providers\\{FB904E4E-D2C7-4C8D-8492-B620BB9896B1}\\(Default)",
+          "Details": "Avast AMSI Provider"
+        }
+      },
+      {
+        "description": "Write to an AMSI registry value that is outside the Providers subkey",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\AMSI\\FeatureBits",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "b1e0b3f5-b62e-41be-886a-daffde446ad4",
+    "title": "No Suitable Encryption Key Found For Generating Kerberos Ticket",
+    "level": "low",
+    "status": "test",
+    "author": "@SerkinValery",
+    "path": "windows/builtin/system/microsoft_windows_kerberos_key_distribution_center/win_system_kdcsvc_tgs_no_suitable_encryption_key_found.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/microsoft_windows_kerberos_key_distribution_center/win_system_kdcsvc_tgs_no_suitable_encryption_key_found.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El KDC de un controlador de dominio no pudo emitir un ticket de servicio (TGS) porque la cuenta destino no tenía una clave para ninguno de los tipos de cifrado solicitados (evento System 16 o 27).",
+      "what_it_detects": "Eventos del log System del proveedor Kerberos-Key-Distribution-Center con EventID 16 (sin intersección de claves en TGS) o 27 (tipo de cifrado no soportado en TGS) en controladores de dominio.",
+      "why_it_matters": "Suele deberse a una mala configuración de tipos de cifrado. También aparece durante Kerberoasting (T1558.003), cuando un atacante solicita tickets RC4 o DES para descifrarlos offline y la cuenta solo tiene claves AES.",
+      "triage_steps": [
+        "Lea el mensaje del evento: servidor o SPN destino, cuenta, etypes solicitados y etypes disponibles en la cuenta.",
+        "Verifique si solo se solicitaron etypes débiles (RC4 0x17, DES 0x1/0x3) y la cuenta solo ofrece AES. Ese patrón es típico de las herramientas de Kerberoasting.",
+        "En el mismo DC, revise los eventos Security 4769 en +/- 15 minutos para identificar la IP cliente y el usuario que pidió ese SPN.",
+        "Pivote sobre ese cliente y usuario: ¿hay muchas solicitudes 4769 a distintos SPN en poco tiempo o es un solicitante nuevo?",
+        "Revise en la cuenta destino msDS-SupportedEncryptionTypes y pwdLastSet, y si su contraseña es anterior a la adopción de AES.",
+        "Busque alertas previas para la misma cuenta, SPN o equipo cliente, y cambios recientes en políticas de cifrado o GPO."
+      ],
+      "false_positives": [
+        "Servicios o cuentas heredados configurados solo con DES o RC4 después de que una política los deshabilitara.",
+        "Cuentas cuya contraseña no se ha cambiado desde que se habilitó AES, por lo que no tienen claves AES.",
+        "Clientes no Windows o appliances con keytabs o krb5.conf desactualizados.",
+        "Despliegues de hardening de Kerberos que modifican los tipos de cifrado permitidos."
+      ],
+      "response_steps": [
+        "Si confirma una mala configuración, ajuste msDS-SupportedEncryptionTypes y los etypes del cliente. Restablezca la contraseña de la cuenta para generar claves AES, en coordinación con el responsable del servicio.",
+        "Si la actividad coincide con Kerberoasting, aísle el equipo solicitante tras validarlo con su responsable y revise las sesiones del usuario.",
+        "Rote las contraseñas de las cuentas de servicio afectadas con valores largos y aleatorios. Prefiera gMSA.",
+        "Documente el resultado y ajuste exclusiones para sistemas heredados verificados."
+      ],
+      "severity_rationale": "El nivel es bajo porque estos eventos suelen deberse a problemas de configuración, pero conviene revisarlos si se solicitan etypes débiles de forma masiva."
+    },
+    "en": {
+      "summary": "A domain controller's KDC could not issue a service ticket (TGS) because the target account had no key for any encryption type the client requested (System event 16 or 27).",
+      "what_it_detects": "System log events from the Kerberos-Key-Distribution-Center provider with EventID 16 (no key intersection for TGS) or 27 (unsupported encryption type requested for TGS) on domain controllers.",
+      "why_it_matters": "Most of these are encryption-type misconfigurations. The same error can also appear during Kerberoasting (T1558.003), when an attacker requests weak RC4 or DES service tickets to crack offline and the target account has only AES keys.",
+      "triage_steps": [
+        "Read the event message for the target server/SPN, the account, the requested etypes and the account's available etypes.",
+        "Check whether the requested etypes are only weak ones (RC4 0x17, DES 0x1/0x3) while the account offers only AES. That pattern fits Kerberoasting tools.",
+        "On the same DC, look at Security event 4769 within +/- 15 minutes to find the requesting client IP and user for this SPN.",
+        "Pivot on that client and user: are there many 4769 requests for different SPNs in a short window, or a first-time requester?",
+        "Review the target account's msDS-SupportedEncryptionTypes, pwdLastSet and whether its password predates the move to AES (no AES keys yet).",
+        "Search for earlier alerts for the same account, SPN or client host and for recent encryption policy or GPO changes."
+      ],
+      "false_positives": [
+        "Legacy services or accounts set for DES-only or RC4-only encryption after DES or RC4 was disabled by policy.",
+        "Accounts whose password has not been reset since AES support arrived, so they have no AES keys.",
+        "Non-Windows clients or appliances with outdated keytabs or krb5.conf etype settings.",
+        "Kerberos hardening rollouts that change allowed encryption types."
+      ],
+      "response_steps": [
+        "If you find a misconfiguration, align msDS-SupportedEncryptionTypes and the client etype settings. Reset the account password to generate AES keys, coordinating with the service owner.",
+        "If the activity fits Kerberoasting, isolate the requesting host after checking it with its owner and review the user's sessions.",
+        "Rotate passwords of targeted service accounts to long random values and prefer gMSA.",
+        "Document the outcome and tune exclusions for verified legacy systems."
+      ],
+      "severity_rationale": "The level is low because these events are usually configuration issues, but they deserve review when weak etypes are requested in bulk."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "KDC event 27: an RC4-only TGS request for an AES-only service account",
+        "event": {
+          "Channel": "System",
+          "Provider_Name": "Microsoft-Windows-Kerberos-Key-Distribution-Center",
+          "EventID": 27,
+          "Computer": "DC-01.andes.example.com",
+          "Level": 2,
+          "Message": "While processing a TGS request for the target server svc_sql, the account svc_sql did not have a suitable key for generating a Kerberos ticket (the missing key has an ID of 9). The requested etypes : 23. The accounts available etypes : 17 18."
+        }
+      },
+      {
+        "description": "KDC event 16 (legacy provider name): a DES-only account without a matching key",
+        "event": {
+          "Channel": "System",
+          "Provider_Name": "Kerberos-Key-Distribution-Center",
+          "EventID": 16,
+          "Computer": "DC-02.andes.example.com",
+          "Level": 2,
+          "Message": "While processing a TGS request for the target server http/app01.andes.example.com, the account ANDES\\svc_legacy did not have a suitable key for generating a Kerberos ticket (the missing key has an ID of 1). The requested etypes were 18 17 23. The accounts available etypes were 3 1."
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Another KDC event (ID 14, unsupported etype in AS request), not 16 or 27",
+        "event": {
+          "Channel": "System",
+          "Provider_Name": "Microsoft-Windows-Kerberos-Key-Distribution-Center",
+          "EventID": 14,
+          "Computer": "DC-01.andes.example.com",
+          "Level": 2,
+          "Message": "While processing an AS request for target service krbtgt, the account jperez did not have a suitable key for generating a Kerberos ticket."
+        }
+      },
+      {
+        "description": "EventID 27 from an unrelated provider",
+        "event": {
+          "Channel": "System",
+          "Provider_Name": "Microsoft-Windows-Kernel-Power",
+          "EventID": 27,
+          "Computer": "WS-0142.andes.example.com",
+          "Level": 4,
+          "Message": "The boot type was 0x0."
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

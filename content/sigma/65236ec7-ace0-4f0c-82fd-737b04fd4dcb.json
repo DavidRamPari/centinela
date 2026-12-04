@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "65236ec7-ace0-4f0c-82fd-737b04fd4dcb",
+    "title": "EVTX Created In Uncommon Location",
+    "level": "medium",
+    "status": "test",
+    "author": "D3F7A5105",
+    "path": "windows/file/file_event/file_event_win_create_evtx_non_common_locations.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_create_evtx_non_common_locations.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un archivo de registro de eventos .evtx fuera de C:\\Windows\\System32\\winevt\\Logs\\. Puede tratarse de la exportación, copia o redirección de los registros de eventos de Windows.",
+      "what_it_detects": "Eventos de creación de archivos (Sysmon Event ID 11) cuyo TargetFilename termina en .evtx. Se excluyen la carpeta predeterminada winevt\\Logs y las imágenes base de contenedores de Windows.",
+      "why_it_matters": "Un atacante puede redirigir los registros a otra ruta para debilitar el monitoreo, o exportarlos para buscar usuarios, hosts y comandos. Ambos casos son evasión de defensas (etiqueta T1685.001).",
+      "triage_steps": [
+        "Revise TargetFilename, Image y User para saber qué proceso escribió el archivo .evtx, en qué ruta y con qué cuenta.",
+        "Identifique el proceso creador y su padre. Busque comandos como 'wevtutil epl', 'wevtutil cl', Get-WinEvent de PowerShell o scripts que copien archivos .evtx.",
+        "Verifique si cambió HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\<log>\\File y ahora apunta a la nueva ruta.",
+        "En el mismo host, en +/- 15 minutos, busque borrado de registros (Security 1102, System 104), compresión del archivo o transferencias salientes.",
+        "Si el archivo es C:\\Windows\\Temp\\<log>_<uuid>.evtx y lo escribió svchost.exe, compárelo con el bug conocido de svchost.",
+        "Revise alertas previas del mismo usuario y host. Confirme si la cuenta suele hacer administración o respaldos."
+      ],
+      "false_positives": [
+        "Un administrador exporta registros para diagnóstico o para enviarlos a soporte.",
+        "Un software de respaldo o de recolección de logs guarda copias .evtx en su propia carpeta.",
+        "Un bug conocido de svchost genera archivos <log_name>_<uuid>.evtx en C:\\Windows\\Temp."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme la actividad con el usuario o con los registros de cambios.",
+        "Si no hay justificación, preserve el archivo .evtx y su hash, y verifique si salió del host.",
+        "Si se redirigió la ruta de registro, restaure el valor File predeterminado de EventLog y confirme que el registro funciona.",
+        "Si se confirma actividad maliciosa, aísle el endpoint, restablezca las credenciales de la cuenta y evalúe el movimiento lateral."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque exportar o redirigir registros puede ocultar un ataque o filtrar datos, pero también lo causan administradores, herramientas de respaldo y el bug de svchost."
+    },
+    "en": {
+      "summary": "A process created a .evtx event log file outside C:\\Windows\\System32\\winevt\\Logs\\. Someone may have exported, copied or redirected Windows event logs.",
+      "what_it_detects": "File creation events (Sysmon Event ID 11) where TargetFilename ends in .evtx. Files in the default winevt\\Logs folder and in Windows container base images are excluded.",
+      "why_it_matters": "Attackers can redirect event logs to another path to weaken monitoring, or export logs to collect usernames, hostnames and commands. Both are defense impairment (tagged T1685.001).",
+      "triage_steps": [
+        "Review TargetFilename, Image and User. Find out which process wrote the .evtx file, where it wrote it and which account ran it.",
+        "Find the creating process and its parent. Look for command lines such as 'wevtutil epl', 'wevtutil cl', PowerShell Get-WinEvent or scripts that copy .evtx files.",
+        "Check whether HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\<log>\\File was changed so that it points to the new path.",
+        "Search the same host within +/- 15 minutes for log clearing (Security 1102, System 104), archiving tools or outbound transfers of the file.",
+        "If the file is C:\\Windows\\Temp\\<log>_<uuid>.evtx and svchost.exe wrote it, compare it with the known svchost bug.",
+        "Check earlier alerts for the same user and host, and whether the account normally does administration or backups."
+      ],
+      "false_positives": [
+        "An administrator exports logs for troubleshooting or to send to support.",
+        "Backup or log collection software writes .evtx copies to its own folder.",
+        "A known svchost bug drops <log_name>_<uuid>.evtx files in C:\\Windows\\Temp."
+      ],
+      "response_steps": [
+        "Confirm the activity with the user or change records before you act.",
+        "If you find no legitimate reason, preserve the .evtx file and its hash, then check whether it was moved off the host.",
+        "If the logging path was redirected, restore the default EventLog File value and confirm that logging works.",
+        "If you confirm malicious activity, isolate the endpoint, reset the account credentials and scope lateral movement."
+      ],
+      "severity_rationale": "Medium fits because exporting or redirecting logs can hide an attack or leak data, but administrators, backup tools and the svchost bug also cause it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wevtutil exports the Security log to a public user folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\wevtutil.exe",
+          "ProcessId": 4120,
+          "TargetFilename": "C:\\Users\\Public\\Documents\\sec_export.evtx",
+          "CreationUtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "PowerShell writes a copied .evtx file to C:\\PerfLogs",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "User": "ANDES\\svc_tmp",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6632,
+          "TargetFilename": "C:\\PerfLogs\\Microsoft-Windows-Sysmon%4Operational.evtx",
+          "CreationUtcTime": "2024-10-25 14:05:40.102"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The Event Log service writes to the default winevt\\Logs folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ProcessId": 1388,
+          "TargetFilename": "C:\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Sysmon%4Operational.evtx",
+          "CreationUtcTime": "2024-10-25 09:00:01.000"
+        }
+      },
+      {
+        "description": "Windows container base image layer includes default event log files",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-HV-01.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ProcessId": 2204,
+          "TargetFilename": "C:\\ProgramData\\Microsoft\\Windows\\Containers\\BaseImages\\3f2a9c1e-0b7d-4e55-9a10-6c2d8e4f1a77\\BaseLayer\\Files\\Windows\\System32\\winevt\\Logs\\Application.evtx",
+          "CreationUtcTime": "2024-10-25 10:12:33.540"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

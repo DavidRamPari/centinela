@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "92fa78e7-4d39-45f1-91a3-8b23f3f1088d",
+    "title": "Potential Startup Shortcut Persistence Via PowerShell.EXE",
+    "level": "high",
+    "status": "test",
+    "author": "Christopher Peacock '@securepeacock', SCYTHE",
+    "path": "windows/file/file_event/file_event_win_powershell_startup_shortcuts.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_powershell_startup_shortcuts.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "PowerShell (powershell.exe o pwsh.exe) creó un acceso directo .lnk en una carpeta de Inicio. Lo que ese acceso directo apunte se ejecutará en el próximo inicio de sesión del usuario.",
+      "what_it_detects": "Eventos de creación de archivos donde Image termina en \\powershell.exe o \\pwsh.exe y TargetFilename es un .lnk dentro de \\Start Menu\\Programs\\Startup\\, ya sea del usuario o de todos los usuarios (ProgramData).",
+      "why_it_matters": "Los accesos directos en la carpeta de Inicio son un mecanismo de persistencia sencillo (ATT&CK T1547.001, ejecución automática al arranque o al inicio de sesión). Los atacantes suelen usar PowerShell para dejar un .lnk que ejecuta un script o loader en cada inicio de sesión. Red Canary observó este comportamiento con Yellow Cockatoo.",
+      "triage_steps": [
+        "Registre el host, el usuario, TargetFilename y la hora. Determine si la ruta es del usuario (AppData\\Roaming) o de todos los usuarios (ProgramData); esta última requiere privilegios de administrador.",
+        "Obtenga el .lnk y analícelo con LECmd o con WScript.Shell para conocer la ruta de destino, los argumentos, el directorio de trabajo y el icono.",
+        "Ubique el evento de creación del proceso PowerShell (ProcessId/ProcessGuid) y revise su CommandLine en busca de WScript.Shell CreateShortcut, comandos codificados, descargas o ventanas ocultas.",
+        "Revise el árbol de procesos: el ParentImage (Office, navegador, wscript, mshta, instalador) y los demás procesos hijos de ese PowerShell.",
+        "Calcule el hash del archivo de destino y verifique su reputación. Considere sospechosos los destinos en AppData, Temp o ProgramData y los intérpretes como cmd, wscript o rundll32.",
+        "Revise el mismo host en un rango de +/- 15 minutos: escrituras de archivos, conexiones de red, DLL nuevas, claves Run y tareas programadas.",
+        "Busque alertas previas del mismo usuario y host, y el mismo nombre de acceso directo o destino en otros endpoints."
+      ],
+      "false_positives": [
+        "Instaladores de software aprobado o scripts de despliegue que crean accesos directos de Inicio con PowerShell.",
+        "Scripts administrativos o de inicio de sesión (por ejemplo, de Intune o GPO) que agregan herramientas autorizadas a la carpeta de Inicio.",
+        "Usuarios o personal de TI que crean accesos directos manualmente con PowerShell. Confírmelo con el responsable y verifique que el destino sea un binario conocido y firmado."
+      ],
+      "response_steps": [
+        "Verifique el destino del acceso directo y la línea de comandos que lo creó, y confirme con el usuario o con TI si el cambio fue autorizado.",
+        "Si es malicioso, aísle el endpoint y preserve el .lnk, el payload de destino y los logs de PowerShell (4104 de script block) antes de eliminar nada.",
+        "Elimine el acceso directo y el payload, y busque otras formas de persistencia: claves Run, tareas programadas y servicios.",
+        "Restablezca las credenciales del usuario si el payload pudo robarlas, y busque los mismos IOC en toda la flota.",
+        "Si se trata de software legítimo verificado, agréguelo a una lista de exclusión por su ruta exacta y su línea de comandos para reducir el ruido."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un PowerShell que escribe un acceso directo de Inicio establece directamente persistencia al iniciar sesión, y esto es poco común en la actividad normal."
+    },
+    "en": {
+      "summary": "PowerShell (powershell.exe or pwsh.exe) created a .lnk shortcut in a Startup folder. Whatever the shortcut points to will run at the next user logon.",
+      "what_it_detects": "File creation events where Image ends with \\powershell.exe or \\pwsh.exe and TargetFilename is a .lnk file under \\Start Menu\\Programs\\Startup\\, whether per-user or all-users (ProgramData).",
+      "why_it_matters": "Startup folder shortcuts are a simple persistence method (ATT&CK T1547.001, Boot or Logon Autostart Execution). Attackers often use PowerShell to drop a .lnk that runs a script or loader at every logon. Red Canary saw this behavior with Yellow Cockatoo.",
+      "triage_steps": [
+        "Record the host, user, TargetFilename and timestamp. Check whether the path is per-user (AppData\\Roaming) or all-users (ProgramData), because the all-users folder needs admin rights.",
+        "Collect the .lnk and parse it with LECmd or the WScript.Shell COM object. Get the target path, arguments, working directory and icon.",
+        "Find the PowerShell process creation event (ProcessId/ProcessGuid) and review its CommandLine for WScript.Shell CreateShortcut, encoded commands, downloads or hidden windows.",
+        "Walk the process tree. Look at the ParentImage, such as Office, a browser, wscript, mshta or an installer, and note any other children of that PowerShell process.",
+        "Hash the shortcut's target file and check its reputation. Treat targets in AppData, Temp or ProgramData, and script hosts like cmd, wscript or rundll32, as suspicious.",
+        "Review the same host for +/- 15 minutes: file writes, network connections, new DLLs, registry Run keys and scheduled tasks.",
+        "Look for earlier alerts for this user and host, and search for the same shortcut name or target on other endpoints."
+      ],
+      "false_positives": [
+        "Approved software installers or deployment scripts that use PowerShell to create Startup shortcuts.",
+        "Admin or login scripts (for example from Intune or GPO) that place approved tools in the Startup folder.",
+        "Users or IT staff creating shortcuts by hand with PowerShell. Confirm with the owner and make sure the target is a known signed binary."
+      ],
+      "response_steps": [
+        "Verify the shortcut target and the creating command line, then confirm with the user or IT whether the change was approved.",
+        "If it is malicious, isolate the endpoint and preserve the .lnk, its target payload and the PowerShell logs (4104 script block) before removing anything.",
+        "Remove the shortcut and the payload, then check for other persistence: Run keys, scheduled tasks and services.",
+        "Reset the user's credentials if the payload could have stolen them, and hunt for the same IOCs across the fleet.",
+        "Allowlist approved software that is verified as safe by its exact path and command line, to reduce future noise."
+      ],
+      "severity_rationale": "High fits because PowerShell writing a Startup shortcut directly sets up logon persistence and is uncommon in normal user activity."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "powershell.exe writes a .lnk into the user's Startup folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\OneDriveSync.lnk",
+          "CreationUtcTime": "2024-05-14 09:12:44.210"
+        }
+      },
+      {
+        "description": "pwsh.exe writes a .lnk into the all-users Startup folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "Image": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+          "ProcessId": 4388,
+          "TargetFilename": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\updater.lnk",
+          "CreationUtcTime": "2024-05-14 10:03:01.552"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "explorer.exe creates a Startup shortcut (Image is not PowerShell)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 3012,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Notepad.lnk",
+          "CreationUtcTime": "2024-05-14 11:20:10.004"
+        }
+      },
+      {
+        "description": "PowerShell writes a .lnk to the Desktop, not the Startup folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6544,
+          "TargetFilename": "C:\\Users\\jperez\\Desktop\\Reports.lnk",
+          "CreationUtcTime": "2024-05-14 11:25:33.871"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

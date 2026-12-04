@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "4720b7df-40c3-48fd-bbdf-fd4b3c464f0d",
+    "title": "Scheduled TaskCache Change by Uncommon Program",
+    "level": "high",
+    "status": "test",
+    "author": "Syed Hasan (@syedhasan009)",
+    "path": "windows/registry/registry_set/registry_set_taskcache_entry.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_taskcache_entry.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1053",
+      "T1053.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto al servicio Programador de tareas (svchost.exe) o a un actualizador conocido escribió un valor bajo la clave de registro TaskCache. Puede indicar la creación o manipulación de una tarea programada editando el registro directamente.",
+      "what_it_detects": "Eventos de registro donde TargetObject contiene SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\ y Details no está vacío. Se excluyen svchost.exe, services.exe, TiWorker, MoUsoCoreWorker, msiexec, ngen, Office, Edge, OneDrive y Dropbox.",
+      "why_it_matters": "Las tareas programadas (ATT&CK T1053.005) otorgan persistencia, ejecución y a menudo privilegios SYSTEM. Escribir directamente en Tree o Tasks de TaskCache permite crear u ocultar tareas sin los eventos habituales del Programador.",
+      "triage_steps": [
+        "Revise Image, TargetObject y Details: identifique el nombre de la tarea bajo Tree\\ o el GUID bajo Tasks\\ y el valor escrito (Actions, Path, SD, Index, Id).",
+        "Verifique ruta, firma y hash de Image; binarios en carpetas de usuario, Temp o ProgramData, reg.exe o powershell.exe son especialmente sospechosos.",
+        "Analice el proceso padre y la línea de comandos de Image en el mismo host en +/- 15 minutos.",
+        "Ubique la tarea con schtasks /query /v o en C:\\Windows\\System32\\Tasks y decodifique el valor Actions para ver el comando ejecutado.",
+        "Busque un valor SD eliminado o un XML de tarea inexistente, señales de una tarea oculta.",
+        "Pivote por el mismo usuario y host: alertas previas, servicios nuevos, claves Run o conexiones de red del payload."
+      ],
+      "false_positives": [
+        "Instaladores o actualizadores de terceros que registran tareas con su propio binario en lugar de la API del Programador.",
+        "Agentes de gestión de endpoints, respaldo o despliegue que escriben claves de tareas directamente.",
+        "Administradores que restauran o migran tareas importando .reg con reg.exe."
+      ],
+      "response_steps": [
+        "Confirme con el responsable si la tarea y el programa son esperados; si lo son, cree una exclusión acotada por Image y TargetObject.",
+        "Si es malicioso, aísle el endpoint y preserve las claves TaskCache, el XML de la tarea y el binario del payload.",
+        "Deshabilite y luego elimine la tarea maliciosa y su payload tras preservar la evidencia.",
+        "Busque el mismo nombre de tarea, GUID o hash en toda la flota y restablezca credenciales afectadas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque las escrituras directas en TaskCache por programas inesperados son raras y se asocian a persistencia sigilosa y escalamiento de privilegios."
+    },
+    "en": {
+      "summary": "A process other than the Task Scheduler service (svchost.exe) or a known updater wrote a value under the TaskCache registry key. This can mean someone created or tampered with a scheduled task by editing the registry directly.",
+      "what_it_detects": "Registry set events where TargetObject contains SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\ and Details is not empty. Writes by svchost.exe, services.exe, TiWorker, MoUsoCoreWorker, msiexec, ngen, Office, Edge, OneDrive and Dropbox updaters are excluded.",
+      "why_it_matters": "Scheduled tasks (ATT&CK T1053.005) give persistence, execution and often SYSTEM privileges. Writing TaskCache Tree or Tasks keys directly can create or hide tasks without the usual Task Scheduler events.",
+      "triage_steps": [
+        "Read Image, TargetObject and Details: note the task name under Tree\\ or the GUID under Tasks\\, and which value was written (Actions, Path, SD, Index, Id).",
+        "Check the Image path, signer and hash; binaries in user, Temp or ProgramData folders, reg.exe or powershell.exe are especially suspicious.",
+        "Review the parent process and command line of Image on the same host within +/- 15 minutes.",
+        "Resolve the task: run schtasks /query /v or inspect C:\\Windows\\System32\\Tasks and the Actions value to find the executed command.",
+        "Look for a missing or deleted SD value or a missing task XML file, which indicates a hidden task.",
+        "Pivot on the same user and host for earlier alerts, new services, Run keys, or network connections from the task payload."
+      ],
+      "false_positives": [
+        "Third-party software installers or updaters that register tasks with their own binary instead of the Task Scheduler API.",
+        "Endpoint management, backup or deployment agents that write task registry keys directly.",
+        "Administrators restoring or migrating tasks via reg.exe import."
+      ],
+      "response_steps": [
+        "Confirm with the owner whether the task and writing program are expected; if so, add a narrow Image plus TargetObject exclusion.",
+        "If malicious, isolate the endpoint and capture the TaskCache keys, task XML and payload binary.",
+        "Disable then remove the malicious task and its payload after preserving evidence.",
+        "Hunt for the same task name, GUID or hash across the fleet and reset affected credentials."
+      ],
+      "severity_rationale": "High fits because direct TaskCache writes by unexpected programs are rare and strongly associated with stealthy persistence and privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in ProgramData writes the Actions value of a new task GUID under TaskCache\\Tasks.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\ProgramData\\SyncHelper\\synchelper.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tasks\\{3F2A9C41-7B6E-4D2A-9E11-5C0D8A7B2F93}\\Actions",
+          "Details": "Binary Data"
+        }
+      },
+      {
+        "description": "reg.exe sets the Index value of a task under TaskCache\\Tree, a pattern used to hide tasks.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\WinUpdateCheck\\Index",
+          "Details": "DWORD (0x00000000)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Task Scheduler service (svchost.exe) registering a task normally; excluded by filter_main_svchost.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\WinUpdateCheck\\Index",
+          "Details": "DWORD (0x00000003)"
+        }
+      },
+      {
+        "description": "Microsoft Edge updater writing its own task; excluded by filter_optional_edge.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files (x86)\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\MicrosoftEdgeUpdateTaskMachineUA\\Id",
+          "Details": "{8C1D2E3F-4A5B-6C7D-8E9F-0A1B2C3D4E5F}"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

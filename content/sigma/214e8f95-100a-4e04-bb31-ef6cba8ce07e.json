@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "214e8f95-100a-4e04-bb31-ef6cba8ce07e",
+    "title": "DCERPC SMB Spoolss Named Pipe",
+    "level": "medium",
+    "status": "test",
+    "author": "OTR (Open Threat Research)",
+    "path": "windows/builtin/security/win_security_dce_rpc_smb_spoolss_named_pipe.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_dce_rpc_smb_spoolss_named_pipe.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un cliente se conectó al named pipe spoolss por SMB en este host. Puede ser impresión normal o un abuso del servicio Print Spooler para forzar que el equipo se autentique por NTLM ante un atacante.",
+      "what_it_detects": "El evento de seguridad 5145 (acceso detallado a recursos compartidos) con ShareName igual a \\\\*\\IPC$ y RelativeTargetName igual a spoolss, es decir, un cliente remoto abrió el pipe RPC del Print Spooler.",
+      "why_it_matters": "Herramientas como SpoolSample ('printer bug') invocan MS-RPRN por este pipe para forzar que un host, a menudo un controlador de dominio, se autentique ante un sistema del atacante. Esa autenticación puede retransmitirse (relay) o abusarse mediante delegación sin restricciones. Se asocia a ATT&CK T1021.002, recursos compartidos SMB/Windows Admin Shares.",
+      "triage_steps": [
+        "Identifique el host destino (Computer) y su rol: controlador de dominio, servidor o estación. Un DC que no es servidor de impresión es prioritario.",
+        "Revise IpAddress de origen y SubjectUserName/SubjectDomainName: ¿es un cliente de impresión conocido, un servidor de impresión o una estación inusual?",
+        "Busque eventos 5145 spoolss repetidos desde la misma IpAddress contra varios hosts en poco tiempo, indicio de coerción automatizada.",
+        "En +/- 15 minutos en el destino, busque autenticaciones salientes SMB/HTTP (4624/4648, logs de firewall) hacia la IP de origen u otros hosts inesperados.",
+        "Verifique si el host de origen tiene delegación sin restricciones o ejecuta herramientas de relay; revise datos de procesos del EDR.",
+        "En el host de origen, busque procesos sospechosos (Python, ejecutables desconocidos, PowerShell) en el momento de la conexión.",
+        "Revise alertas previas del mismo usuario, IP de origen y host destino."
+      ],
+      "false_positives": [
+        "Controladores de dominio que también funcionan como servidores de impresión, como indica la regla.",
+        "Servidores y clientes de impresión que enumeran impresoras, instalan drivers o consultan estado.",
+        "Herramientas de gestión o inventario que consultan impresoras remotas por RPC."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el host y el usuario de origen tienen una necesidad legítima de impresión.",
+        "Si se sospecha coerción, aísle el host de origen y deshabilite o restablezca la cuenta utilizada.",
+        "Deshabilite el servicio Print Spooler en controladores de dominio y servidores que no lo necesiten, tras validar el impacto.",
+        "Revise cuentas y equipos con delegación sin restricciones; restablezca credenciales o claves Kerberos posiblemente expuestas.",
+        "Busque el mismo patrón en todo el entorno y documente los servidores de impresión legítimos como exclusión."
+      ],
+      "severity_rationale": "Medium es adecuado porque el acceso a spoolss suele ser legítimo, pero contra controladores de dominio puede permitir relay de credenciales y compromiso del dominio."
+    },
+    "en": {
+      "summary": "A client connected to the spoolss named pipe over SMB on this host. This may be normal printing, or someone abusing the Print Spooler to make this machine authenticate to an attacker via NTLM.",
+      "what_it_detects": "Security event 5145 (detailed file share access) where ShareName is \\\\*\\IPC$ and RelativeTargetName is spoolss, meaning a remote client opened the Print Spooler RPC pipe.",
+      "why_it_matters": "Tools such as SpoolSample (the 'printer bug') call MS-RPRN over this pipe to coerce a host, often a Domain Controller, into authenticating to an attacker-controlled system. The captured authentication can be relayed or abused through unconstrained delegation. Mapped to ATT&CK T1021.002, SMB/Windows Admin Shares.",
+      "triage_steps": [
+        "Identify the target host (Computer) and its role: Domain Controller, server or workstation. A DC that is not a print server deserves priority.",
+        "Check the source IpAddress and SubjectUserName/SubjectDomainName: is it a known print client, a print server or an unusual workstation?",
+        "Look for repeated 5145 spoolss events from the same IpAddress against several hosts in a short time, a sign of scripted coercion.",
+        "Within +/- 15 minutes on the target, look for outbound SMB/HTTP authentication (4624/4648, firewall logs) to the source IP or other unexpected hosts.",
+        "Check whether the source host has unconstrained delegation or is running relay tooling; review EDR process data on that host.",
+        "On the source host, look for suspicious processes such as Python, unknown executables or PowerShell running at the time of the connection.",
+        "Review earlier alerts for the same user, source IP and target host."
+      ],
+      "false_positives": [
+        "Domain Controllers that also act as print servers, as the rule notes.",
+        "Print servers and clients doing normal printer enumeration, driver installation or status checks.",
+        "Management or inventory tools that query remote printers through RPC."
+      ],
+      "response_steps": [
+        "Verify with the system owner whether the source host and user have a legitimate printing need.",
+        "If coercion is suspected, isolate the source host and disable or reset the account used.",
+        "Disable the Print Spooler service on Domain Controllers and servers that do not need it, after confirming the impact.",
+        "Review accounts and computers with unconstrained delegation; reset credentials or Kerberos keys that may be exposed.",
+        "Hunt for the same pattern across the environment and add confirmed print servers to a documented exclusion list."
+      ],
+      "severity_rationale": "Medium fits because spoolss access is often legitimate, but against Domain Controllers it can enable credential relay and domain compromise."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Remote workstation opens the spoolss pipe on a Domain Controller via IPC$ (possible printer bug coercion).",
+        "event": {
+          "EventID": 5145,
+          "Computer": "DC-01.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "spoolss",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50122",
+          "AccessMask": "0x3",
+          "ObjectType": "File"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal IPC$ access to the srvsvc pipe for share enumeration; RelativeTargetName is not spoolss.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "DC-01.andes.example.com",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "srvsvc",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50130",
+          "AccessMask": "0x3",
+          "ObjectType": "File"
+        }
+      },
+      {
+        "description": "Access to a file share (SYSVOL), not the IPC$ named pipe share.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "DC-01.andes.example.com",
+          "ShareName": "\\\\*\\SYSVOL",
+          "ShareLocalPath": "\\??\\C:\\Windows\\SYSVOL\\sysvol",
+          "RelativeTargetName": "andes.example.com\\Policies",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.20",
+          "IpPort": "49811",
+          "AccessMask": "0x120089",
+          "ObjectType": "File"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "843544a7-56e0-4dcc-a44f-5cc266dd97d6",
+    "title": "Meterpreter or Cobalt Strike Getsystem Service Installation - System",
+    "level": "high",
+    "status": "test",
+    "author": "Teymur Kheirkhabarov, Ecco, Florian Roth (Nextron Systems)",
+    "path": "windows/builtin/system/service_control_manager/win_system_meterpreter_or_cobaltstrike_getsystem_service_installation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_meterpreter_or_cobaltstrike_getsystem_service_installation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1134.001",
+      "T1134.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows (EventID 7045) cuyo ImagePath coincide con los patrones de getsystem de Meterpreter o Cobalt Strike. Indica una probable escalada a SYSTEM mediante suplantación de token desde una sesión ya comprometida.",
+      "what_it_detects": "Eventos 7045 del Service Control Manager cuyo ImagePath contiene: cmd o %COMSPEC% con /c echo hacia \\pipe\\ (named pipe); rundll32 con '.dll,a' y '/p:'; o una ruta que inicia con \\\\127.0.0.1\\ADMIN$\\.",
+      "why_it_matters": "getsystem crea un servicio temporal que se conecta a un named pipe controlado por el atacante; este suplanta el token SYSTEM del cliente (T1134.001/T1134.002). El atacante ya tiene ejecución de código en el host y ahora controla todo el equipo.",
+      "triage_steps": [
+        "Revise ImagePath, ServiceName y AccountName del evento 7045; nombres aleatorios y echo hacia \\\\.\\pipe\\ son característicos de getsystem.",
+        "Identifique la cuenta y el proceso que crearon el servicio: busque en Security 4697 y en el EDR la creación del servicio en +/- 15 minutos.",
+        "Encuentre el proceso que creó el named pipe (Sysmon 17/18) y su proceso padre; suele ser un beacon o un proceso inyectado.",
+        "Para la variante rundll32, ubique la DLL indicada en ImagePath, obtenga el hash y verifique dónde se escribió y cuándo.",
+        "Revise la actividad posterior del host como SYSTEM: volcado de LSASS, nuevas cuentas, movimiento lateral y conexiones de red salientes.",
+        "Busque eventos 7045 similares y alertas previas para el mismo host y usuario en todo el entorno."
+      ],
+      "false_positives": [
+        "Poco probables según la regla; podrían deberse a ejercicios autorizados de red team o pruebas de penetración con Meterpreter o Cobalt Strike.",
+        "Herramientas administrativas propias que lancen servicios mediante cmd /c echo hacia un pipe; confirme con el responsable y documente la excepción."
+      ],
+      "response_steps": [
+        "Confirme con el equipo de red team que no exista un ejercicio autorizado; si no existe, escale como incidente de alta prioridad.",
+        "Aísle el endpoint desde el EDR conservando la memoria y los registros para el análisis forense.",
+        "Identifique y detenga el implante (beacon/Meterpreter), elimine el servicio y los artefactos solo tras recolectar evidencia.",
+        "Restablezca las credenciales de las cuentas usadas en el host, considerando que se comprometieron credenciales en memoria.",
+        "Busque los IoC (hash, pipe, servidor C2) en otros equipos y restaure el host desde una imagen confiable si es necesario."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos patrones casi solo aparecen con frameworks ofensivos e implican un compromiso activo con privilegios de SYSTEM."
+    },
+    "en": {
+      "summary": "A Windows service was installed (EventID 7045) with an ImagePath matching Meterpreter or Cobalt Strike getsystem patterns. This likely means an attacker with an existing session escalated to SYSTEM via token impersonation.",
+      "what_it_detects": "Service Control Manager 7045 events whose ImagePath contains cmd or %COMSPEC% with /c echo into a \\pipe\\ named pipe, rundll32 with '.dll,a' and '/p:', or a path starting with \\\\127.0.0.1\\ADMIN$\\.",
+      "why_it_matters": "getsystem creates a short-lived service that connects to an attacker-controlled named pipe, letting the attacker impersonate its SYSTEM token (T1134.001/T1134.002). The attacker already runs code on the host and now fully controls it.",
+      "triage_steps": [
+        "Review ImagePath, ServiceName and AccountName in the 7045 event; random names and echo into \\\\.\\pipe\\ are typical of getsystem.",
+        "Find the account and process that created the service: check Security 4697 and EDR service-creation telemetry within +/- 15 minutes.",
+        "Identify the process that created the named pipe (Sysmon 17/18) and its parent; it is often a beacon or injected process.",
+        "For the rundll32 variant, locate the DLL in ImagePath, hash it and check when and by whom it was written.",
+        "Review follow-on SYSTEM activity: LSASS access, new accounts, lateral movement and outbound network connections.",
+        "Hunt for similar 7045 events and earlier alerts for the same host and user across the environment."
+      ],
+      "false_positives": [
+        "Unlikely per the rule; authorized red team or penetration tests using Meterpreter or Cobalt Strike.",
+        "In-house admin tooling that launches services via cmd /c echo into a pipe; confirm with the owner and document an exception."
+      ],
+      "response_steps": [
+        "Confirm with the red team that no authorized exercise is running; if not, escalate as a high-priority incident.",
+        "Isolate the endpoint via EDR while preserving memory and logs for forensics.",
+        "Identify and stop the implant, then remove the service and artifacts only after evidence is collected.",
+        "Reset credentials for accounts used on the host, assuming in-memory credentials were exposed.",
+        "Sweep other hosts for the IoCs (hash, pipe, C2 server) and reimage the host from a trusted image if needed."
+      ],
+      "severity_rationale": "High fits because these patterns are almost exclusive to offensive frameworks and indicate active compromise with SYSTEM privileges."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Meterpreter/Cobalt Strike getsystem technique 1: cmd.exe echoes into a named pipe",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "5e120a",
+          "ImagePath": "cmd.exe /c echo 559891bb017 > \\\\.\\pipe\\5e120a",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Meterpreter getsystem technique 2: rundll32 loading a temp DLL with /p:",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "tmexsn",
+          "ImagePath": "rundll32.exe C:\\Users\\jperez\\AppData\\Local\\Temp\\tmexsn.dll,a /p:tmexsn",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate agent service installation with a normal executable path",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleBackupAgent",
+          "ImagePath": "\"C:\\Program Files\\Example\\BackupAgent\\agent.exe\" --service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service using cmd /c echo to a log file, not a named pipe",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "SRV-APP-03.andes.example.com",
+          "ServiceName": "InitMarker",
+          "ImagePath": "cmd.exe /c echo started > C:\\ProgramData\\Example\\init.log",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

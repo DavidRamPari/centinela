@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "e6fe26ee-d063-4f5b-b007-39e90aaf50e3",
+    "title": "Potential Persistence Via AutodialDLL",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_autodial_dll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_autodial_dll.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió el valor AutodialDLL en la clave de registro WinSock2\\Parameters. Como ws2_32 carga la DLL indicada ahí, el cambio puede dar a un atacante ejecución persistente en procesos que usan la red.",
+      "what_it_detects": "Eventos de escritura en el registro en los que TargetObject contiene \\Services\\WinSock2\\Parameters\\AutodialDLL. Coincide con cualquier escritura de ese valor, así que revise en el campo Details la ruta de la DLL.",
+      "why_it_matters": "Por defecto, AutodialDLL apunta a C:\\Windows\\System32\\rasadhlp.dll. Si se reemplaza por una DLL propia, la biblioteca Winsock (ws2_32) carga código del atacante en procesos que usan la red. Es un método de persistencia basado en el registro, discreto y que sobrevive a reinicios.",
+      "triage_steps": [
+        "Revise Details: ¿el valor es C:\\Windows\\System32\\rasadhlp.dll (predeterminado) u otra ruta? Cualquier otra ruta, o una carpeta con permisos de escritura del usuario, es muy sospechosa.",
+        "Identifique el Image y el User que hicieron el cambio. Son sospechosos reg.exe, powershell.exe, scripts o binarios sin firma. Lo son menos los procesos de mantenimiento como TrustedInstaller.",
+        "Si se configuró una DLL distinta, obténgala y revise hash, firma, fecha de compilación, evento de creación del archivo y reputación.",
+        "Revise el árbol de procesos padre y la línea de comandos del proceso que escribió el valor, en el mismo host, +/- 15 minutos.",
+        "Busque eventos de carga de la nueva DLL en otros procesos y conexiones salientes desde esos procesos.",
+        "Revise alertas previas del mismo host y usuario, y busque en toda la flota el mismo valor de Details o el mismo hash de la DLL."
+      ],
+      "false_positives": [
+        "La regla indica que los falsos positivos son poco probables.",
+        "Actualizaciones, reparaciones o upgrades in-place de Windows que reescriben el valor predeterminado rasadhlp.dll.",
+        "Software de acceso remoto, VPN o marcado telefónico que configura el autodial de forma legítima. Verifique el proveedor y la firma."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme si el valor difiere del predeterminado y si la DLL es maliciosa.",
+        "Si es maliciosa, aísle el endpoint y preserve la DLL, el hive del registro y la memoria para su análisis.",
+        "Restaure AutodialDLL a C:\\Windows\\System32\\rasadhlp.dll, elimine la DLL maliciosa y reinicie para descargarla de los procesos.",
+        "Investigue cómo obtuvo el atacante privilegios de administrador, restablezca las credenciales afectadas y busque la misma DLL o valor en otros hosts."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los cambios legítimos de este valor son raros, y una DLL no predeterminada da ejecución persistente de código dentro de muchos procesos."
+    },
+    "en": {
+      "summary": "A process wrote the AutodialDLL value under the WinSock2 Parameters registry key. Because ws2_32 loads the DLL named there, this change can give an attacker persistent code execution in network-using processes.",
+      "what_it_detects": "Registry set events where TargetObject contains \\Services\\WinSock2\\Parameters\\AutodialDLL. Any write to this value matches, so check the Details field for the DLL path.",
+      "why_it_matters": "By default, AutodialDLL points to C:\\Windows\\System32\\rasadhlp.dll. Replacing it with a custom DLL makes the Winsock library (ws2_32) load attacker code in processes that use networking. This is a quiet registry-based persistence method that also survives reboots.",
+      "triage_steps": [
+        "Read Details: is the value C:\\Windows\\System32\\rasadhlp.dll (default) or another path? Any other path, or a user-writable folder, is highly suspicious.",
+        "Identify Image and User that made the change. Writes from reg.exe, powershell.exe, scripts or unsigned binaries are suspicious. Writes from servicing processes such as TrustedInstaller are less so.",
+        "If a custom DLL is set, collect it: hash, signature, compile time, file creation event, and check its reputation.",
+        "Review the parent process tree and command line of the writing process on the same host within +/- 15 minutes.",
+        "Search for image load events of the new DLL into other processes and for outbound connections from those processes.",
+        "Check earlier alerts for the same host and user, and search the fleet for the same Details value or DLL hash."
+      ],
+      "false_positives": [
+        "The rule lists false positives as unlikely.",
+        "Windows updates, repairs or in-place upgrades that rewrite the default rasadhlp.dll value.",
+        "Remote access, VPN or dial-up software that legitimately configures autodial behavior; verify vendor and signature."
+      ],
+      "response_steps": [
+        "Confirm whether the value differs from the default and whether the DLL is malicious before acting.",
+        "If malicious, isolate the endpoint and preserve the DLL, registry hive and memory for analysis.",
+        "Restore AutodialDLL to C:\\Windows\\System32\\rasadhlp.dll, remove the malicious DLL and reboot to unload it from processes.",
+        "Investigate how the attacker got admin rights, reset affected credentials, and hunt for the same DLL or value on other hosts."
+      ],
+      "severity_rationale": "High fits because legitimate changes to this value are rare, and a non-default DLL gives persistent code execution inside many processes."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets AutodialDLL to a DLL in a user-writable ProgramData folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\WinSock2\\Parameters\\AutodialDLL",
+          "Details": "C:\\ProgramData\\Updater\\wsupd.dll"
+        }
+      },
+      {
+        "description": "PowerShell writes AutodialDLL pointing to a DLL in a Temp folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mlopez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\WinSock2\\Parameters\\AutodialDLL",
+          "Details": "C:\\Users\\mlopez\\AppData\\Local\\Temp\\netcfg.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Winsock catalog update under WinSock2\\Parameters, but not the AutodialDLL value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\WinSock2\\Parameters\\Protocol_Catalog9\\Serial_Access_Num",
+          "Details": "DWORD (0x00000012)"
+        }
+      },
+      {
+        "description": "AutodialDLL-like value under a different service key (RasMan), so the WinSock2 path does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\RasMan\\Parameters\\AutodialDLL",
+          "Details": "C:\\Windows\\System32\\rasadhlp.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "b98968aa-dbc0-4a9c-ac35-108363cbf8d5",
+    "title": "WINEKEY Registry Modification",
+    "level": "high",
+    "status": "test",
+    "author": "omkar72",
+    "path": "windows/registry/registry_event/registry_event_runkey_winekey.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_runkey_winekey.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó o modificó en una clave Run un valor llamado \"Backup Mgr\". La regla asocia ese nombre a la persistencia del backdoor winekey / team9.",
+      "what_it_detects": "Eventos de registro cuyo TargetObject termina en Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Backup Mgr, ya sea en HKLM o en el hive de un usuario (HKU/HKCU).",
+      "why_it_matters": "Las claves Run ejecutan un programa en cada inicio de sesión, lo que le da persistencia al malware (ATT&CK T1547, ejecución automática al arrancar o iniciar sesión). La referencia de la regla vincula este nombre a actividad de backdoor previa al despliegue de ransomware.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el hive (HKLM o el SID de un usuario) y la ruta del ejecutable o el comando guardado en el valor.",
+        "Identifique el proceso que escribió el valor (Image, ProcessId) y su cadena de procesos padre. Desconfíe de rutas escribibles por el usuario, intérpretes de scripts u Office.",
+        "Obtenga el hash del binario indicado en Details, verifique su reputación y firma, y revise cuándo se creó el archivo en disco.",
+        "Correlacione en el mismo host durante +/- 15 minutos: creación de procesos, escrituras en AppData/Temp y conexiones de red del proceso escritor y del binario.",
+        "Revise la actividad reciente del usuario con sesión iniciada, como adjuntos de correo, descargas y navegación, para encontrar el vector de acceso inicial.",
+        "Busque en toda la flota el mismo TargetObject, la ruta de Details o el hash, y revise alertas anteriores de este host y usuario."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Un agente de respaldo legítimo podría usar el nombre \"Backup Mgr\", así que valide el fabricante, la firma y los registros de cambios.",
+        "Ejercicios de red team o pruebas de detección que reproducen esta persistencia."
+      ],
+      "response_steps": [
+        "Confirme que el binario es malicioso o no autorizado antes de actuar. Preserve el valor de registro, el archivo y los datos volátiles.",
+        "Aísle el endpoint si el binario es desconocido o genera conexiones salientes. Bloquee el hash y los destinos C2 que identifique.",
+        "Elimine el valor Run y el payload solo después de recolectar la evidencia. Busque otra persistencia, como servicios, tareas programadas u otras claves Run.",
+        "Restablezca las credenciales de los usuarios afectados y busque movimiento lateral y precursores de ransomware. Reinstale el equipo si se confirma el compromiso."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el nombre del valor es específico de la persistencia de un backdoor conocido y su uso legítimo es raro, por lo que una coincidencia probablemente indica un compromiso activo."
+    },
+    "en": {
+      "summary": "A process created or modified a Run key value named \"Backup Mgr\". The rule links this value name to the winekey / team9 backdoor persistence.",
+      "what_it_detects": "Registry events whose TargetObject ends with Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Backup Mgr, under either HKLM or a user hive (HKU/HKCU).",
+      "why_it_matters": "Run keys start a program every time a user logs on, which gives malware persistence (ATT&CK T1547, Boot or Logon Autostart Execution). The rule's reference ties the \"Backup Mgr\" value name to backdoor activity that came before ransomware deployment.",
+      "triage_steps": [
+        "Read TargetObject and Details: note the hive (HKLM or a user SID) and the executable path or command stored in the value.",
+        "Identify the writing process (Image, ProcessId) and its parent chain. Treat writers in user-writable folders, script hosts or Office as suspicious.",
+        "Get the hash of the binary that Details points to, check reputation and signature, and see when the file was created on disk.",
+        "Pivot on the host for +/- 15 minutes: process creation, file writes in AppData/Temp, and network connections from the writer and the target binary.",
+        "Review the logged-on user's recent activity, such as email attachments, downloads and browser activity, to find the initial access vector.",
+        "Search the fleet for the same TargetObject, Details path or hash, and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. A legitimate backup agent could use the \"Backup Mgr\" name, so verify the vendor, signature and change records.",
+        "Red team or detection-testing exercises that replicate this persistence."
+      ],
+      "response_steps": [
+        "Confirm the binary is malicious or unauthorized before acting. Preserve the registry value, the file and volatile data.",
+        "Isolate the endpoint if the binary is unknown or makes outbound connections. Block its hash and any C2 destinations you find.",
+        "Remove the Run value and the payload only after you collect evidence. Look for other persistence such as services, scheduled tasks and other Run keys.",
+        "Reset credentials for affected users, then hunt for lateral movement and ransomware precursors. Reimage the host if compromise is confirmed."
+      ],
+      "severity_rationale": "High fits because the value name is specific to a known backdoor's persistence and legitimate use is rare, so a hit likely means active compromise."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in AppData sets the Backup Mgr Run value in the user's hive.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "ProcessId": 4412,
+          "TargetObject": "HKU\\S-1-5-21-1004336348-1177238915-682003330-1105\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Backup Mgr",
+          "Details": "C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\bkmgr.exe"
+        }
+      },
+      {
+        "description": "The Backup Mgr value is created under HKLM by rundll32.",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "ProcessId": 6120,
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Backup Mgr"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A legitimate OneDrive Run value, which has a different value name.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe",
+          "ProcessId": 3010,
+          "TargetObject": "HKU\\S-1-5-21-1004336348-1177238915-682003330-1105\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\OneDrive",
+          "Details": "\"C:\\Users\\jperez\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background"
+        }
+      },
+      {
+        "description": "A backup product value named 'Backup Manager', which does not end with 'Backup Mgr'.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS01.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\ExampleBackup\\setup.exe",
+          "ProcessId": 2288,
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Backup Manager",
+          "Details": "\"C:\\Program Files\\ExampleBackup\\bmtray.exe\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

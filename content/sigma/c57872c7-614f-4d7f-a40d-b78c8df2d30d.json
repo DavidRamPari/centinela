@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "c57872c7-614f-4d7f-a40d-b78c8df2d30d",
+    "title": "Assembly Loading Via CL_LoadAssembly.ps1",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113, Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/process_creation/proc_creation_win_powershell_cl_loadassembly.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_powershell_cl_loadassembly.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1216"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una línea de comandos invocó LoadAssemblyFromPath o LoadAssemblyFromNS, funciones del script de diagnóstico de Windows CL_LoadAssembly.ps1. Puede tratarse de un intento de cargar un ensamblado .NET mediante un script firmado por Microsoft para evadir AppLocker.",
+      "what_it_detects": "Eventos de creación de procesos cuyo CommandLine contiene 'LoadAssemblyFromPath ' o 'LoadAssemblyFromNS '. Solo detecta llamadas en línea, por ejemplo con powershell -Command. No detecta las llamadas hechas dentro de un archivo de script.",
+      "why_it_matters": "CL_LoadAssembly.ps1 es un script firmado ubicado en C:\\Windows\\diagnostics. Un atacante puede importarlo para cargar cualquier DLL y ejecutar su código, porque las listas de scripts permitidos confían en el script firmado. Corresponde a ATT&CK T1216, ejecución mediante scripts del sistema como proxy.",
+      "triage_steps": [
+        "Revise el CommandLine completo. Identifique la ruta del ensamblado pasada a LoadAssemblyFromPath o el namespace pasado a LoadAssemblyFromNS, y note rutas relativas como ..\\..\\ que salen de la carpeta diagnostics.",
+        "Ubique el ensamblado en disco. Obtenga su hash, firmante, fecha de creación y propietario, y consulte su reputación.",
+        "Revise el ParentImage y la línea de comandos del proceso padre. Un origen en Office, un navegador, wscript o una sesión remota aumenta la sospecha.",
+        "Confirme el usuario y si ese usuario o host suele ejecutar solucionadores de problemas de diagnóstico.",
+        "En el mismo host, dentro de +/- 15 minutos, busque procesos hijos, conexiones de red, escritura de archivos y eventos de bloqueo de AppLocker o WDAC.",
+        "Revise alertas previas del mismo usuario y host, y busque la misma línea de comandos o el mismo hash del ensamblado en otros equipos."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos (Unknown).",
+        "Administradores o desarrolladores que prueban paquetes de solución de problemas y llaman estas funciones en línea.",
+        "Pruebas autorizadas de red team o de evasión de AppLocker."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable del activo si la actividad estaba autorizada.",
+        "Si la actividad es maliciosa, aísle el endpoint y detenga el proceso de PowerShell y sus procesos hijos.",
+        "Ponga en cuarentena el ensamblado cargado después de recolectarlo, y bloquee su hash.",
+        "Restablezca las credenciales del usuario si hay indicios de compromiso, y busque mecanismos de persistencia.",
+        "Refuerce los controles: bloquee o audite los scripts de diagnóstico CL_*.ps1 y active el registro de script blocks de PowerShell."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la llamada es poco común e indica ejecución por proxy, pero hay que revisar el ensamblado antes de confirmar una intención maliciosa."
+    },
+    "en": {
+      "summary": "A process command line called LoadAssemblyFromPath or LoadAssemblyFromNS, functions from the Windows diagnostic script CL_LoadAssembly.ps1. This may be an attempt to load a .NET assembly through a signed Microsoft script to get around AppLocker.",
+      "what_it_detects": "Process creation events whose CommandLine contains 'LoadAssemblyFromPath ' or 'LoadAssemblyFromNS '. It catches only inline calls, such as powershell -Command. Calls made inside a script file are not caught.",
+      "why_it_matters": "CL_LoadAssembly.ps1 is a signed script under C:\\Windows\\diagnostics. Attackers import it so they can load any DLL and run its code while script allowlisting trusts the signed script. This is ATT&CK T1216, System Script Proxy Execution.",
+      "triage_steps": [
+        "Read the full CommandLine. Get the assembly path passed to LoadAssemblyFromPath, or the namespace passed to LoadAssemblyFromNS, and note any relative paths such as ..\\..\\ that leave the diagnostics folder.",
+        "Find the assembly on disk. Collect its hash, signer, creation time and owner, and check its reputation.",
+        "Check ParentImage and the parent's command line. Opening from Office, a browser, wscript or a remote session raises suspicion.",
+        "Confirm the user, and whether this user or host normally runs diagnostic troubleshooters.",
+        "On the same host within +/- 15 minutes, look for child processes, network connections, file writes and AppLocker or WDAC block events.",
+        "Look for earlier alerts on the same user and host, and search the fleet for the same command line or assembly hash."
+      ],
+      "false_positives": [
+        "None documented by the rule (Unknown).",
+        "Administrators or developers testing troubleshooting packs who call these functions inline.",
+        "Authorized red team or AppLocker bypass testing."
+      ],
+      "response_steps": [
+        "Confirm whether the activity was authorized by checking with the user or the asset owner.",
+        "If it was malicious, isolate the endpoint and stop the PowerShell process and its children.",
+        "Quarantine the loaded assembly after you collect it, then block its hash.",
+        "Reset the user's credentials if you see signs of compromise, and hunt for persistence.",
+        "Harden controls: block or audit the CL_*.ps1 diagnostic scripts and enable PowerShell script block logging."
+      ],
+      "severity_rationale": "Medium fits because the call is rare and points to proxy execution, but you must check the assembly before you can confirm malicious intent."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell imports CL_LoadAssembly.ps1 inline and loads a DLL from a user-writable path via LoadAssemblyFromPath.",
+        "event": {
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "CommandLine": "powershell.exe -ep bypass -Command \"Set-Location -Path C:\\Windows\\diagnostics\\system\\Audio; Import-Module .\\CL_LoadAssembly.ps1; LoadAssemblyFromPath ..\\..\\..\\..\\Users\\Public\\update.dll; [Program]::Main()\"",
+          "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "IntegrityLevel": "Medium"
+        }
+      },
+      {
+        "description": "Inline call to LoadAssemblyFromNS from a PowerShell command.",
+        "event": {
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "CommandLine": "powershell -NoProfile -Command \"Import-Module C:\\Windows\\diagnostics\\system\\Audio\\CL_LoadAssembly.ps1; LoadAssemblyFromNS System.Windows.Forms\"",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "User": "ANDES\\mrojas",
+          "Computer": "WS-0215.andes.example.com",
+          "IntegrityLevel": "Medium"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate troubleshooting pack run via msdt with no inline call to the loader functions.",
+        "event": {
+          "Image": "C:\\Windows\\System32\\msdt.exe",
+          "CommandLine": "C:\\Windows\\System32\\msdt.exe -id AudioPlaybackDiagnostic",
+          "ParentImage": "C:\\Windows\\System32\\control.exe",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com"
+        }
+      },
+      {
+        "description": "PowerShell imports a different diagnostic utility script without calling LoadAssemblyFromPath or LoadAssemblyFromNS.",
+        "event": {
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "CommandLine": "powershell.exe -NoProfile -Command \"Import-Module C:\\Windows\\diagnostics\\system\\Audio\\CL_Utility.ps1; Get-Command -Module CL_Utility\"",
+          "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+          "User": "ANDES\\admin.soporte",
+          "Computer": "WS-0142.andes.example.com"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

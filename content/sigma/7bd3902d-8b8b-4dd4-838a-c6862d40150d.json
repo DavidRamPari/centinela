@@ -1,0 +1,120 @@
+{
+  "rule": {
+    "id": "7bd3902d-8b8b-4dd4-838a-c6862d40150d",
+    "title": "DNS HybridConnectionManager Service Bus",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/dns_query/dns_query_win_hybridconnectionmgr_servicebus.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/dns_query/dns_query_win_hybridconnectionmgr_servicebus.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1554"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cuya ruta contiene 'HybridConnectionManager' resolvió un nombre de Azure Service Bus / Relay (*.servicebus.windows.net). El host podría estar ejecutando Azure Hybrid Connection Manager, que expone endpoints internos hacia Azure mediante un relay saliente.",
+      "what_it_detects": "Eventos de consulta DNS de Sysmon (Event ID 22) donde Image contiene 'HybridConnectionManager' y QueryName contiene 'servicebus.windows.net', es decir, el servicio Hybrid Connection Manager contacta un namespace de Azure Relay.",
+      "why_it_matters": "Hybrid Connection Manager crea un túnel saliente que permite a Azure App Service alcanzar pares host:puerto internos. Un atacante que lo instale o reconfigure obtiene acceso remoto persistente que evade las reglas de firewall de entrada. Corresponde a ATT&CK T1554 (Compromise Host Software Binary), táctica de persistencia.",
+      "triage_steps": [
+        "Revise Image y el host: ¿Hybrid Connection Manager es una instalación aprobada e inventariada en este servidor, con un equipo de aplicación responsable?",
+        "Extraiga el namespace de QueryName y compárelo con los namespaces de Azure Relay y suscripciones conocidas de la organización.",
+        "Revise el historial de instalación: eventos MSI, creación de servicios (System 7045), quién lo instaló y cuándo.",
+        "Inspeccione la configuración de HCM (Hybrid Connections en la consola o PowerShell) buscando destinos host:puerto inesperados como RDP, SMB o bases de datos.",
+        "Pivotee en el mismo host +/- 15 minutos: inicios de sesión, PowerShell, servicios nuevos u otras alertas; revise alertas previas del host y del usuario instalador.",
+        "Verifique la firma y el hash del binario para confirmar que está firmado por Microsoft y no fue alterado ni suplantado."
+      ],
+      "false_positives": [
+        "Despliegues legítimos de Hybrid Connection Manager que permiten a Azure App Service o Functions acceder a recursos locales.",
+        "Instalaciones, actualizaciones o pruebas planificadas por equipos de aplicaciones o de nube."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la aplicación si la instalación y el namespace están autorizados; documente los namespaces aprobados para ajustar la regla.",
+        "Si no está autorizado, bloquee el namespace en proxy/firewall y detenga y deshabilite el servicio HCM tras preservar configuración y logs.",
+        "Identifique la suscripción de Azure y credenciales detrás del relay; revoque las cadenas de conexión y claves asociadas.",
+        "Investigue la cuenta instaladora por posible compromiso, restablezca credenciales y revise los sistemas internos expuestos por el relay.",
+        "Elimine el software no autorizado y monitoree una posible reinstalación."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque un túnel relay no autorizado da acceso externo persistente a la red interna, y el uso legítimo se limita a pocos servidores fáciles de inventariar."
+    },
+    "en": {
+      "summary": "A process whose image path contains 'HybridConnectionManager' resolved an Azure Service Bus / Relay hostname (*.servicebus.windows.net). The host may be running Azure Hybrid Connection Manager, which exposes on-premises endpoints to Azure through an outbound relay.",
+      "what_it_detects": "Sysmon DNS query events (Event ID 22) where Image contains 'HybridConnectionManager' and QueryName contains 'servicebus.windows.net', meaning the Hybrid Connection Manager service is contacting an Azure Relay namespace.",
+      "why_it_matters": "Hybrid Connection Manager creates an outbound tunnel letting Azure App Service reach internal host:port pairs. An attacker who installs or reconfigures it gains durable remote access that bypasses inbound firewall rules. The rule maps to ATT&CK T1554 (Compromise Host Software Binary) under persistence.",
+      "triage_steps": [
+        "Check Image and the host: is Hybrid Connection Manager an approved, inventoried install on this server, owned by a known application team?",
+        "Extract the namespace from QueryName and compare it with your organization's known Azure Relay namespaces and subscriptions.",
+        "Review installation history on the host: MSI install events, service creation (System 7045), and who installed it and when.",
+        "Inspect the HCM configuration (Hybrid Connections listed in the HCM UI or PowerShell) for unexpected internal host:port targets like RDP, SMB or database ports.",
+        "Pivot on the same host +/- 15 minutes for logons, PowerShell activity, new services or other alerts; check earlier alerts for the same host and installing user.",
+        "Verify the binary's signature and hash to confirm it is Microsoft-signed and not tampered with or masquerading."
+      ],
+      "false_positives": [
+        "Legitimate Hybrid Connection Manager deployments supporting Azure App Service or Functions access to on-premises resources.",
+        "Planned installs, upgrades or testing by application or cloud teams."
+      ],
+      "response_steps": [
+        "Confirm with the application owner whether the install and namespace are authorized; document approved namespaces to tune the rule.",
+        "If unauthorized, block the namespace at the proxy/firewall and stop and disable the HCM service after preserving configuration and logs.",
+        "Identify the Azure subscription and credentials behind the relay; revoke connection strings and keys tied to it.",
+        "Investigate the installing account for compromise, reset credentials, and review internal systems exposed through the relay.",
+        "Remove the unauthorized software and monitor for reinstallation."
+      ],
+      "severity_rationale": "High fits because an unauthorized relay tunnel gives persistent external access into the internal network, while legitimate use is limited to a few known servers and easy to baseline."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Hybrid Connection Manager listener resolves an Azure Relay namespace",
+        "event": {
+          "EventID": 22,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\HybridConnectionManager 0.7\\Microsoft.HybridConnectionManager.Listener.exe",
+          "QueryName": "hcm-relay-andes.servicebus.windows.net",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:198.51.100.24;",
+          "ProcessId": 4120,
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Hybrid Connection Manager querying an Entra ID login endpoint, not Service Bus",
+        "event": {
+          "EventID": 22,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft\\HybridConnectionManager 0.7\\Microsoft.HybridConnectionManager.Listener.exe",
+          "QueryName": "login.microsoftonline.com",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:198.51.100.40;",
+          "ProcessId": 4120,
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Browser resolving a Service Bus namespace; Image does not contain HybridConnectionManager",
+        "event": {
+          "EventID": 22,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "QueryName": "orders-dev.servicebus.windows.net",
+          "QueryStatus": "0",
+          "QueryResults": "::ffff:203.0.113.15;",
+          "ProcessId": 7788,
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

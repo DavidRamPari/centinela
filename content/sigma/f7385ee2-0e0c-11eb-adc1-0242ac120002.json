@@ -1,0 +1,110 @@
+{
+  "rule": {
+    "id": "f7385ee2-0e0c-11eb-adc1-0242ac120002",
+    "title": "Invoke-Obfuscation CLIP+ Launcher - System",
+    "level": "high",
+    "status": "test",
+    "author": "Jonathan Cheong, oscd.community",
+    "path": "windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_clip_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_clip_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows cuyo ImagePath combina cmd, '&&' y una llamada al portapapeles de .NET, lo que coincide con el launcher CLIP+ de Invoke-Obfuscation. Por lo general, esto significa que se ejecutó PowerShell ofuscado mediante un servicio, a menudo para ejecución remota o persistencia.",
+      "what_it_detects": "Evento 7045 del log System con proveedor Service Control Manager cuyo ImagePath contiene 'cmd', '&&' y 'clipboard]::'. Es el patrón de un comando que se copia al portapapeles con clip y que luego PowerShell lee y ejecuta.",
+      "why_it_matters": "Los atacantes ocultan payloads de PowerShell con ofuscación (T1027) y los ejecutan mediante servicios (T1059.001), lo que les da ejecución como SYSTEM. Las herramientas que crean servicios en forma remota dejan este mismo rastro 7045.",
+      "triage_steps": [
+        "Lea el ImagePath completo y decodifíquelo: identifique el texto que se envía a clip y el PowerShell que lee [Windows.Forms.Clipboard]:: y lo ejecuta.",
+        "Registre ServiceName, ServiceType, StartType y AccountName del evento 7045, y verifique si el nombre del servicio parece aleatorio o temporal.",
+        "Identifique la cuenta que instaló el servicio con los eventos 4697 o 4624 de Security en el mismo host, dentro de ±15 minutos.",
+        "Busque inicios de sesión remotos (tipo 3) y su IP de origen, y verifique si esa misma IP hizo conexiones SMB o a recursos administrativos de otros hosts.",
+        "Revise los procesos hijos de services.exe, como cmd.exe, clip.exe y powershell.exe, y los logs 4104 de script block de PowerShell.",
+        "Busque en otros hosts eventos 7045 con el mismo ImagePath o ServiceName, y revise alertas previas del host y de la cuenta."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. La causa legítima más probable es un ejercicio autorizado de red team o pentest que use Invoke-Obfuscation.",
+        "Un administrador que prueba un script de despliegue poco común. Confírmelo con el responsable y con un registro de cambio."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema y con el calendario de pruebas de seguridad que nadie autorizó esta actividad.",
+        "Si es maliciosa, aísle el host y deshabilite la cuenta que creó el servicio. Restablezca sus credenciales.",
+        "Después de reunir evidencia (logs de eventos, memoria y la clave de registro del servicio), detenga el servicio y elimínelo.",
+        "Busque y elimine payloads, tareas programadas u otra persistencia, y busque la misma actividad en otros hosts.",
+        "Restaure el host desde un estado confiable y verifique que no aparezcan nuevos eventos 7045."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque un launcher de PowerShell ofuscado dentro de un servicio casi nunca proviene de software legítimo y se ejecuta con privilegios de servicio."
+    },
+    "en": {
+      "summary": "A new Windows service was installed whose ImagePath chains cmd, '&&' and a .NET clipboard call, which matches the Invoke-Obfuscation CLIP+ launcher. This usually means PowerShell was run through an obfuscated service, often for remote execution or persistence.",
+      "what_it_detects": "System log Event ID 7045 from Service Control Manager where ImagePath contains 'cmd', '&&' and 'clipboard]::'. That is the pattern of a command copied to the clipboard with clip and then read back and run by PowerShell.",
+      "why_it_matters": "Attackers hide PowerShell payloads behind obfuscation (T1027) and run them through services (T1059.001), which gives them SYSTEM execution. Remote service-creation tools leave this same 7045 trace.",
+      "triage_steps": [
+        "Read the full ImagePath and decode it: find the text piped to clip and the PowerShell that reads [Windows.Forms.Clipboard]:: and runs it.",
+        "Record the ServiceName, ServiceType, StartType and AccountName from the 7045 event, then check if the service name looks random or temporary.",
+        "Find the account that installed the service in Security 4697 events or in 4624 logon events on the same host within ±15 minutes.",
+        "Look for remote logons (type 3) and their source IP, and check whether the same IP made SMB or admin-share connections to other hosts.",
+        "Review process creation for services.exe children such as cmd.exe, clip.exe and powershell.exe, plus PowerShell 4104 script block logs.",
+        "Search other hosts for 7045 events with the same ImagePath or ServiceName, and check earlier alerts for this host and account."
+      ],
+      "false_positives": [
+        "The rule lists none. Authorized red-team or penetration testing that uses Invoke-Obfuscation is the most likely benign cause.",
+        "An administrator testing an unusual deployment script. Confirm this with the owner and a change record."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and the security testing schedule that nobody authorized this activity.",
+        "If it is malicious, isolate the host and disable the account that created the service. Reset its credentials.",
+        "After collecting evidence (event logs, memory, the service registry key), stop the service and remove it.",
+        "Find and remove any payloads, scheduled tasks or other persistence, and hunt for the same activity on other hosts.",
+        "Bring the host back from a known-good state and check that no new 7045 events show up."
+      ],
+      "severity_rationale": "High fits because an obfuscated PowerShell service launcher almost never comes from legitimate software, and it runs with service-level privileges."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with an Invoke-Obfuscation CLIP+ launcher in ImagePath",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "xQzTr",
+          "ImagePath": "cmd /c \"echo Write-Host test|clip&&powershell -NoP -sta \"[Void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');IEX([System.Windows.Forms.Clipboard]::GetText())\"\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate service install with cmd and && but no clipboard call",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "BackupAgent",
+          "ImagePath": "cmd /c cd C:\\Program Files\\BackupAgent && agent.exe --service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

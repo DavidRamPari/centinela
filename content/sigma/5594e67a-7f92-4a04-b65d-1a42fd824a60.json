@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "5594e67a-7f92-4a04-b65d-1a42fd824a60",
+    "title": "MSI Installation From Web",
+    "level": "medium",
+    "status": "test",
+    "author": "Stamatis Chatzimangou",
+    "path": "windows/builtin/application/msiinstaller/win_msi_install_from_web.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/msiinstaller/win_msi_install_from_web.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218",
+      "T1218.007"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Windows Installer (MsiInstaller) registró una transacción cuya ruta de paquete es una URL, es decir, se instaló un MSI directamente desde una ubicación web remota. Es una vía común para entregar y ejecutar malware mediante un binario confiable de Microsoft.",
+      "what_it_detects": "Eventos del registro Application del proveedor MsiInstaller con EventID 1040 (inicio de transacción) o 1042 (fin de transacción) cuyo campo Data contiene '://', es decir, el paquete se referenció con una URL http:// o https://.",
+      "why_it_matters": "Los atacantes usan msiexec.exe para descargar e instalar paquetes MSI remotos (ATT&CK T1218.007, ejecución mediante binario del sistema: Msiexec). Un binario firmado de Windows ejecuta el payload, lo que puede evadir controles de aplicaciones y ocultar la descarga.",
+      "triage_steps": [
+        "Revise el campo Data: extraiga la URL completa, el dominio o IP y el Client Process Id. Anote el host y la hora del evento.",
+        "Verifique la reputación de la URL y del dominio. IP directas, hosting de archivos, acortadores o dominios recién registrados son sospechosos; sitios oficiales de fabricantes lo son menos.",
+        "Relacione el Client Process Id con la creación de procesos (Sysmon 1 / 4688) para obtener CommandLine, ParentImage y usuario de msiexec. Padres como Office, scripts, cmd o PowerShell son de alto riesgo.",
+        "En el mismo host, +/- 15 minutos, busque MsiInstaller 1033/11707 (producto instalado), servicios nuevos, tareas programadas, claves Run y procesos hijos de msiexec.exe.",
+        "Revise los logs de red de la descarga y nuevas conexiones salientes de msiexec.exe o de los binarios instalados.",
+        "Busque la misma URL o dominio en otros hosts y revise alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Administradores o scripts de despliegue que instalan software desde un servidor web interno.",
+        "Usuarios o TI que instalan software legítimo directamente desde la URL de descarga del fabricante.",
+        "Actualizadores o bootstrappers de software que pasan una URL de MSI remota a msiexec."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o TI si la instalación era esperada y si el origen está aprobado.",
+        "Si es maliciosa o no tiene explicación, aísle el endpoint y bloquee la URL, el dominio y la IP en proxy y firewall.",
+        "Recolecte el MSI y los archivos creados, calcule los hash y búsquelos en otros hosts.",
+        "Tras verificar, desinstale el producto y elimine la persistencia; restablezca credenciales si el payload pudo obtenerlas.",
+        "Evalúe restringir instalaciones remotas con msiexec mediante políticas de Windows Installer o control de aplicaciones."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la instalación remota de MSI es una técnica conocida de ejecución por proxy, pero también ocurre en instalaciones legítimas y requiere contexto."
+    },
+    "en": {
+      "summary": "Windows Installer (MsiInstaller) logged a transaction whose package path is a URL, meaning an MSI was installed directly from a remote web location. This is a common way to deliver and run malware through a trusted Microsoft binary.",
+      "what_it_detects": "Application log events from provider MsiInstaller with EventID 1040 (transaction start) or 1042 (transaction end) where the event Data contains '://', i.e. the package was referenced by a URL such as http:// or https://.",
+      "why_it_matters": "Attackers use msiexec.exe to download and install remote MSI packages (ATT&CK T1218.007, System Binary Proxy Execution: Msiexec). A signed Windows binary runs the payload, which can bypass application controls and hide the download.",
+      "triage_steps": [
+        "Read the Data field: extract the full URL, domain or IP, and the Client Process Id. Note the host and the event time.",
+        "Check the URL and domain reputation. Bare IPs, raw file hosts, URL shorteners or newly registered domains are suspicious; known vendor download sites are less so.",
+        "Map the Client Process Id to process creation logs (Sysmon 1 / 4688) to find msiexec CommandLine, ParentImage and user. Office, scripts, cmd or PowerShell parents are high risk.",
+        "On the same host within +/- 15 minutes, look for MsiInstaller 1033/11707 (product installed), new services, scheduled tasks, Run keys and child processes of msiexec.exe.",
+        "Review network logs for the download and any new outbound connections from msiexec.exe or installed binaries after installation.",
+        "Search for the same URL or domain across other hosts and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Administrators or deployment scripts installing software from an internal web server or file share exposed over HTTP.",
+        "Users or IT installing legitimate software directly from a vendor download URL.",
+        "Software updaters or bootstrappers that pass a remote MSI URL to msiexec."
+      ],
+      "response_steps": [
+        "Confirm with the user or IT whether the installation was expected and whether the source is approved.",
+        "If malicious or unexplained, isolate the endpoint and block the URL, domain and IP at proxy and firewall.",
+        "Collect the MSI and dropped files, compute hashes, and hunt for them on other hosts.",
+        "Uninstall the product and remove persistence after verification; reset credentials if the payload could have harvested them.",
+        "Consider restricting msiexec remote installs through Windows Installer policies or application control."
+      ],
+      "severity_rationale": "Medium fits because remote MSI installation is a known proxy-execution technique but also occurs during legitimate software installs, so context is needed to decide."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "MsiInstaller 1040 transaction start for an MSI fetched from a remote IP over HTTP",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1040,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Level": "Information",
+          "Data": "Beginning a Windows Installer transaction: http://203.0.113.45/files/update.msi. Client Process Id: 6128."
+        }
+      },
+      {
+        "description": "MsiInstaller 1042 transaction end for an MSI installed from an HTTPS URL",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1042,
+          "Channel": "Application",
+          "Computer": "WS-0207.andes.example.com",
+          "Level": "Information",
+          "Data": "Ending a Windows Installer transaction: https://downloads.example.org/agent/setup.msi. Client Process Id: 3904."
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "MsiInstaller 1040 for a locally stored MSI; no URL scheme in Data",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1040,
+          "Channel": "Application",
+          "Computer": "WS-0142.andes.example.com",
+          "Level": "Information",
+          "Data": "Beginning a Windows Installer transaction: C:\\Users\\jperez\\Downloads\\7z-x64.msi. Client Process Id: 5520."
+        }
+      },
+      {
+        "description": "MsiInstaller 1033 product installed event mentioning a URL; EventID not in 1040/1042",
+        "event": {
+          "Provider_Name": "MsiInstaller",
+          "EventID": 1033,
+          "Channel": "Application",
+          "Computer": "WS-0207.andes.example.com",
+          "Level": "Information",
+          "Data": "Windows Installer installed the product. Product Name: Example Agent. Product Version: 2.1.0. Manufacturer: Example Corp. Installation success or error status: 0. Help: https://www.example.com/support"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

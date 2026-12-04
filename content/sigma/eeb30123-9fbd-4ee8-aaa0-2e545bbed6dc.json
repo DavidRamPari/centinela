@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "eeb30123-9fbd-4ee8-aaa0-2e545bbed6dc",
+    "title": "Security Support Provider (SSP) Added to LSA Configuration",
+    "level": "high",
+    "status": "test",
+    "author": "iwillkeepwatch",
+    "path": "windows/registry/registry_event/registry_event_ssp_added_lsa_config.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_ssp_added_lsa_config.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de Windows Installer modificó el valor de registro 'Security Packages' de LSA. Ese valor define qué DLL de Security Support Provider (SSP) carga LSASS.",
+      "what_it_detects": "Eventos de registro cuyo TargetObject termina en \\Control\\Lsa\\Security Packages o en \\Control\\Lsa\\OSConfig\\Security Packages. Se excluyen msiexec.exe y los eventos sin Image.",
+      "why_it_matters": "Las DLL de un SSP se ejecutan dentro de LSASS. Tras un reinicio o una llamada a la API, acceden a credenciales en texto claro y cifradas. Los atacantes agregan un SSP malicioso para persistir y robar credenciales (ATT&CK T1547.005).",
+      "triage_steps": [
+        "Revise el campo Details y compare la lista con los paquetes por defecto (kerberos, msv1_0, schannel, wdigest, tspkg, pku2u). Identifique entradas desconocidas, como mimilib.",
+        "Ubique en C:\\Windows\\System32 la DLL de cada entrada nueva. Verifique su hash, firma, fecha de creación y reputación.",
+        "Analice el Image que escribió el valor y su proceso padre. Busque PowerShell, reg.exe u otros procesos inesperados.",
+        "Identifique qué usuario ejecutó el proceso y confirme si esa cuenta administra este equipo habitualmente.",
+        "En el mismo host, dentro de +/- 15 minutos, revise script blocks de PowerShell, archivos nuevos en System32, llamadas a AddSecurityPackage o accesos a LSASS.",
+        "Busque archivos como C:\\Windows\\System32\\kiwissp.log o mimilsa.log, que pueden indicar captura de credenciales.",
+        "Revise si hubo alertas previas del mismo host o usuario y si el mismo nombre de DLL aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "Instalación de software legítimo de autenticación (smart card, SSO o MFA) con un instalador que no usa msiexec.",
+        "Scripts de gestión de configuración o de hardening que ajustan la lista de paquetes de LSA. Valide el cambio contra un ticket aprobado."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme el cambio con el responsable del sistema y verifique si existe un registro de cambio.",
+        "Si se confirma que es malicioso, aísle el host y preserve la DLL, el valor de registro y un volcado de memoria de LSASS.",
+        "Restaure el valor Security Packages a la línea base aprobada y elimine la DLL maliciosa. Luego reinicie el equipo para que LSASS la descargue.",
+        "Considere comprometidas todas las credenciales usadas en el host desde el cambio. Restablezca contraseñas y, si corresponde, la cuenta krbtgt.",
+        "Busque el mismo nombre de DLL y el mismo cambio de registro en todo el entorno."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque un cambio de SSP sin explicación otorga persistencia con privilegios de SYSTEM y acceso directo a credenciales, y los cambios legítimos son poco frecuentes."
+    },
+    "en": {
+      "summary": "A process other than Windows Installer modified the LSA 'Security Packages' registry value, which lists the Security Support Provider (SSP) DLLs loaded into LSASS.",
+      "what_it_detects": "Registry events where TargetObject ends with \\Control\\Lsa\\Security Packages or \\Control\\Lsa\\OSConfig\\Security Packages, excluding msiexec.exe and events with no Image.",
+      "why_it_matters": "SSP DLLs run inside LSASS and can see plaintext and encrypted credentials after a reboot or an API call. Attackers add a malicious SSP for persistence and credential theft (ATT&CK T1547.005, Security Support Provider).",
+      "triage_steps": [
+        "Read the Details field and compare the new package list with the defaults (kerberos, msv1_0, schannel, wdigest, tspkg, pku2u). Note any unfamiliar entry, such as mimilib.",
+        "Find the DLL for each new entry in C:\\Windows\\System32. Check its hash, signature, creation time and reputation.",
+        "Review the Image that wrote the value, and its parent process. Look for PowerShell, reg.exe or other unexpected writers.",
+        "Check which user ran the writing process, and whether that account normally administers this host.",
+        "Look at the same host within +/- 15 minutes for PowerShell script blocks, file drops in System32, AddSecurityPackage calls or LSASS access.",
+        "Look for a file such as C:\\Windows\\System32\\kiwissp.log or mimilsa.log, which can show credential capture.",
+        "Search for earlier alerts on the same host or user, and for the same DLL name on other endpoints."
+      ],
+      "false_positives": [
+        "Installing legitimate authentication software, such as smart card, SSO or MFA providers, through an installer that does not use msiexec.",
+        "Configuration management or hardening scripts that change the LSA package list. Confirm the change against a change ticket."
+      ],
+      "response_steps": [
+        "Confirm the change with the system owner and check for a change record before taking action.",
+        "If you confirm it is malicious, isolate the host and preserve the DLL, the registry value and an LSASS memory image.",
+        "Restore the Security Packages value to the approved baseline. Remove the malicious DLL, then reboot so LSASS unloads it.",
+        "Treat every credential used on the host since the change as compromised. Reset passwords and the krbtgt account where needed.",
+        "Hunt for the same DLL name and registry change across the environment."
+      ],
+      "severity_rationale": "High fits because an unexplained SSP change gives SYSTEM-level persistence and direct credential access, and legitimate changes are rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell appends mimilib to the LSA Security Packages list (Install-SSP style).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 4312,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\Security Packages",
+          "Details": "kerberos msv1_0 schannel wdigest tspkg pku2u mimilib",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "reg.exe modifies the OSConfig Security Packages value.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 7720,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\OSConfig\\Security Packages",
+          "Details": "kerberos msv1_0 schannel wdigest tspkg pku2u evilssp",
+          "User": "ANDES\\adm-mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Windows Installer (msiexec.exe) updates Security Packages during a legitimate product install; excluded by filter.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\msiexec.exe",
+          "ProcessId": 2210,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\Security Packages",
+          "Details": "kerberos msv1_0 schannel wdigest tspkg pku2u",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "PowerShell changes a different LSA value (Notification Packages), so TargetObject does not match.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 4312,
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Lsa\\Notification Packages",
+          "Details": "scecli",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

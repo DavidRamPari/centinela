@@ -1,0 +1,116 @@
+{
+  "rule": {
+    "id": "9c0295ce-d60d-40bd-bd74-84673b7592b1",
+    "title": "Suspicious Encoded And Obfuscated Reflection Assembly Load Function Call",
+    "level": "high",
+    "status": "test",
+    "author": "pH-T (Nextron Systems)",
+    "path": "windows/process_creation/proc_creation_win_powershell_base64_reflection_assembly_load_obfusc.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_powershell_base64_reflection_assembly_load_obfusc.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se inició un proceso cuya línea de comandos contiene un fragmento de PowerShell codificado en base64 (UTF-16LE) que divide el nombre del método .NET Load, como ::(\"L\"+\"oad\"). Por lo general indica que un script codificado carga un assembly .NET en memoria y busca evadir la detección.",
+      "what_it_detects": "Eventos de creación de procesos cuyo CommandLine contiene alguna de 18 cadenas base64. Cada una codifica en UTF-16LE, en uno de tres desplazamientos de bytes, ::(\"L\"+\"oad\"), ::(\"Lo\"+\"ad\"), ::(\"Loa\"+\"d\") o las mismas variantes con comillas simples. Así se ve [Reflection.Assembly]::Load cuando se pasa con -EncodedCommand.",
+      "why_it_matters": "Reflection.Assembly Load ejecuta un payload .NET directamente en memoria, muchas veces sin escribir archivos en disco. La codificación y la concatenación de cadenas añaden dos capas de evasión (T1027) a la ejecución con PowerShell (T1059.001). Loaders como GootLoader y ransomware como REvil han usado este patrón.",
+      "triage_steps": [
+        "Decodifique el argumento base64 del CommandLine (UTF-16LE) y lea el script completo: origen de los bytes del assembly, URL, rutas de registro y etapas de decodificación adicionales.",
+        "Revise Image y ParentImage. Si el proceso padre es wscript.exe, mshta.exe, una aplicación de Office o una descarga del navegador, hay una fuerte señal de actividad maliciosa.",
+        "Identifique el usuario y el host, y compruebe si esa cuenta suele ejecutar PowerShell o scripts administrativos en ese endpoint.",
+        "En el mismo host, dentro de +/- 15 minutos, revise procesos hijos, conexiones de red, escritura de archivos, claves Run del registro y tareas programadas.",
+        "Si el script decodificado descarga o lee el assembly, recupérelo (URL, archivo o valor de registro), calcule su hash y consulte su reputación.",
+        "Busque en otros hosts el mismo fragmento de CommandLine o la misma cadena de procesos padre, y revise alertas anteriores de este usuario y host."
+      ],
+      "false_positives": [
+        "Poco probables, como indica la regla. Las herramientas legítimas casi nunca ofuscan el nombre del método Load dentro de un comando codificado.",
+        "Actividad de red team o pruebas de penetración. Confírmela con un ejercicio aprobado y su alcance."
+      ],
+      "response_steps": [
+        "Antes de contener, confirme la intención maliciosa con el script decodificado y el árbol de procesos.",
+        "Aísle el endpoint y finalice el proceso de PowerShell junto con el proceso padre o los procesos hijos maliciosos.",
+        "Elimine la persistencia encontrada durante el triage y bloquee las URL, dominios y hashes relacionados.",
+        "Si sospecha robo de credenciales o movimiento lateral, restablezca las credenciales del usuario afectado. Luego busque actividad similar en todo el entorno y restaure el host desde un estado confiable."
+      ],
+      "severity_rationale": "El nivel alto es adecuado: cargar en memoria un assembly de forma codificada y ofuscada casi no tiene usos legítimos y suele indicar la ejecución de malware."
+    },
+    "en": {
+      "summary": "A process started with a command line that contains a base64-encoded (UTF-16LE) PowerShell fragment that splits the .NET Load method name, such as ::(\"L\"+\"oad\"). This usually means an encoded script is loading a .NET assembly in memory and trying to evade detection.",
+      "what_it_detects": "Process creation events whose CommandLine contains any of 18 base64 strings. Each one is the UTF-16LE encoding, at one of three byte offsets, of ::(\"L\"+\"oad\"), ::(\"Lo\"+\"ad\"), ::(\"Loa\"+\"d\") or the same patterns with single quotes. This is how [Reflection.Assembly]::Load looks when passed through -EncodedCommand.",
+      "why_it_matters": "Reflection.Assembly Load runs a .NET payload straight from memory, often without writing a file to disk. Encoding plus string concatenation adds two layers of evasion (T1027) on top of PowerShell execution (T1059.001). Loaders such as GootLoader and ransomware such as REvil have used this pattern.",
+      "triage_steps": [
+        "Decode the base64 argument in CommandLine (UTF-16LE) and read the full script: source of the assembly bytes, URLs, registry paths and further decoding stages.",
+        "Check Image and ParentImage: wscript.exe, mshta.exe, an Office app or a browser download as the parent is a strong sign of malicious activity.",
+        "Identify the user and host, then check whether the account normally runs PowerShell or admin scripts on that endpoint.",
+        "Pivot on the same host within +/- 15 minutes: child processes, network connections, file writes, registry Run keys and scheduled tasks.",
+        "If the decoded script fetches or reads the assembly, collect it (URL, file or registry value), compute its hash and check reputation.",
+        "Search other hosts for the same CommandLine fragment or parent chain, and review earlier alerts for this user and host."
+      ],
+      "false_positives": [
+        "Unlikely, as the rule states. Legitimate tools seldom obfuscate the Load method name inside an encoded command.",
+        "Red team or penetration testing activity. Confirm it against an approved engagement and its scope."
+      ],
+      "response_steps": [
+        "Confirm malicious intent from the decoded script and process tree before containment.",
+        "Isolate the endpoint and terminate the PowerShell process and its malicious parent or children.",
+        "Remove persistence found during triage and block the related URLs, domains and hashes.",
+        "Reset credentials of the affected user if credential theft or lateral movement is suspected, then hunt across the environment and restore the host from a known-good state."
+      ],
+      "severity_rationale": "High fits: an encoded and obfuscated in-memory assembly load has almost no benign use and often marks malware execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wscript.exe starts PowerShell with an encoded command that decodes to [Reflection.Assembly]::(\"L\"+\"oad\")",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ParentImage": "C:\\Windows\\System32\\wscript.exe",
+          "CommandLine": "powershell.exe -NoP -W Hidden -EncodedCommand WwBSAGUAZgBsAGUAYwB0AGkAbwBuAC4AQQBzAHMAZQBtAGIAbAB5AF0AOgA6ACgAIgBMACIAKwAiAG8AYQBkACIAKQA=",
+          "IntegrityLevel": "Medium"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The same obfuscated Load call in plain text, not base64-encoded, so none of the encoded strings appear",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "CommandLine": "powershell.exe -NoP -Command \"[Reflection.Assembly]::('L'+'oad')($bytes)\"",
+          "IntegrityLevel": "Medium"
+        }
+      },
+      {
+        "description": "Encoded command that only references [Reflection.Assembly] and has no obfuscated Load call",
+        "event": {
+          "EventID": 1,
+          "Computer": "SRV-APP-03.andes.example.com",
+          "User": "ANDES\\svc_deploy",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "CommandLine": "powershell.exe -NoProfile -EncodedCommand WwBSAGUAZgBsAGUAYwB0AGkAbwBuAC4AQQBzAHMAZQBtAGIAbAB5AF0A",
+          "IntegrityLevel": "System"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

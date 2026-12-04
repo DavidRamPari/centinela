@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "48437c39-9e5f-47fb-af95-3d663c3f2919",
+    "title": "UAC Disabled",
+    "level": "medium",
+    "status": "stable",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_uac_disable.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_uac_disable.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso estableció el valor de registro EnableLUA de Policies\\System en 0, lo que desactiva el Control de cuentas de usuario (UAC) en el equipo después del próximo reinicio.",
+      "what_it_detects": "Eventos de modificación del registro (Sysmon EventID 13) cuyo TargetObject contiene \\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA y cuyo Details es DWORD (0x00000000).",
+      "why_it_matters": "Al desactivar UAC desaparece la solicitud de consentimiento y los procesos de administrador se ejecutan con token completo. Los atacantes lo hacen para abusar del mecanismo de elevación (ATT&CK T1548.002) y conservar privilegios.",
+      "triage_steps": [
+        "Revise Image, User y ProcessId del evento. Identifique si el cambio lo hizo reg.exe, powershell.exe, regedit.exe, un instalador o un binario desconocido.",
+        "Busque la creación del proceso con ese ProcessId. Analice CommandLine, ParentImage y la línea de comandos del padre en busca de scripts, Office o ejecución remota (wmiprvse.exe, psexesvc.exe).",
+        "Determine si el valor se aplicó de forma local o mediante GPO (gpsvc, svchost). Consulte a los responsables de las GPO si alguna directiva desactiva UAC legítimamente.",
+        "Revise el mismo equipo ±15 minutos: otros cambios en Policies\\System (ConsentPromptBehaviorAdmin, LocalAccountTokenFilterPolicy), manipulación de Defender, servicios nuevos o tareas programadas.",
+        "Pivote por el usuario: inicios de sesión recientes (tipos 3 y 10), IP de origen y alertas previas de la misma cuenta y del mismo equipo.",
+        "Verifique si el equipo se reinició después del cambio, ya que la configuración solo se aplica tras un reinicio."
+      ],
+      "false_positives": [
+        "La regla indica que los falsos positivos son desconocidos.",
+        "Instaladores de aplicaciones heredadas o scripts de TI que desactivan UAC por compatibilidad.",
+        "Imágenes de laboratorio, quioscos o equipos de compilación mal configuradas, y administradores que prueban configuraciones."
+      ],
+      "response_steps": [
+        "Valide el cambio con el responsable del equipo o con el ticket de cambio. Escale si no se puede justificar.",
+        "Si es malicioso, aísle el endpoint y preserve el árbol de procesos, los binarios y las hives del registro.",
+        "Restaure EnableLUA a 1, revierta los cambios de directiva relacionados y reinicie el equipo de forma controlada.",
+        "Busque mecanismos de persistencia y robo de credenciales. Restablezca las contraseñas de las cuentas afectadas y busque la misma línea de comandos o el mismo hash en todo el parque."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el cambio debilita gravemente la seguridad del equipo y rara vez es legítimo, pero por sí solo no prueba que el equipo esté comprometido."
+    },
+    "en": {
+      "summary": "A process set the registry value EnableLUA under Policies\\System to 0, which turns off User Account Control on this host after the next reboot.",
+      "what_it_detects": "Registry set events (Sysmon EventID 13) where TargetObject contains \\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA and Details is DWORD (0x00000000).",
+      "why_it_matters": "Turning off UAC removes the consent prompt and runs all administrator processes with full tokens. Attackers do this to abuse elevation control (ATT&CK T1548.002) and to keep privileged access for later.",
+      "triage_steps": [
+        "Look at Image, User and ProcessId in the event. Note whether the write came from reg.exe, powershell.exe, regedit.exe, an installer or an unknown binary.",
+        "Get the process creation event for that ProcessId. Review CommandLine, ParentImage and the parent's command line for scripts, Office parents or remote execution such as wmiprvse.exe or psexesvc.exe.",
+        "Check whether the value was set locally or by Group Policy (gpsvc, svchost). Ask the GPO owners whether a policy legitimately disables UAC.",
+        "Review the same host from 15 minutes before to 15 minutes after the change. Look for other Policies\\System changes (ConsentPromptBehaviorAdmin, LocalAccountTokenFilterPolicy), Defender tampering, new services or scheduled tasks.",
+        "Pivot on the user. Check recent logons (type 3 and type 10), source IPs and earlier alerts for this account and host.",
+        "Find out whether the host rebooted after the change, because the setting only takes effect after a reboot."
+      ],
+      "false_positives": [
+        "The rule lists the false positives as unknown.",
+        "Legacy application installers or IT scripts that disable UAC for compatibility.",
+        "Lab, kiosk or build machine images that are hardened in the wrong direction, and administrators testing settings."
+      ],
+      "response_steps": [
+        "Confirm the change with the system owner or the change ticket. Escalate if it cannot be explained.",
+        "If it is malicious, isolate the host and preserve the process tree, the binaries and the registry hives.",
+        "Set EnableLUA back to 1, undo any related policy changes, then reboot under change control.",
+        "Look for persistence and credential theft. Reset passwords for the affected accounts, then search the fleet for the same command line or hash."
+      ],
+      "severity_rationale": "Medium fits because the change seriously weakens host security and is rarely legitimate, but on its own it does not prove the host is compromised."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets EnableLUA to 0 (Atomic Red Team style)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\jperez",
+          "ProcessId": 4312
+        }
+      },
+      {
+        "description": "PowerShell disables UAC through Set-ItemProperty",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0187.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\mrojas",
+          "ProcessId": 7720
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "EnableLUA is set back to 1 (UAC re-enabled), so Details does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\admin.it",
+          "ProcessId": 5120
+        }
+      },
+      {
+        "description": "A different value in the same key is set to 0, so TargetObject does not contain EnableLUA",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\ConsentPromptBehaviorUser",
+          "Details": "DWORD (0x00000000)",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 1288
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

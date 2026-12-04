@@ -1,0 +1,115 @@
+{
+  "rule": {
+    "id": "0adfbc14-0ed1-11eb-adc1-0242ac120002",
+    "title": "Invoke-Obfuscation VAR+ Launcher - PowerShell",
+    "level": "high",
+    "status": "test",
+    "author": "Jonathan Cheong, oscd.community",
+    "path": "windows/powershell/powershell_script/posh_ps_invoke_obfuscation_var.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_invoke_obfuscation_var.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell contiene un lanzador de cmd que guarda código en una variable de entorno con 'set' y lo reconstruye con el operador de formato -f, el patrón VAR+ de Invoke-Obfuscation. Este patrón casi nunca aparece en scripts legítimos.",
+      "what_it_detects": "Eventos 4104 (Script Block Logging) donde ScriptBlockText coincide con una regex que busca cmd /c o /r, 'set' con un nombre de variable de 3 a 6 letras, marcadores de formato como {0}{1} seguidos de \\\" y el operador -f.",
+      "why_it_matters": "Los atacantes usan variables de entorno y cadenas de formato para esconder comandos de PowerShell frente a firmas y analistas (T1027, ofuscación). Luego los ejecutan con PowerShell (T1059.001), a menudo como etapa de descarga o ejecución de un payload.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Reconstruya la cadena final ordenando los fragmentos según los índices {n} y el operador -f, sin ejecutarla.",
+        "Reúna los eventos 4104 que comparten el mismo ScriptBlockId y revise los bloques posteriores, donde suele aparecer el código ya desofuscado.",
+        "Identifique el host (Computer) y el usuario. Consulte la creación de procesos (4688/Sysmon 1) para ver cmd.exe, powershell.exe, el proceso padre y la línea de comandos.",
+        "Revise qué hizo el host en un rango de ±15 minutos: conexiones de red, DNS, archivos nuevos, servicios, tareas programadas y claves Run.",
+        "Busque URLs, IPs o dominios en la cadena reconstruida y compárelos con inteligencia de amenazas y con los registros de proxy.",
+        "Revise alertas anteriores para el mismo host y el mismo usuario, y busque este patrón en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Pruebas de red team o pentesting autorizadas con Invoke-Obfuscation; confírmelas con el equipo responsable.",
+        "Herramientas de administración o empaquetadores que ofuscan scripts a propósito. Son poco comunes y deben validarse."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa reconstruyendo el comando y revisando la telemetría del proceso.",
+        "Si se confirma, aísle el endpoint y suspenda o restablezca las credenciales del usuario afectado.",
+        "Elimine la persistencia y los artefactos que encontró, y bloquee los IOC (dominios, IPs, hashes).",
+        "Busque los mismos IOC en toda la flota, restaure el sistema a un estado conocido y mantenga activo Script Block Logging."
+      ],
+      "severity_rationale": "Es nivel high porque esta ofuscación con variables de entorno es típica de lanzadores maliciosos y casi no tiene uso legítimo."
+    },
+    "en": {
+      "summary": "A PowerShell script block contains a cmd launcher that stores code in an environment variable with 'set' and rebuilds it with the -f format operator, Invoke-Obfuscation's VAR+ pattern. Legitimate scripts almost never use this pattern.",
+      "what_it_detects": "Event 4104 (Script Block Logging) where ScriptBlockText matches a regex for cmd /c or /r, 'set' with a 3-6 letter variable name, format placeholders such as {0}{1} followed by \\\" and the -f operator.",
+      "why_it_matters": "Attackers use environment variables and format strings to hide PowerShell commands from signatures and analysts (T1027, obfuscation). They then run them with PowerShell (T1059.001), often as a stage that downloads or runs a payload.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Rebuild the final string by ordering the fragments by their {n} indexes and the -f operator, without running it.",
+        "Gather the 4104 events that share the same ScriptBlockId and check later blocks, which often contain the deobfuscated code.",
+        "Identify the host (Computer) and user. Check process creation (4688/Sysmon 1) for cmd.exe, powershell.exe, the parent process and the command line.",
+        "Check what the host did within +/-15 minutes: network connections, DNS, new files, services, scheduled tasks and Run keys.",
+        "Pull URLs, IPs or domains from the rebuilt string and compare them with threat intelligence and proxy logs.",
+        "Review earlier alerts for the same host and user, and hunt for this pattern on other endpoints."
+      ],
+      "false_positives": [
+        "The rule documents no known false positives.",
+        "Authorized red team or penetration tests that use Invoke-Obfuscation; confirm with the responsible team.",
+        "Admin tools or packers that obfuscate scripts on purpose. These are rare and need validation."
+      ],
+      "response_steps": [
+        "Confirm malicious activity by rebuilding the command and reviewing process telemetry.",
+        "If confirmed, isolate the endpoint and disable or reset the affected user's credentials.",
+        "Remove the persistence and artifacts you found, and block the IOCs (domains, IPs, hashes).",
+        "Search the fleet for the same IOCs, restore the host to a known-good state and keep Script Block Logging enabled."
+      ],
+      "severity_rationale": "High fits because this environment-variable obfuscation is typical of malicious launchers and has almost no legitimate use."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "cmd launcher that sets an environment variable holding a format-string obfuscated command (VAR+ pattern)",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b4d-4e2a-9f10-5c6d7e8f9a01",
+          "Path": "",
+          "ScriptBlockText": "cmd.exe /c \"set kqzx=iex ((\\\"{1}{0}\\\" -f 'Host hello','Write-'))&&powershell -NoProfile ${env:kqzx}\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate cmd /c set of an environment variable without format-operator obfuscation",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "Path": "C:\\Scripts\\setup-java.ps1",
+          "ScriptBlockText": "cmd.exe /c \"set JAVA_HOME=C:\\Program Files\\Java&& java -version\""
+        }
+      },
+      {
+        "description": "Ordinary PowerShell format operator use with no cmd/set launcher",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "ScriptBlockId": "b7c6d5e4-f3a2-4b1c-9d8e-7f6a5b4c3d2e",
+          "Path": "C:\\Scripts\\report.ps1",
+          "ScriptBlockText": "$msg = \"{0} items processed on {1}\" -f $count, $env:COMPUTERNAME; Write-Output $msg"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

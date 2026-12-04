@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "6d44fb93-e7d2-475c-9d3d-54c9c1e33427",
+    "title": "BITS Transfer Job With Uncommon Or Suspicious Remote TLD",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/builtin/bits_client/win_bits_client_new_transfer_via_uncommon_tld.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/bits_client/win_bits_client_new_transfer_via_uncommon_tld.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1197"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó un trabajo de transferencia BITS para descargar desde una URL que no es .com ni pertenece a las CDN de Microsoft o Mozilla excluidas. Por ejemplo, una IP directa o un TLD poco común.",
+      "what_it_detects": "El evento 16403 del cliente BITS (nuevo trabajo de transferencia) cuyo RemoteName no contiene '.com/', '.azureedge.net/', '.sfx.ms/', download.mozilla.org, cdn.onenote.net, cdn.office.net ni tscdn.m365.static.microsoft.",
+      "why_it_matters": "Los atacantes abusan de BITS Jobs (T1197) para descargar payloads de forma sigilosa, mantener persistencia tras reinicios y ejecutar comandos al completarse el trabajo. El tráfico se confunde con transferencias legítimas de Windows.",
+      "triage_steps": [
+        "Revise RemoteName: dominio, TLD o IP directa, nombre y extensión del archivo. Consulte la reputación del dominio y la antigüedad de su registro.",
+        "Revise LocalName para ver la ruta de destino. Rutas como %TEMP%, %APPDATA% o C:\\Users\\Public resultan más sospechosas.",
+        "Identifique el proceso que creó el trabajo y su propietario con processPath y jobOwner. Revise con atención bitsadmin.exe, powershell.exe (Start-BitsTransfer) o binarios desconocidos.",
+        "Busque en los logs de creación de procesos del host, +/- 15 minutos, líneas con bitsadmin /SetNotifyCmdLine, /Addfile o Start-BitsTransfer, y revise sus procesos padre.",
+        "Ejecute 'bitsadmin /list /allusers /verbose' o Get-BitsTransfer -AllUsers para buscar trabajos persistentes o comandos de notificación.",
+        "Revise los logs de proxy y DNS para ver si otros hosts contactaron el dominio, y busque alertas previas del mismo host o usuario."
+      ],
+      "false_positives": [
+        "Actualizadores o agentes legítimos que usan BITS con dominios .org, .net u otros que no son .com.",
+        "Scripts internos que descargan desde servidores de intranet, direcciones IP o dominios corporativos que no son .com.",
+        "Componentes del sistema operativo o del navegador que descargan desde CDN no incluidas en los filtros."
+      ],
+      "response_steps": [
+        "Antes de actuar, verifique la reputación de la URL, el hash del archivo y el proceso creador.",
+        "Si se confirma la actividad maliciosa, aísle el host. Respalde los detalles del trabajo y luego cancélelo con bitsadmin /cancel o Remove-BitsTransfer.",
+        "Ponga en cuarentena el archivo descargado, obtenga su hash y busque el mismo RemoteName o hash en otros equipos.",
+        "Bloquee el dominio o la IP en el proxy y el DNS, elimine la persistencia, restablezca credenciales afectadas y agregue exclusiones para fuentes legítimas verificadas."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque descargar por BITS desde TLD poco comunes es un abuso conocido, pero el filtro es amplio y genera alertas con descargas legítimas .org o .net."
+    },
+    "en": {
+      "summary": "A BITS transfer job was created to download from a URL that is not under .com or one of the excluded Microsoft/Mozilla CDNs. Examples are a bare IP address or a less common TLD.",
+      "what_it_detects": "BITS client event 16403 (new transfer job) where RemoteName does not contain '.com/', '.azureedge.net/', '.sfx.ms/', download.mozilla.org, cdn.onenote.net, cdn.office.net or tscdn.m365.static.microsoft.",
+      "why_it_matters": "Attackers use BITS Jobs (T1197) to download payloads quietly, persist across reboots and run commands when a job completes. The traffic blends in as normal Windows background transfers.",
+      "triage_steps": [
+        "Read RemoteName: check the domain, TLD or raw IP, the file name and extension. Look the domain up in threat intel and check its registration age.",
+        "Check LocalName for the destination path. Writes to user-writable folders such as %TEMP%, %APPDATA% or C:\\Users\\Public are more suspicious.",
+        "Find the process and job owner that created the job, using processPath and jobOwner. bitsadmin.exe, powershell.exe (Start-BitsTransfer) or an unknown binary need a closer look.",
+        "Search process creation logs on the host within +/- 15 minutes for bitsadmin /SetNotifyCmdLine, /Addfile or Start-BitsTransfer command lines and their parent processes.",
+        "Run 'bitsadmin /list /allusers /verbose' or Get-BitsTransfer -AllUsers. Look for persistent jobs and notify command lines.",
+        "Check proxy and DNS logs for the domain from other hosts, and look for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "Legitimate software updaters or agents that use BITS with .org, .net or other non-.com domains.",
+        "Internal scripts that download from intranet hosts, IP addresses or corporate domains outside .com.",
+        "Browser or OS components that download from CDNs not covered by the filters."
+      ],
+      "response_steps": [
+        "Confirm the download is malicious from the URL reputation, file hash and creating process before you act.",
+        "If confirmed, isolate the host and cancel the job with bitsadmin /cancel or Remove-BitsTransfer, keeping a copy of the job details first.",
+        "Quarantine the downloaded file, collect its hash and hunt for the same RemoteName or hash across the fleet.",
+        "Block the domain or IP at the proxy and DNS, remove any persistence, reset affected credentials, and tune exclusions for verified legitimate sources."
+      ],
+      "severity_rationale": "Medium fits because BITS downloads from uncommon TLDs are a known abuse pattern, but the filter is broad and legitimate .org/.net downloads will trigger it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "bitsadmin job downloading an executable from a raw IP address to a user temp folder",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.org",
+          "jobTitle": "upd",
+          "jobOwner": "ANDES\\jperez",
+          "processPath": "C:\\Windows\\System32\\bitsadmin.exe",
+          "RemoteName": "http://203.0.113.45/files/svchelper.exe",
+          "LocalName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchelper.exe"
+        }
+      },
+      {
+        "description": "PowerShell Start-BitsTransfer from a .org domain, which the filters do not exclude",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0207.andes.example.org",
+          "jobTitle": "BITS Transfer",
+          "jobOwner": "ANDES\\mrojas",
+          "processPath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "RemoteName": "https://cdn-files.example.org/tools/loader.dll",
+          "LocalName": "C:\\Users\\Public\\loader.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate download from a .com domain, excluded by filter_main_generic",
+        "event": {
+          "EventID": 16403,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.org",
+          "jobTitle": "AgentUpdate",
+          "jobOwner": "NT AUTHORITY\\SYSTEM",
+          "processPath": "C:\\Program Files\\ExampleAgent\\agentsvc.exe",
+          "RemoteName": "https://updates.example.com/agent/agent-5.2.1.msi",
+          "LocalName": "C:\\ProgramData\\ExampleAgent\\agent-5.2.1.msi"
+        }
+      },
+      {
+        "description": "Non-.org/IP job event that is not 16403 (job completed event 59), so selection fails",
+        "event": {
+          "EventID": 59,
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Computer": "WS-0142.andes.example.org",
+          "name": "upd",
+          "url": "http://203.0.113.45/files/svchelper.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "152f3630-77c1-4284-bcc0-4cc68ab2f6e7",
+    "title": "Shell Open Registry Keys Manipulation",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/registry/registry_event/registry_event_shell_open_keys_manipulation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_shell_open_keys_manipulation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.001",
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió en las claves shell\\open\\command de las clases ms-settings o exefile. Es una técnica común para evadir UAC mediante binarios con autoelevación, como fodhelper.exe, o para secuestrar la forma en que se abren los ejecutables.",
+      "what_it_detects": "Eventos de registro SetValue sobre Classes\\ms-settings\\shell\\open\\command ((Default), DelegateExecute o un SymbolicLinkValue que apunta a \\Software\\Classes\\{...}) o sobre Classes\\exefile\\shell\\open\\command\\(Default). Se excluyen los valores vacíos y los GUID COM predeterminados de Windows.",
+      "why_it_matters": "Los binarios con autoelevación, como fodhelper.exe o computerdefaults.exe, leen el handler ms-settings del usuario y lo ejecutan con integridad alta sin mostrar el aviso de UAC (T1548.002). Modificar el comando open de exefile secuestra la asociación de archivos para lograr persistencia (T1546.001).",
+      "triage_steps": [
+        "Revise TargetObject y Details: identifique el hive (SID en HKU o HKCU), la clase (ms-settings o exefile) y el comando o CLSID que se escribió.",
+        "Identifique el proceso que escribió el valor (Image, ProcessId) y el usuario. Preste atención a reg.exe, powershell.exe, scripts o binarios en rutas con permisos de escritura del usuario.",
+        "Busque fodhelper.exe, computerdefaults.exe, sdclt.exe o binarios similares con autoelevación en el mismo host, en una ventana de +/- 15 minutos.",
+        "Revise los procesos hijos que esos binarios lanzaron con integridad alta y confirme si el payload indicado en Details llegó a ejecutarse.",
+        "Si se trata de un SymbolicLinkValue, resuelva la clave \\Software\\Classes\\{CLSID} de destino y revise su contenido.",
+        "Obtenga el hash del payload referenciado y verifique su reputación, firmante y fecha de creación. Revise alertas previas del host y del usuario.",
+        "Verifique si la clave se eliminó poco después, una limpieza típica tras evadir UAC."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos. Un caso poco frecuente es un software que registra legítimamente un handler ms-settings personalizado.",
+        "Administradores o ejercicios de red team que reparan o prueban la asociación de archivos de exefile."
+      ],
+      "response_steps": [
+        "Confirme que el valor es malicioso revisando el proceso que lo escribió, el payload y cualquier proceso hijo elevado.",
+        "Aísle el endpoint si un payload se ejecutó con integridad alta, y preserve el hive del registro y el payload.",
+        "Tras verificarlos, elimine los valores maliciosos de shell\\open\\command y restaure la asociación predeterminada de exefile (\"%1\" %*).",
+        "Finalice y ponga en cuarentena el payload, restablezca las credenciales del usuario y busque la misma clave en el resto de los equipos.",
+        "Evalúe configurar UAC en Notificar siempre y retirar los privilegios de administrador local a los usuarios estándar."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque las escrituras legítimas en estas claves son raras y habilitan directamente la escalada de privilegios o la persistencia."
+    },
+    "en": {
+      "summary": "A process wrote to the shell\\open\\command keys of the ms-settings or exefile classes. This is a common way to bypass UAC through auto-elevating binaries such as fodhelper.exe, or to hijack how executables are opened.",
+      "what_it_detects": "Registry SetValue events on Classes\\ms-settings\\shell\\open\\command (Default, DelegateExecute, or a SymbolicLinkValue pointing to \\Software\\Classes\\{...}) or on Classes\\exefile\\shell\\open\\command\\(Default). Empty values and known default Windows COM handler GUIDs are excluded.",
+      "why_it_matters": "Auto-elevating binaries like fodhelper.exe or computerdefaults.exe read the user's ms-settings handler and run it at high integrity without a UAC prompt (T1548.002). Changing exefile's open command hijacks a file association for persistence (T1546.001).",
+      "triage_steps": [
+        "Read TargetObject and Details: note the hive (HKU SID or HKCU), the class (ms-settings or exefile) and the command or CLSID that was written.",
+        "Identify the writer from Image and ProcessId, along with the user. Note reg.exe, powershell.exe, scripts, or binaries running from user-writable paths.",
+        "Look for fodhelper.exe, computerdefaults.exe, sdclt.exe or similar auto-elevating binaries on the same host within +/- 15 minutes.",
+        "Look for child processes spawned at high integrity by those binaries, and whether the payload named in Details actually ran.",
+        "For a SymbolicLinkValue, resolve the target \\Software\\Classes\\{CLSID} key and review what it contains.",
+        "Get the hash of the referenced payload and check reputation, signer and creation time. Review earlier alerts for this host and user.",
+        "Check whether the key was deleted again soon afterward, which is typical cleanup after a UAC bypass."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. Rare cases include software that legitimately registers a custom ms-settings handler.",
+        "Administrators or red-team exercises repairing or testing file associations for exefile."
+      ],
+      "response_steps": [
+        "Confirm the value is malicious by checking the writer, payload and any elevated child process.",
+        "Isolate the endpoint if a payload ran at high integrity, and preserve the registry hive and payload.",
+        "Remove the malicious shell\\open\\command values and restore the default exefile association (\"%1\" %*) after you verify them.",
+        "Terminate and quarantine the payload, reset the user's credentials, and hunt for the same key across the fleet.",
+        "Consider setting UAC to Always notify and removing local admin rights from standard users."
+      ],
+      "severity_rationale": "High fits because legitimate writes to these keys are rare, and they directly enable privilege escalation or persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "powershell.exe sets the ms-settings open command to a payload before running fodhelper.exe (UAC bypass).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6120,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\ms-settings\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Users\\Public\\update.exe"
+        }
+      },
+      {
+        "description": "A SymbolicLinkValue redirects the ms-settings command key to a custom CLSID under Software\\Classes.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svc.exe",
+          "ProcessId": 4388,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\ms-settings\\shell\\open\\command\\SymbolicLinkValue",
+          "Details": "\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\{0A1B2C3D-1111-2222-3333-444455556666}"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "DelegateExecute is set to a default Windows COM handler GUID, which filter_main_default_com excludes.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 3020,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\ms-settings\\shell\\open\\command\\DelegateExecute",
+          "Details": "{4ED3A719-CEA8-4BD9-910D-E252F997AFC2}"
+        }
+      },
+      {
+        "description": "An empty value is written to the ms-settings (Default) command, which filter_main_empty excludes.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "ProcessId": 1288,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104_Classes\\ms-settings\\shell\\open\\command\\(Default)",
+          "Details": "(Empty)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

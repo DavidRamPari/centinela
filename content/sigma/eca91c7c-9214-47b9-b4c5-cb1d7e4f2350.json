@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "eca91c7c-9214-47b9-b4c5-cb1d7e4f2350",
+    "title": "Uncommon Outbound Kerberos Connection - Security",
+    "level": "medium",
+    "status": "test",
+    "author": "Ilyas Ochkov, oscd.community",
+    "path": "windows/builtin/security/win_security_susp_outbound_kerberos_connection.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_susp_outbound_kerberos_connection.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso distinto de lsass.exe abrió una conexión permitida hacia el puerto Kerberos 88 (evento 5156 de WFP). Puede indicar que una herramienta como Rubeus solicita o manipula tickets directamente contra un controlador de dominio.",
+      "what_it_detects": "Eventos de seguridad 5156 (Windows Filtering Platform permitió una conexión) con DestPort 88, excluyendo lsass.exe, Chrome, Firefox y tomcat8.exe según el campo Application.",
+      "why_it_matters": "En Windows, normalmente solo LSASS habla Kerberos con el KDC. Un proceso de usuario que lo hace sugiere abuso de tickets: Kerberoasting (T1558.003), solicitud de TGT/TGS con hashes robados, abuso de delegación o movimiento lateral.",
+      "triage_steps": [
+        "Revise el campo Application: ruta, nombre y ubicación (Temp, AppData, Downloads, carpetas compartidas son sospechosas). Obtenga el hash y verifique firma y reputación.",
+        "Confirme que DestAddress es un controlador de dominio legítimo; una IP externa o desconocida en el puerto 88 eleva la gravedad.",
+        "Use ProcessID para ubicar el proceso en EDR o Sysmon (evento 1): CommandLine, ParentImage, usuario y procesos hijos; busque argumentos como kerberoast, asktgt, s4u o ptt.",
+        "En los DC, busque eventos 4768/4769 del mismo host en +/- 15 minutos, especialmente TGS con cifrado RC4 (0x17) para muchas cuentas de servicio.",
+        "Revise eventos 4624/4648 y alertas previas del mismo host y usuario para detectar uso de credenciales alternas o movimiento lateral.",
+        "Compare contra la línea base: ¿la aplicación genera tráfico al puerto 88 en otros equipos de forma habitual?"
+      ],
+      "false_positives": [
+        "Navegadores u otros clientes no incluidos en los filtros (Edge, Java, clientes SSO) que hacen autenticación Kerberos propia.",
+        "Aplicaciones de terceros con implementación Kerberos propia, como servidores Java, agentes de monitoreo o herramientas de escaneo autorizadas.",
+        "Ejercicios de red team o pentest autorizados que usan Rubeus o herramientas similares."
+      ],
+      "response_steps": [
+        "Valide con el dueño del equipo y del software si la aplicación es esperada; si lo es, agréguela a la línea base con ruta exacta.",
+        "Si es sospechosa, aísle el endpoint desde EDR y preserve memoria, el binario y los logs antes de eliminar nada.",
+        "Identifique las cuentas cuyos tickets se solicitaron; restablezca contraseñas de cuentas de servicio expuestas y de usuarios comprometidos.",
+        "Si hay indicios de abuso de TGT o delegación, purgue tickets, revise configuraciones de delegación y escale a respuesta a incidentes."
+      ],
+      "severity_rationale": "Nivel medio porque el comportamiento es un buen indicador de abuso de Kerberos, pero aplicaciones legítimas no filtradas lo generan y requiere línea base y contexto."
+    },
+    "en": {
+      "summary": "A process other than lsass.exe made a permitted connection to Kerberos port 88 (WFP event 5156). This may mean a tool such as Rubeus is requesting or abusing tickets directly against a domain controller.",
+      "what_it_detects": "Security event 5156 (Windows Filtering Platform permitted a connection) with DestPort 88, excluding lsass.exe, Chrome, Firefox and tomcat8.exe by the Application field.",
+      "why_it_matters": "On Windows only LSASS normally talks Kerberos to the KDC. A user process doing so suggests ticket abuse: Kerberoasting (T1558.003), TGT/TGS requests with stolen hashes, delegation abuse or lateral movement.",
+      "triage_steps": [
+        "Inspect Application: path, name and location (Temp, AppData, Downloads, shares are suspicious). Get the hash and check signature and reputation.",
+        "Confirm DestAddress is a legitimate domain controller; an external or unknown IP on port 88 raises severity.",
+        "Use ProcessID to find the process in EDR or Sysmon event 1: CommandLine, ParentImage, user, child processes; look for kerberoast, asktgt, s4u or ptt arguments.",
+        "On DCs, search 4768/4769 events from the same host within +/- 15 minutes, especially RC4 (0x17) TGS requests for many service accounts.",
+        "Review 4624/4648 events and earlier alerts for the same host and user for alternate credentials or lateral movement.",
+        "Compare against baseline: does this application routinely reach port 88 on other hosts?"
+      ],
+      "false_positives": [
+        "Browsers or clients not covered by the filters (Edge, Java, SSO clients) performing their own Kerberos authentication.",
+        "Third-party applications with their own Kerberos stack, such as Java servers, monitoring agents or authorized scanners.",
+        "Authorized red team or penetration tests using Rubeus or similar tools."
+      ],
+      "response_steps": [
+        "Validate with the host and software owner whether the application is expected; if so, baseline it by exact path.",
+        "If suspicious, isolate the endpoint via EDR and preserve memory, the binary and logs before removing anything.",
+        "Identify accounts whose tickets were requested; reset exposed service account and compromised user passwords.",
+        "If TGT or delegation abuse is indicated, purge tickets, review delegation settings and escalate to incident response."
+      ],
+      "severity_rationale": "Medium because it is a good indicator of Kerberos abuse, but unfiltered legitimate applications also trigger it, so baseline and context are needed."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Rubeus run from a user Temp folder connects to the DC on port 88",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Direction": "%%14593",
+          "Application": "\\device\\harddiskvolume3\\users\\jperez\\appdata\\local\\temp\\rubeus.exe",
+          "ProcessID": 6124,
+          "SourceAddress": "192.0.2.45",
+          "SourcePort": 51872,
+          "DestAddress": "192.0.2.10",
+          "DestPort": 88,
+          "Protocol": 6
+        }
+      },
+      {
+        "description": "PowerShell directly contacting the KDC on port 88",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0207.andes.example.com",
+          "Direction": "%%14593",
+          "Application": "\\device\\harddiskvolume2\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe",
+          "ProcessID": 4410,
+          "SourceAddress": "192.0.2.77",
+          "SourcePort": 53011,
+          "DestAddress": "192.0.2.10",
+          "DestPort": 88,
+          "Protocol": 6
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal Kerberos traffic from lsass.exe, excluded by filter_main_lsass",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Direction": "%%14593",
+          "Application": "\\device\\harddiskvolume3\\windows\\system32\\lsass.exe",
+          "ProcessID": 712,
+          "SourceAddress": "192.0.2.45",
+          "SourcePort": 51870,
+          "DestAddress": "192.0.2.10",
+          "DestPort": 88,
+          "Protocol": 6
+        }
+      },
+      {
+        "description": "Chrome performing Kerberos authentication, excluded by filter_optional_chrome",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "Direction": "%%14593",
+          "Application": "\\device\\harddiskvolume3\\program files\\google\\chrome\\application\\chrome.exe",
+          "ProcessID": 8820,
+          "SourceAddress": "192.0.2.45",
+          "SourcePort": 51901,
+          "DestAddress": "192.0.2.10",
+          "DestPort": 88,
+          "Protocol": 6
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

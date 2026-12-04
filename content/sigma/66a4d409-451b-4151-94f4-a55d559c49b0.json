@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "66a4d409-451b-4151-94f4-a55d559c49b0",
+    "title": "PowerShell Deleted Mounted Share",
+    "level": "medium",
+    "status": "test",
+    "author": "oscd.community, @redcanary, Zach Stanford @svch0st",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_mounted_share_deletion.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_mounted_share_deletion.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1070.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell llamó a Remove-SmbShare o Remove-FileShare para eliminar un recurso compartido. Puede ser administración legítima o un atacante que borra los recursos compartidos que usó durante una intrusión.",
+      "what_it_detects": "Eventos 4104 de Script Block Logging cuyo ScriptBlockText contiene 'Remove-SmbShare' o 'Remove-FileShare'. Se excluye la carga del módulo FileShare.cdxml (Storage), que define estos cmdlets sin ejecutarlos.",
+      "why_it_matters": "MITRE ATT&CK T1070.005 (Network Share Connection Removal): después de preparar o sacar datos, el atacante elimina los recursos compartidos que creó para dejar menos rastros. Si el borrado se hizo para ocultar actividad, suele haber actividad maliciosa previa en el host.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo: identifique el nombre del recurso eliminado, parámetros como -Force y si el script incluye otros comandos (net share, Remove-Item, borrado de logs).",
+        "Identifique al usuario y el host (Computer). Confirme si la cuenta es de un administrador autorizado y si existe un ticket de cambio.",
+        "Reconstruya el script completo con ScriptBlockId si se dividió en varios eventos 4104 y revise Path para saber si vino de un archivo .ps1.",
+        "Busque eventos 4103/4104 y la creación de procesos (4688/Sysmon 1) en el mismo host +/- 15 minutos para conocer el proceso padre de powershell.exe.",
+        "Busque si ese recurso se creó antes (New-SmbShare, net share, evento 5142) y los accesos a él (5140/5145) desde IPs remotas.",
+        "Revise alertas previas del mismo usuario y del mismo host: movimiento lateral, staging de datos o borrado de logs."
+      ],
+      "false_positives": [
+        "Administradores o usuarios avanzados que eliminan sus recursos compartidos desde la línea de comandos.",
+        "Scripts de desmantelamiento o de cambios de configuración en servidores de archivos.",
+        "Herramientas de gestión o despliegue (DSC, SCCM, Ansible) que administran recursos compartidos SMB."
+      ],
+      "response_steps": [
+        "Confirme con el dueño del host o con el administrador si el borrado estaba planificado.",
+        "Si no está autorizado, aísle el endpoint y preserve los logs de PowerShell, Security y SMBServer.",
+        "Revise la cuenta usada: restablezca sus credenciales y revoque sus sesiones si hay indicios de compromiso.",
+        "Determine qué datos se expusieron mediante el recurso compartido y escale a respuesta a incidentes si hubo exfiltración."
+      ],
+      "severity_rationale": "Media: el comando es común en administración legítima, pero sin autorización indica limpieza posterior a una intrusión."
+    },
+    "en": {
+      "summary": "A PowerShell script block called Remove-SmbShare or Remove-FileShare to delete a share. This may be routine administration or an attacker cleaning up shares used during an intrusion.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains 'Remove-SmbShare' or 'Remove-FileShare'. It excludes loading of the Storage FileShare.cdxml module, which defines these cmdlets without running them.",
+      "why_it_matters": "MITRE ATT&CK T1070.005 (Network Share Connection Removal): after staging or exfiltrating data, attackers delete the shares they created to leave fewer traces. If the removal was meant to hide activity, there is usually earlier malicious activity on the host.",
+      "triage_steps": [
+        "Read the full ScriptBlockText: note the removed share name, flags such as -Force, and other commands in the script (net share, Remove-Item, log clearing).",
+        "Identify the user and host (Computer). Confirm whether the account belongs to an authorized admin and whether a change ticket exists.",
+        "Rebuild the full script using ScriptBlockId if it spans several 4104 events, and check Path to see whether it came from a .ps1 file.",
+        "Review 4103/4104 and process creation events (4688/Sysmon 1) on the same host within +/- 15 minutes to find the parent of powershell.exe.",
+        "Look for earlier creation of that share (New-SmbShare, net share, event 5142) and remote access to it (5140/5145) from source IPs.",
+        "Check earlier alerts for the same user and host: lateral movement, data staging or log clearing."
+      ],
+      "false_positives": [
+        "Administrators or power users removing their own shares from the command line.",
+        "Decommissioning or configuration-change scripts on file servers.",
+        "Management or deployment tools (DSC, SCCM, Ansible) that manage SMB shares."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or administrator whether the removal was planned.",
+        "If unauthorized, isolate the endpoint and preserve PowerShell, Security and SMBServer logs.",
+        "Review the account used: reset credentials and revoke sessions if compromise is suspected.",
+        "Determine what data was exposed through the share and escalate to incident response if exfiltration occurred."
+      ],
+      "severity_rationale": "Medium: the command is common in legitimate administration, but when unauthorized it points to post-intrusion cleanup."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Interactive script block removing an ad-hoc staging share with -Force",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b44-4d8e-9a10-5c6d2e8f0a11",
+          "Path": "",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "Remove-SmbShare -Name 'Staging$' -Force"
+        }
+      },
+      {
+        "description": "Script file using Remove-FileShare from the Storage module",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "FS-02.andes.example.com",
+          "ScriptBlockId": "b81d0e44-2c9a-4f1b-8e3d-77a6c0d9e512",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\cleanup.ps1",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "Get-FileShare -Name 'Exports' | Remove-FileShare -Confirm:$false"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Loading of the FileShare.cdxml cmdletization module, excluded by the filter",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "FS-02.andes.example.com",
+          "ScriptBlockId": "c0a7e2f9-11d3-4b6e-a5c8-90e1f2d3b4a5",
+          "Path": "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules\\Storage\\FileShare.cdxml",
+          "MessageNumber": 1,
+          "MessageTotal": 4,
+          "ScriptBlockText": "# FileShare.cdxml generated module\n$script:ClassName = 'ROOT/Microsoft/Windows/Storage/MSFT_FileShare'\n$__cmdletization_objectModelWrapper = [Microsoft.PowerShell.Cmdletization.Cim.CimCmdletAdapter] # ObjectModelWrapper\nfunction Remove-FileShare { $__cmdletization_methodParameter = [Microsoft.PowerShell.Cmdletization.MethodParameter]@{Name = 'InputObject'} }\nMicrosoft.PowerShell.Core\\Export-ModuleMember -Function 'Remove-FileShare'"
+        }
+      },
+      {
+        "description": "Admin only listing SMB shares, no removal",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "9d4e6b2a-3c5f-4a7e-b8d1-2e0f6a9c7b33",
+          "Path": "",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "Get-SmbShare | Where-Object { $_.Name -notlike '*$' } | Format-Table Name, Path"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

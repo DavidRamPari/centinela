@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "c4b890e5-8d8c-4496-8c66-c805753817cd",
+    "title": "Potential Process Hollowing Activity",
+    "level": "medium",
+    "status": "test",
+    "author": "Christopher Peacock '@securepeacock', SCYTHE '@scythe_io', Sittikorn S",
+    "path": "windows/process_tampering/proc_tampering_susp_process_hollowing.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_tampering/proc_tampering_susp_process_hollowing.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055.012"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Sysmon detectó que la imagen en memoria de un proceso ya no coincide con la imagen en disco (Type 'Image is replaced'). Puede indicar process hollowing, es decir, código malicioso ejecutándose dentro de un proceso de apariencia legítima.",
+      "what_it_detects": "Evento 25 de Sysmon (ProcessTampering) con Type 'Image is replaced' para un Image fuera de Program Files. Se excluyen WMIADAP.exe, Opera en AppData y Edge en WindowsApps.",
+      "why_it_matters": "El process hollowing (ATT&CK T1055.012) inicia un proceso legítimo en estado suspendido, sustituye su memoria por un payload y lo reanuda. Así el malware corre bajo un nombre confiable, evade defensas y puede heredar los privilegios de ese proceso.",
+      "triage_steps": [
+        "Anote Image, ProcessId, ProcessGuid, User y el host. Verifique si el binario es un objetivo típico de hollowing, como notepad.exe, svchost.exe, RegAsm.exe o explorer.exe.",
+        "Ubique el evento de creación (Sysmon 1) con el mismo ProcessGuid. Revise ParentImage y CommandLine en busca de padres inusuales, como Office, intérpretes de scripts o carpetas Temp.",
+        "Revise la actividad posterior en el mismo host en +/- 15 minutos: conexiones de red (Sysmon 3), consultas DNS, archivos escritos y procesos hijos.",
+        "Compare el hash y la firma en disco de Image con valores conocidos. Busque archivos sin firma o recién creados en la ruta del proceso padre.",
+        "Busque alertas previas de ProcessTampering o de inyección en el mismo host y para el mismo usuario.",
+        "Si cuenta con EDR, analice la memoria del proceso en busca de cabeceras PE inyectadas o firmas de payloads conocidos."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos, aunque algún software empaquetado o con autoactualización fuera de Program Files puede reemplazar su propia imagen.",
+        "Navegadores o aplicaciones legítimas instaladas por usuario en AppData que los filtros no cubren, como compilaciones portables basadas en Chromium."
+      ],
+      "response_steps": [
+        "Confirme el hollowing con la cadena de procesos padre, la evidencia en memoria y la actividad de red antes de actuar.",
+        "Si se confirma, conserve primero un volcado de memoria. Luego aísle el host mediante EDR y suspenda el proceso.",
+        "Identifique el loader que inició el proceso y elimínelo, junto con la persistencia y los archivos que haya dejado.",
+        "Restablezca las credenciales del usuario afectado si el proceso usó su token o accedió a credenciales. Después reinstale el host o restáurelo a un estado limpio."
+      ],
+      "severity_rationale": "Media, porque el reemplazo de imagen sugiere fuertemente una inyección, pero algún software legítimo automodificable también lo genera y se requiere contexto para confirmarlo."
+    },
+    "en": {
+      "summary": "Sysmon reported that a process's in-memory image no longer matches its image on disk (Type 'Image is replaced'). This can mean process hollowing, where malicious code runs inside a legitimate-looking process.",
+      "what_it_detects": "Sysmon Event ID 25 (ProcessTampering) with Type 'Image is replaced' for an Image outside Program Files, excluding WMIADAP.exe, Opera from AppData and the Edge WindowsApps binary.",
+      "why_it_matters": "Process hollowing (ATT&CK T1055.012) starts a legitimate process suspended, replaces its memory with a payload and resumes it. Malware runs under a trusted name, which evades defenses and can inherit that process's privileges.",
+      "triage_steps": [
+        "Record Image, ProcessId, ProcessGuid, User and host. Ask whether the binary is a common hollowing target such as notepad.exe, svchost.exe, RegAsm.exe or explorer.exe.",
+        "Find the process creation event (Sysmon 1) for that ProcessGuid. Review ParentImage, CommandLine and the parent's command line for unusual parents like Office, script hosts or Temp folders.",
+        "Check what the process did afterwards: network connections (Sysmon 3), DNS queries, files written and child processes on the same host within +/- 15 minutes.",
+        "Compare the on-disk hash and signature of Image with known-good values, and look for unsigned or recently dropped files in the parent's path.",
+        "Search for earlier ProcessTampering or injection alerts on the same host and for the same user.",
+        "If EDR is available, dump or scan the process memory for injected PE headers or known payload signatures."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives, but some software that packs itself or self-updates outside Program Files can replace its own image.",
+        "Legitimate browsers or apps installed per user under AppData that the filters do not cover, such as Chromium-based portable builds."
+      ],
+      "response_steps": [
+        "Confirm hollowing using the parent chain, memory evidence and network activity before taking action.",
+        "If confirmed, isolate the host through EDR and suspend the process. Preserve a memory dump first.",
+        "Find the loader that started the process and remove it, along with any persistence and dropped files.",
+        "Reset credentials for the affected user if the process ran with their token or accessed credentials, then reimage the host or restore it from a clean state."
+      ],
+      "severity_rationale": "Medium fits because image replacement strongly suggests injection, but some self-modifying legitimate software triggers it and it needs context to confirm."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "notepad.exe in System32 hollowed after being spawned by a script host",
+        "event": {
+          "EventID": 25,
+          "Type": "Image is replaced",
+          "Image": "C:\\Windows\\System32\\notepad.exe",
+          "ProcessId": 6120,
+          "ProcessGuid": "{4f1c2a10-7b3e-65a1-2c01-000000001a00}",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 14:03:12.415"
+        }
+      },
+      {
+        "description": "Executable in the user's Temp folder whose memory image was replaced",
+        "event": {
+          "EventID": 25,
+          "Type": "Image is replaced",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchost.exe",
+          "ProcessId": 7344,
+          "ProcessGuid": "{4f1c2a10-7b40-65a1-2d01-000000001a00}",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 14:05:40.002"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Image replacement in a Program Files application, excluded by filter_main_generic",
+        "event": {
+          "EventID": 25,
+          "Type": "Image is replaced",
+          "Image": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "ProcessId": 5012,
+          "ProcessGuid": "{4f1c2a10-7c00-65a1-3001-000000001a00}",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 15:10:01.120"
+        }
+      },
+      {
+        "description": "Per-user Opera browser in AppData, excluded by filter_optional_opera",
+        "event": {
+          "EventID": 25,
+          "Type": "Image is replaced",
+          "Image": "C:\\Users\\mrojas\\AppData\\Local\\Programs\\Opera\\opera.exe",
+          "ProcessId": 4480,
+          "ProcessGuid": "{4f1c2a10-7c10-65a1-3101-000000001a00}",
+          "User": "ANDES\\mrojas",
+          "Computer": "WS-0207.andes.example.com",
+          "UtcTime": "2024-03-12 15:22:47.733"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

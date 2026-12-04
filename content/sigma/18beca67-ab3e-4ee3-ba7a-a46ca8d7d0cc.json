@@ -1,0 +1,146 @@
+{
+  "rule": {
+    "id": "18beca67-ab3e-4ee3-ba7a-a46ca8d7d0cc",
+    "title": "Sysmon Channel Reference Deletion",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/builtin/security/win_security_sysmon_channel_reference_deletion.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_sysmon_channel_reference_deletion.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso desactivó el canal Microsoft-Windows-Sysmon/Operational o solicitó acceso DELETE a su registro de Publisher o Channel. Esto puede dejar de registrar los eventos de Sysmon aunque el servicio siga en ejecución.",
+      "what_it_detects": "Eventos de seguridad 4657 que cambian el valor Enabled a 0 en las claves WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational o WINEVT\\Publishers\\{5770385f-c22a-43e0-bf4c-06f5698ffbd9}, y eventos 4663 con AccessMask 0x10000 (DELETE) sobre esas mismas claves. Requiere auditoría SACL en esas claves.",
+      "why_it_matters": "Al desactivar el canal o borrar la referencia del publisher, Sysmon queda silenciado sin detener su servicio y el EDR o SIEM pierde la telemetría del endpoint. Corresponde a la modificación del registro (T1112) para debilitar las defensas, y suele preceder a otras acciones del atacante.",
+      "triage_steps": [
+        "Revise EventID, ObjectName, ObjectValueName, NewValue y AccessMask para confirmar qué clave se modificó o se abrió con DELETE y cuál fue el valor nuevo.",
+        "Identifique SubjectUserName, SubjectLogonId, ProcessName y ProcessId; confirme si el proceso (reg.exe, powershell.exe u otro binario) y la cuenta son esperables en ese host.",
+        "Correlacione el SubjectLogonId con el evento 4624 para obtener el tipo de logon y la IP de origen; valide si fue una sesión interactiva, RDP o remota.",
+        "Busque eventos 4688 o Sysmon 1 del mismo host +/- 15 minutos para reconstruir la línea de comandos y el proceso padre.",
+        "Compruebe si el canal de Sysmon dejó de enviar eventos al SIEM después de la alerta y si se vio el evento 4719 o el reinicio del servicio EventLog.",
+        "Revise alertas anteriores del mismo usuario y host, especialmente actividad de credenciales, movimiento lateral o manipulación de otras defensas."
+      ],
+      "false_positives": [
+        "Administradores o ingenieros que desinstalan, reinstalan o actualizan Sysmon y modifican el manifiesto o el canal durante el cambio.",
+        "Scripts de gestión de configuración o imágenes base que ajustan canales de Event Log, cuando están documentados en una ventana de cambio aprobada."
+      ],
+      "response_steps": [
+        "Verifique con el responsable del endpoint si existe un cambio aprobado; si no lo hay, trate el host como comprometido.",
+        "Aísle el endpoint de la red mediante el EDR y preserve los logs de seguridad y una copia de las claves WINEVT afectadas.",
+        "Restaure Enabled=1 o reinstale el manifiesto de Sysmon (sysmon -m) y confirme que vuelven a llegar eventos al SIEM.",
+        "Investigue la cuenta usada: restablezca credenciales, revise sus sesiones y busque persistencia en el host.",
+        "Analice el periodo sin telemetría con otras fuentes (logs de red, proxy, EDR) para identificar acciones ocultas."
+      ],
+      "severity_rationale": "Es alta porque silenciar Sysmon casi nunca es una operación legítima fuera de un cambio planificado y ciega la detección en el endpoint."
+    },
+    "en": {
+      "summary": "A process disabled the Microsoft-Windows-Sysmon/Operational channel or requested DELETE access to its Publisher or Channel registry key. Sysmon events may stop being logged while the service keeps running.",
+      "what_it_detects": "Security event 4657 setting the Enabled value to 0 under WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational or WINEVT\\Publishers\\{5770385f-c22a-43e0-bf4c-06f5698ffbd9}, and event 4663 with AccessMask 0x10000 (DELETE) on those keys. Requires SACL auditing on those keys.",
+      "why_it_matters": "Disabling the channel or deleting the publisher reference mutes Sysmon without stopping its service, blinding the SIEM on that endpoint. It is registry modification (T1112) used to impair defenses, often before further attacker activity.",
+      "triage_steps": [
+        "Check EventID, ObjectName, ObjectValueName, NewValue and AccessMask to confirm which key was changed or opened for DELETE and the new value.",
+        "Identify SubjectUserName, SubjectLogonId, ProcessName and ProcessId; decide whether the process (reg.exe, powershell.exe, other) and account are expected on this host.",
+        "Correlate SubjectLogonId with event 4624 to get logon type and source IP; determine whether it was interactive, RDP or remote.",
+        "Search 4688 or Sysmon 1 events on the same host within +/- 15 minutes to rebuild the command line and parent process.",
+        "Check whether Sysmon events stopped reaching the SIEM after the alert, and look for event 4719 or EventLog service restarts.",
+        "Review earlier alerts for the same user and host, especially credential access, lateral movement or other defense tampering."
+      ],
+      "false_positives": [
+        "Administrators uninstalling, reinstalling or upgrading Sysmon, which modifies the manifest or channel during the change.",
+        "Configuration management scripts or base images adjusting Event Log channels, when documented in an approved change window."
+      ],
+      "response_steps": [
+        "Confirm with the endpoint owner whether an approved change exists; if not, treat the host as compromised.",
+        "Isolate the endpoint via EDR and preserve Security logs and a copy of the affected WINEVT keys.",
+        "Restore Enabled=1 or reinstall the Sysmon manifest (sysmon -m) and confirm events reach the SIEM again.",
+        "Investigate the account used: reset credentials, review its sessions and hunt for persistence on the host.",
+        "Review the telemetry gap with other sources (network, proxy, EDR) to find hidden activity."
+      ],
+      "severity_rationale": "High because muting Sysmon is rarely legitimate outside a planned change and blinds endpoint detection."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "4657: reg.exe sets Enabled to 0 on the Sysmon Operational channel key",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational",
+          "ObjectValueName": "Enabled",
+          "OperationType": "%%1905",
+          "OldValueType": "%%1876",
+          "OldValue": "1",
+          "NewValueType": "%%1876",
+          "NewValue": "0",
+          "ProcessName": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": "0x1a2c"
+        }
+      },
+      {
+        "description": "4663: DELETE access (0x10000) on the Sysmon publisher GUID key",
+        "event": {
+          "EventID": 4663,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectServer": "Security",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{5770385f-c22a-43e0-bf4c-06f5698ffbd9}",
+          "AccessList": "%%1537",
+          "AccessMask": "0x10000",
+          "ProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": "0x2b10"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "4663 read access (0x20019) on the Sysmon channel key, e.g. Event Viewer querying it",
+        "event": {
+          "EventID": 4663,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ObjectType": "Key",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational",
+          "AccessMask": "0x20019",
+          "ProcessName": "C:\\Windows\\System32\\mmc.exe",
+          "ProcessId": "0x0f44"
+        }
+      },
+      {
+        "description": "4657 re-enabling the Sysmon channel (NewValue 1) during an approved reinstall",
+        "event": {
+          "EventID": 4657,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "svc_sccm",
+          "SubjectDomainName": "ANDES",
+          "ObjectName": "\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\Microsoft-Windows-Sysmon/Operational",
+          "ObjectValueName": "Enabled",
+          "OldValue": "0",
+          "NewValue": "1",
+          "ProcessName": "C:\\Windows\\Sysmon64.exe",
+          "ProcessId": "0x1c08"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

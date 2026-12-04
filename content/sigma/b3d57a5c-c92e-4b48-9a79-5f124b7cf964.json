@@ -1,0 +1,117 @@
+{
+  "rule": {
+    "id": "b3d57a5c-c92e-4b48-9a79-5f124b7cf964",
+    "title": "MSSQL SPProcoption Set",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_sp_procoption_set.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_sp_procoption_set.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un evento de auditoría de SQL Server (33205) muestra que se ejecutó EXEC sp_procoption. Este comando activa o desactiva la ejecución automática de un procedimiento almacenado cada vez que inicia la instancia de SQL Server.",
+      "what_it_detects": "Eventos del log Application de un proveedor MSSQL con EventID 33205 cuyo campo Data contiene 'object_name:sp_procoption' y 'statement:EXEC'. Para que existan estos eventos, debe estar habilitada una especificación de SQL Server Audit que registre sp_procoption.",
+      "why_it_matters": "Los procedimientos de inicio se ejecutan en master con privilegios elevados en cada arranque del servicio. Un atacante puede usarlos para mantener el acceso, por ejemplo para reactivar xp_cmdshell o lanzar un payload. Es persistencia mediante procedimientos almacenados de SQL, un componente de software del servidor.",
+      "triage_steps": [
+        "Analice Data: en el statement revise @ProcName, @OptionName y @OptionValue. 'on' o 'true' agrega un procedimiento de inicio; 'off' o 'false' lo quita.",
+        "Identifique al ejecutor con server_principal_name y session_server_principal_name en Data, y verifique si ese login suele administrar esta instancia.",
+        "Revise los campos del cliente en Data, como host y aplicación, y compárelos con las estaciones y herramientas conocidas de los DBA.",
+        "Ejecute SELECT name FROM master.sys.procedures WHERE is_auto_executed = 1 y revise OBJECT_DEFINITION de cada resultado. Busque xp_cmdshell, sp_OACreate, CLR o llamadas externas.",
+        "Busque otros eventos 33205 del mismo host en +/- 15 minutos, sobre todo CREATE PROCEDURE, sp_configure, sp_addsrvrolemember y logins nuevos.",
+        "Revise alertas previas e inicios de sesión de Windows en el servidor para ese principal y host cliente. Busque procesos hijos inesperados de sqlservr.exe."
+      ],
+      "false_positives": [
+        "Un DBA configura un procedimiento de inicio documentado, como precarga de caché o configuración de trazas. Es poco frecuente y debe coincidir con un ticket de cambio.",
+        "Instaladores o productos de monitoreo de terceros que registran procedimientos de inicio durante una instalación o actualización."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la instancia si hay un ticket para el cambio. Conserve el registro de auditoría y la definición del procedimiento como evidencia.",
+        "Si el cambio no está autorizado, exporte el script del procedimiento y luego desactívelo con EXEC sp_procoption @ProcName, 'startup', 'off'. No lo elimine hasta terminar la investigación.",
+        "Deshabilite o restablezca las credenciales del principal involucrado. Revise la membresía en sysadmin y opciones como xp_cmdshell.",
+        "Busque otra persistencia relacionada, como jobs del Agent, triggers, ensamblados CLR y logins nuevos. Después restaure la configuración base documentada."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los procedimientos de inicio rara vez se modifican de forma legítima y permiten ejecutar código privilegiado que sobrevive a los reinicios del servicio."
+    },
+    "en": {
+      "summary": "A SQL Server audit event (33205) shows that someone ran EXEC sp_procoption, which sets or clears a stored procedure to run automatically every time the SQL Server instance starts.",
+      "what_it_detects": "Application log events from an MSSQL provider with EventID 33205 whose Data field contains both 'object_name:sp_procoption' and 'statement:EXEC'. A SQL Server Audit specification that captures sp_procoption must be enabled for these events to exist.",
+      "why_it_matters": "Startup procedures run in master with elevated rights each time the service starts. Attackers use them to keep access to the server, for example by re-enabling xp_cmdshell or launching a payload. This is persistence through SQL stored procedures, a server software component.",
+      "triage_steps": [
+        "Parse Data: read the statement for @ProcName, @OptionName and @OptionValue. 'on' or 'true' adds a startup procedure; 'off' or 'false' removes one.",
+        "Identify who ran it from server_principal_name and session_server_principal_name in Data, and check whether that login normally administers this instance.",
+        "Check the client fields in Data, such as host and application name, and compare them to known DBA workstations and tools.",
+        "Run SELECT name FROM master.sys.procedures WHERE is_auto_executed = 1, then review OBJECT_DEFINITION for each result. Look for xp_cmdshell, sp_OACreate, CLR or external calls.",
+        "Look at other 33205 events on this host within +/- 15 minutes, especially CREATE PROCEDURE, sp_configure, sp_addsrvrolemember and new logins.",
+        "Check earlier alerts and Windows logons on the SQL server for this principal and client host. Look for unexpected child processes of sqlservr.exe."
+      ],
+      "false_positives": [
+        "DBAs configuring a documented startup procedure, such as cache warm-up or a trace or job setup. This is rare and should match a change ticket.",
+        "Vendor installers or monitoring products that register startup procedures during deployment or upgrade."
+      ],
+      "response_steps": [
+        "Confirm with the instance owner whether a ticket exists for the change. Keep the audit record and the procedure definition as evidence.",
+        "If the change is not authorized, script out the procedure and then disable it with EXEC sp_procoption @ProcName, 'startup', 'off'. Do not drop it until the investigation is finished.",
+        "Disable or reset the credentials of the principal involved. Review sysadmin role membership and settings such as xp_cmdshell.",
+        "Hunt for related persistence such as Agent jobs, triggers, CLR assemblies and new logins. Then restore the documented baseline configuration."
+      ],
+      "severity_rationale": "High fits because startup procedures are rarely changed legitimately and give privileged code execution that survives service restarts."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "SQL audit event showing a stored procedure set to run at startup through sp_procoption",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "Audit event: event_time:2024-06-10 22:14:03.5521234 sequence_number:1 action_id:EX succeeded:true session_id:57 server_principal_name:ANDES\\jperez session_server_principal_name:ANDES\\jperez database_name:master schema_name:sys object_name:sp_procoption statement:EXEC sp_procoption @ProcName = N'usp_maint_init', @OptionName = 'startup', @OptionValue = 'on' client_ip:192.0.2.45 application_name:Microsoft SQL Server Management Studio - Query host_name:WS-0142"
+        }
+      },
+      {
+        "description": "Named-instance provider; sp_procoption executed in lowercase to clear a startup procedure",
+        "event": {
+          "Provider_Name": "MSSQL$REPORTING",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-RPT-02",
+          "Data": "Audit event: action_id:EX succeeded:true server_principal_name:svc_sqladmin database_name:master object_name:sp_procoption statement:exec master.dbo.sp_procoption 'dbo.usp_startup_check', 'startup', 'off' client_ip:198.51.100.20 host_name:WS-0201"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same provider and event ID, but the audited object is sp_configure, not sp_procoption",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "Audit event: action_id:EX succeeded:true server_principal_name:ANDES\\jperez database_name:master object_name:sp_configure statement:EXEC sp_configure 'show advanced options', 1 client_ip:192.0.2.45 host_name:WS-0142"
+        }
+      },
+      {
+        "description": "Read-only query that references sp_procoption, but the statement is a SELECT and not an EXEC",
+        "event": {
+          "Provider_Name": "MSSQLSERVER",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "Audit event: action_id:SL succeeded:true server_principal_name:ANDES\\mrojas database_name:master object_name:sp_procoption statement:SELECT OBJECT_DEFINITION(OBJECT_ID('sys.sp_procoption')) client_ip:192.0.2.60 host_name:WS-0150"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

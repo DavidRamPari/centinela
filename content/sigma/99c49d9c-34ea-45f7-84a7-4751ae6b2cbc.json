@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "99c49d9c-34ea-45f7-84a7-4751ae6b2cbc",
+    "title": "Dump Credentials from Windows Credential Manager With PowerShell",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_dump_password_windows_credential_manager.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_dump_password_windows_credential_manager.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1555"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script de PowerShell registrado por Script Block Logging contiene código para leer credenciales guardadas en el Administrador de credenciales de Windows. Puede indicar un intento de robo de contraseñas almacenadas del usuario.",
+      "what_it_detects": "Eventos 4104 cuyo ScriptBlockText incluye las funciones Get-PasswordVaultCredentials o Get-CredManCreds, la instanciación con New-Object de Windows.Security.Credentials.PasswordVault, o la compilación en memoria de código C# (CSharpCodeProvider, CompilerParameters, GetRuntimeDirectory, ArrayList) típica de los volcadores de CredMan.",
+      "why_it_matters": "Corresponde a ATT&CK T1555 (Credentials from Password Stores). Las credenciales extraídas del vault (sitios web, recursos de red, RDP) permiten movimiento lateral, acceso a servicios en la nube y persistencia con cuentas válidas.",
+      "triage_steps": [
+        "Revise el ScriptBlockText completo y reconstruya el script uniendo todos los fragmentos con el mismo ScriptBlockId; identifique si llama a RetrieveAll() o RetrievePassword().",
+        "Identifique el usuario, el host y el Path del script; confirme si la ruta es un repositorio de administración conocido o una carpeta temporal o de descargas.",
+        "Busque en el mismo host, +/- 15 minutos, eventos 4103/4104 previos: descargas (IEX, Invoke-WebRequest), comandos codificados o AMSI bypass.",
+        "Correlacione con creación de procesos (4688/Sysmon 1) para hallar el proceso padre de powershell.exe y la línea de comandos que lo inició.",
+        "Revise conexiones de red salientes del host tras la ejecución para detectar exfiltración del resultado.",
+        "Consulte alertas anteriores del mismo usuario y host, e inicios de sesión posteriores con cuentas que podrían estar en el vault."
+      ],
+      "false_positives": [
+        "Pruebas autorizadas de red team o ejecuciones de Atomic Red Team (T1555).",
+        "Scripts de administración o soporte que inventarían o migran credenciales guardadas del usuario.",
+        "Herramientas internas o de desarrollo que compilan C# en tiempo de ejecución con CSharpCodeProvider y usan la misma combinación de clases."
+      ],
+      "response_steps": [
+        "Verifique con el usuario y el equipo responsable si la ejecución fue autorizada; documente la evidencia y el script completo.",
+        "Si no es legítima, aísle el endpoint y preserve memoria y logs de PowerShell antes de cualquier limpieza.",
+        "Restablezca las contraseñas de las credenciales almacenadas en el vault del usuario afectado y revoque sesiones o tokens asociados.",
+        "Elimine el script y los mecanismos de persistencia encontrados; busque el mismo ScriptBlockText o hash en otros hosts.",
+        "Revise accesos posteriores con las cuentas expuestas y refuerce monitoreo sobre ellas."
+      ],
+      "severity_rationale": "Nivel medio: el contenido es característico de robo de credenciales, pero existen usos de prueba o administrativos y el impacto depende de lo que haya en el vault."
+    },
+    "en": {
+      "summary": "A PowerShell script captured by Script Block Logging contains code that reads credentials saved in Windows Credential Manager. It may indicate theft of the user's stored passwords.",
+      "what_it_detects": "Event 4104 records whose ScriptBlockText contains Get-PasswordVaultCredentials or Get-CredManCreds, a New-Object instantiation of Windows.Security.Credentials.PasswordVault, or in-memory C# compilation (CSharpCodeProvider, CompilerParameters, GetRuntimeDirectory, ArrayList) typical of CredMan dumpers.",
+      "why_it_matters": "This maps to ATT&CK T1555 (Credentials from Password Stores). Vault credentials for websites, network shares or RDP enable lateral movement, cloud access and persistence with valid accounts.",
+      "triage_steps": [
+        "Read the full ScriptBlockText, rebuilding multi-part scripts by ScriptBlockId; check for RetrieveAll() or RetrievePassword() calls.",
+        "Identify the user, host and script Path; decide whether the path is a known admin repository or a temp/downloads folder.",
+        "On the same host within +/- 15 minutes, look for earlier 4103/4104 events: downloads (IEX, Invoke-WebRequest), encoded commands or AMSI bypasses.",
+        "Correlate with process creation (4688/Sysmon 1) to find the parent of powershell.exe and its command line.",
+        "Check outbound network connections from the host after execution for possible exfiltration of the output.",
+        "Review prior alerts for the same user and host, and later logons using accounts likely stored in the vault."
+      ],
+      "false_positives": [
+        "Authorized red team tests or Atomic Red Team runs for T1555.",
+        "Admin or support scripts that inventory or migrate a user's saved credentials.",
+        "Internal or developer tools compiling C# at runtime with CSharpCodeProvider using the same class combination."
+      ],
+      "response_steps": [
+        "Confirm with the user and owning team whether the run was authorized; record the evidence and full script.",
+        "If unauthorized, isolate the endpoint and preserve memory and PowerShell logs before cleanup.",
+        "Reset passwords for credentials stored in the affected user's vault and revoke related sessions or tokens.",
+        "Remove the script and any persistence found; hunt for the same ScriptBlockText or hash on other hosts.",
+        "Review subsequent access with the exposed accounts and increase monitoring on them."
+      ],
+      "severity_rationale": "Medium fits because the content is characteristic of credential theft, yet testing and admin uses exist and impact depends on what the vault holds."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Known dumper function Get-PasswordVaultCredentials invoked from a temp folder script",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a9c1e-7b44-4d2e-9a10-5c8e2b7d1f01",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\vault.ps1",
+          "ScriptBlockText": "Import-Module .\\CredTools.psm1; Get-PasswordVaultCredentials | Out-File C:\\Users\\Public\\v.txt"
+        }
+      },
+      {
+        "description": "Renamed variant instantiating the PasswordVault WinRT class with New-Object and retrieving all passwords",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "9b1d4e77-2c60-4a8f-b3e2-0d4f6a8c9e12",
+          "Path": "",
+          "ScriptBlockText": "[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]; $v = New-Object Windows.Security.Credentials.PasswordVault; $v.RetrieveAll() | % { $_.RetrievePassword(); $_ }"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Script references the PasswordVault class via ::new() without New-Object, so selection_rename_Password is not fully satisfied",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "c4e8a2b1-5d3f-4e6a-8b9c-1a2b3c4d5e6f",
+          "Path": "C:\\Scripts\\Check-VaultType.ps1",
+          "ScriptBlockText": "$t = [Windows.Security.Credentials.PasswordVault]; Write-Output $t.FullName"
+        }
+      },
+      {
+        "description": "Admin uses the CredentialManager module to list target names only, no matching keywords",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+          "Path": "C:\\Scripts\\List-Targets.ps1",
+          "ScriptBlockText": "Get-StoredCredential -AsCredentialObject | Select-Object TargetName, UserName"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

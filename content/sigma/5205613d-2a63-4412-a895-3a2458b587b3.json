@@ -1,0 +1,142 @@
+{
+  "rule": {
+    "id": "5205613d-2a63-4412-a895-3a2458b587b3",
+    "title": "Network Connection Initiated By AddinUtil.EXE",
+    "level": "high",
+    "status": "test",
+    "author": "Michael McKinley (@McKinleyMike), Tony Latteri (@TheLatteri)",
+    "path": "windows/network_connection/net_connection_win_addinutil_initiated.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_addinutil_initiated.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "AddInUtil.exe, la utilidad de .NET Framework que actualiza la caché de implementación de complementos, inició una conexión de red saliente. Este binario normalmente no genera tráfico de red, por lo que la conexión puede indicar ejecución de proxy o comunicación de comando y control.",
+      "what_it_detects": "Eventos de conexión de red de Windows (por ejemplo, Sysmon Event ID 3) con Initiated igual a 'true' cuyo Image termina en '\\addinutil.exe'.",
+      "why_it_matters": "AddInUtil.exe es un binario firmado de Microsoft que se puede abusar para cargar código malicioso, por ejemplo mediante un archivo AddIns.Store manipulado. Así un atacante ejecuta un payload desde un proceso confiable y evade controles (T1218, ejecución de proxy mediante binarios del sistema).",
+      "triage_steps": [
+        "Revise Image, DestinationIp, DestinationHostname, DestinationPort y User del evento; confirme que la ruta corresponde a una carpeta legítima de .NET Framework.",
+        "Valide la reputación del destino: dominio, IP, ASN y si es infraestructura interna o un servicio externo sin relación con el negocio.",
+        "Obtenga la creación del proceso: CommandLine, ParentImage y usuario. Busque parámetros como -AddInRoot o -PipelineRoot que apunten a carpetas escribibles por el usuario.",
+        "Inspeccione el directorio indicado en busca de archivos AddIns.Store o DLL recientes; calcule su hash y consulte su reputación.",
+        "Revise el mismo host +/- 15 minutos: procesos hijos, DLL cargadas, archivos creados y otras conexiones del proceso.",
+        "Busque otras ejecuciones de addinutil.exe o conexiones hacia el mismo destino en el entorno, así como alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Herramientas de desarrollo o instaladores que regeneran la caché de complementos y consultan recursos de red; verifique con el responsable del equipo y el control de cambios."
+      ],
+      "response_steps": [
+        "Si se confirma actividad sospechosa, aísle el endpoint con el EDR y conserve la memoria del proceso y los archivos relacionados.",
+        "Bloquee el dominio o la IP de destino en el proxy, el firewall y el DNS.",
+        "Elimine los archivos AddIns.Store o DLL maliciosos después de preservarlos como evidencia, y revise los mecanismos de persistencia.",
+        "Restablezca las credenciales del usuario involucrado y busque movimiento lateral desde el host.",
+        "Considere restringir addinutil.exe con WDAC o AppLocker donde no se necesite."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque AddInUtil.exe rara vez se conecta a la red y esta conducta coincide con la ejecución de proxy y el tráfico de C2."
+    },
+    "en": {
+      "summary": "AddInUtil.exe, the .NET Framework add-in deployment cache utility, initiated an outbound network connection. This binary normally produces no network traffic, so the connection may indicate proxy execution or command-and-control traffic.",
+      "what_it_detects": "Windows network connection events (for example, Sysmon Event ID 3) where Initiated is 'true' and Image ends with '\\addinutil.exe'.",
+      "why_it_matters": "AddInUtil.exe is a signed Microsoft binary that can be abused to load malicious code, for example through a tampered AddIns.Store file. This lets an attacker run a payload from a trusted process and evade controls (T1218, system binary proxy execution).",
+      "triage_steps": [
+        "Review the event's Image, DestinationIp, DestinationHostname, DestinationPort and User. Confirm the path points to a legitimate .NET Framework folder.",
+        "Check the destination's reputation: domain, IP and ASN, and whether it is internal or an unrelated external service.",
+        "Find the process creation event: CommandLine, ParentImage and user. Look for -AddInRoot or -PipelineRoot arguments that point to user-writable folders.",
+        "Inspect the referenced directory for recent AddIns.Store files or DLLs. Hash them and check their reputation.",
+        "Review the same host within +/- 15 minutes: child processes, loaded DLLs, file writes and other connections from the process.",
+        "Hunt for other addinutil.exe runs or connections to the same destination across the environment, and check earlier alerts for the host and user."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Developer tools or installers that rebuild the add-in cache and reach network resources. Confirm with the system owner and change records."
+      ],
+      "response_steps": [
+        "If the activity is confirmed malicious, isolate the endpoint with EDR and preserve process memory and related files.",
+        "Block the destination domain or IP at the proxy, firewall and DNS.",
+        "Preserve malicious AddIns.Store or DLL files as evidence, then remove them and check for persistence.",
+        "Reset the involved user's credentials and look for lateral movement from the host.",
+        "Consider blocking addinutil.exe with WDAC or AppLocker where it is not needed."
+      ],
+      "severity_rationale": "High fits because AddInUtil.exe rarely connects to the network, and this behavior matches proxy execution and C2 traffic."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "AddInUtil.exe from the .NET Framework folder initiates an HTTPS connection to an external IP",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\AddInUtil.exe",
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.4.142",
+          "SourcePort": 51544,
+          "DestinationIp": "203.0.113.45",
+          "DestinationHostname": "cdn-update.example.org",
+          "DestinationPort": 443
+        }
+      },
+      {
+        "description": "AddInUtil.exe copied to a user-writable folder connects out over HTTP (endswith match is case-insensitive)",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\addinutil.exe",
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.4.207",
+          "SourcePort": 49822,
+          "DestinationIp": "198.51.100.23",
+          "DestinationPort": 80
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Inbound connection to AddInUtil.exe (Initiated is false)",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\AddInUtil.exe",
+          "Initiated": "false",
+          "Protocol": "tcp",
+          "SourceIp": "192.0.2.10",
+          "SourcePort": 50110,
+          "DestinationIp": "10.10.4.142",
+          "DestinationPort": 8080
+        }
+      },
+      {
+        "description": "A different .NET utility (InstallUtil.exe) initiates a connection, so the Image does not match",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\InstallUtil.exe",
+          "Initiated": "true",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.4.142",
+          "SourcePort": 51600,
+          "DestinationIp": "203.0.113.45",
+          "DestinationPort": 443
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "aa7a3fce-bef5-4311-9cc1-5f04bb8c308c",
+    "title": "Certificate Exported Via PowerShell - ScriptBlock",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_export_certificate.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_export_certificate.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1552.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell invocó Export-PfxCertificate o Export-Certificate, cmdlets que exportan certificados del almacén local. Si se exporta un PFX con clave privada, un atacante podría suplantar la identidad del equipo o del usuario.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene 'Export-PfxCertificate' o 'Export-Certificate', excluyendo manifiestos de módulo que incluyen 'CmdletsToExport = @('.",
+      "why_it_matters": "Robar claves privadas (ATT&CK T1552.004, Private Keys) permite autenticarse como el usuario o servidor, descifrar tráfico o firmar código, y facilita la persistencia y el movimiento lateral.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo: identifique el cmdlet, la ruta Cert:\\ (LocalMachine o CurrentUser), el thumbprint, el archivo destino (-FilePath) y cómo se define -Password.",
+        "Reconstruya scripts divididos en varios eventos 4104 usando el ScriptBlockId y revise el campo Path del script de origen.",
+        "Identifique el usuario y el host; valide si es un administrador de PKI o un servidor que normalmente gestiona certificados.",
+        "Correlacione con eventos 4103/4688 o Sysmon 1 del mismo host +/- 15 minutos para conocer el proceso padre y la línea de comandos de powershell.exe.",
+        "Busque la creación de archivos .pfx/.cer y su posterior copia, compresión o salida por red (SMB, HTTP, almacenamiento en la nube).",
+        "Determine qué certificado se exportó (propósito, EKU, autenticación de cliente, firma de código) y si su clave privada era exportable.",
+        "Revise alertas previas para el mismo usuario y host, como robo de credenciales o ejecución remota."
+      ],
+      "false_positives": [
+        "Exportaciones legítimas de certificados por administradores durante migraciones, renovaciones o respaldos.",
+        "Scripts de aprovisionamiento o despliegue (IIS, balanceadores, RDP) que exportan certificados de forma programada.",
+        "Herramientas de gestión de configuración o PKI que llaman a estos cmdlets de forma rutinaria."
+      ],
+      "response_steps": [
+        "Confirme con el propietario del host o del usuario si la exportación estaba autorizada y documentada.",
+        "Si no está autorizada, aísle el endpoint y preserve el archivo exportado, los logs de PowerShell y la evidencia del proceso.",
+        "Revoque y reemplace los certificados afectados en la CA y actualice los servicios que los usan.",
+        "Restablezca las credenciales de la cuenta implicada e investigue el vector de acceso inicial.",
+        "Agregue exclusiones específicas (script, cuenta de servicio, host) solo para las exportaciones legítimas verificadas."
+      ],
+      "severity_rationale": "Es de nivel medio porque la exportación de certificados es una tarea administrativa común, pero puede indicar robo de claves privadas que requiere validación."
+    },
+    "en": {
+      "summary": "A PowerShell script block called Export-PfxCertificate or Export-Certificate, which export certificates from the local store. If a PFX with its private key was exported, an attacker may be able to impersonate the host or user.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains 'Export-PfxCertificate' or 'Export-Certificate', excluding module manifests containing 'CmdletsToExport = @('.",
+      "why_it_matters": "Stealing private keys (ATT&CK T1552.004, Private Keys) lets attackers authenticate as the user or server, decrypt traffic or sign code, which supports persistence and lateral movement.",
+      "triage_steps": [
+        "Read the full ScriptBlockText: note the cmdlet, the Cert:\\ path (LocalMachine or CurrentUser), thumbprint, destination -FilePath and how -Password is set.",
+        "Rebuild multi-part scripts using ScriptBlockId and check the Path field for the source script.",
+        "Identify the user and host; check whether this is a PKI admin or a server that normally handles certificates.",
+        "Correlate with 4103/4688 or Sysmon 1 on the same host +/- 15 minutes to find the parent process and powershell.exe command line.",
+        "Look for .pfx/.cer file creation followed by copying, archiving or network egress (SMB, HTTP, cloud storage).",
+        "Determine which certificate was exported (purpose, EKU, client auth, code signing) and whether its private key was exportable.",
+        "Review earlier alerts for the same user and host, such as credential theft or remote execution."
+      ],
+      "false_positives": [
+        "Legitimate administrator exports during migrations, renewals or backups.",
+        "Provisioning or deployment scripts (IIS, load balancers, RDP) that export certificates on a schedule.",
+        "Configuration management or PKI tooling that routinely calls these cmdlets."
+      ],
+      "response_steps": [
+        "Confirm with the host or user owner whether the export was authorized and documented.",
+        "If unauthorized, isolate the endpoint and preserve the exported file, PowerShell logs and process evidence.",
+        "Revoke and reissue affected certificates at the CA and update services that use them.",
+        "Reset credentials of the involved account and investigate the initial access vector.",
+        "Add narrow exclusions (script, service account, host) only for verified legitimate exports."
+      ],
+      "severity_rationale": "Medium fits because certificate export is a common admin task, yet it can indicate private key theft that needs validation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Export of a machine certificate with private key to a PFX in a temp folder",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f2a1c9e-7b4d-4e21-9a3b-1c2d3e4f5a6b",
+          "Path": "",
+          "ScriptBlockText": "$pw = ConvertTo-SecureString -String 'P@ss123' -Force -AsPlainText; Get-ChildItem Cert:\\LocalMachine\\My | ForEach-Object { Export-PfxCertificate -Cert $_ -FilePath \"C:\\Users\\Public\\$($_.Thumbprint).pfx\" -Password $pw }"
+        }
+      },
+      {
+        "description": "Public certificate exported with Export-Certificate from the user store",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockId": "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "Path": "C:\\Users\\jperez\\Desktop\\exp.ps1",
+          "ScriptBlockText": "Export-Certificate -Cert Cert:\\CurrentUser\\My\\A1B2C3D4E5F60718293A4B5C6D7E8F9012345678 -FilePath C:\\Temp\\user.cer"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "PKI module manifest listing the cmdlets, excluded by the filter",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules\\PKI\\PKI.psd1",
+          "ScriptBlockText": "@{ ModuleVersion = '1.0.0.0'; CmdletsToExport = @('Export-Certificate', 'Export-PfxCertificate', 'Import-Certificate', 'Get-Certificate') }"
+        }
+      },
+      {
+        "description": "Certificate listing only, no export cmdlet",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockId": "7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+          "Path": "",
+          "ScriptBlockText": "Get-ChildItem Cert:\\LocalMachine\\My | Where-Object { $_.NotAfter -lt (Get-Date).AddDays(30) } | Select-Object Subject, Thumbprint, NotAfter"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

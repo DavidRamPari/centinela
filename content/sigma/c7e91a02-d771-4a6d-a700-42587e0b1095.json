@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "c7e91a02-d771-4a6d-a700-42587e0b1095",
+    "title": "Network Connection Initiated By Regsvr32.EXE",
+    "level": "medium",
+    "status": "test",
+    "author": "Dmitriy Lifanov, oscd.community",
+    "path": "windows/network_connection/net_connection_win_regsvr32_network_activity.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_regsvr32_network_activity.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218.010",
+      "T1559.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "regsvr32.exe inició una conexión de red saliente. El registro legítimo de componentes COM rara vez requiere red, por lo que podría tratarse de ejecución por proxy, como la técnica \"Squiblydoo\", que descarga un scriptlet remoto.",
+      "what_it_detects": "Eventos de conexión de red de Windows (por ejemplo, Sysmon Event ID 3) con Initiated en true e Image terminado en \\regsvr32.exe.",
+      "why_it_matters": "Los atacantes usan el binario firmado regsvr32.exe para cargar scriptlets o DLL remotos o locales (T1218.010, ejecución por proxy mediante binarios del sistema). Así pueden evadir el allowlisting de aplicaciones y ejecutar código mediante COM (T1559.001).",
+      "triage_steps": [
+        "Registre DestinationIp, DestinationHostname, DestinationPort, el usuario y el host. Verifique la reputación del destino y si es interno o externo.",
+        "Ubique el evento de creación de proceso correspondiente y revise CommandLine en busca de /i:http, scrobj.dll, /s /n /u o rutas a archivos DLL o .sct inusuales.",
+        "Revise ParentImage y el árbol de procesos. Es sospechoso que el padre sea Office, un intérprete de scripts, un navegador o mshta.",
+        "En el mismo host, en una ventana de +/- 15 minutos, busque escritura de archivos, carga de DLL, procesos hijos y otras conexiones salientes de regsvr32.exe.",
+        "Obtenga el hash de cualquier DLL o scriptlet registrado y verifique su firma y su prevalencia en el parque de equipos.",
+        "Busque alertas previas del mismo usuario, host y destino, y verifique si otros endpoints contactaron ese destino."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Algunos instaladores legítimos registran componentes COM que validan licencias o la revocación de certificados por red.",
+        "Consultas de revocación de certificados (CRL/OCSP) a dominios de fabricantes conocidos durante el registro de una DLL firmada."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme que la actividad es maliciosa revisando la línea de comandos, el destino y el archivo cargado.",
+        "Si es maliciosa, aísle el endpoint y bloquee el dominio o la IP de destino en el proxy y el firewall.",
+        "Recolecte el scriptlet o la DLL, la memoria y los artefactos de persistencia; luego elimine los archivos maliciosos y las entradas de registro que hayan creado.",
+        "Si se confirma la ejecución del payload, restablezca las credenciales del usuario afectado y busque los mismos indicadores en otros equipos.",
+        "Evalúe reglas ASR o de firewall que bloqueen el tráfico saliente de regsvr32.exe."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque una conexión saliente de regsvr32.exe es poco común y sospechosa, pero se necesita el contexto de la línea de comandos y del destino para confirmar una ejecución por proxy maliciosa."
+    },
+    "en": {
+      "summary": "regsvr32.exe opened an outbound network connection. Legitimate COM registration rarely needs network access, so this may be a proxy-execution attempt such as the \"Squiblydoo\" technique, which fetches a remote scriptlet.",
+      "what_it_detects": "Windows network connection events (for example Sysmon Event ID 3) with Initiated set to true and an Image ending in \\regsvr32.exe.",
+      "why_it_matters": "Attackers use the signed regsvr32.exe binary to load remote or local scriptlets and DLLs (T1218.010, system binary proxy execution). This can get past application allowlisting and run code through COM (T1559.001).",
+      "triage_steps": [
+        "Record DestinationIp, DestinationHostname, DestinationPort, the user and the host. Check the destination's reputation and whether it is internal or external.",
+        "Find the matching process creation event and review CommandLine for /i:http, scrobj.dll, /s /n /u or paths to unusual DLL or .sct files.",
+        "Review ParentImage and the process tree. Office apps, script hosts, browsers or mshta as parents are suspicious.",
+        "On the same host within +/- 15 minutes, look for file writes, DLL loads, child processes and other outbound connections from regsvr32.exe.",
+        "Hash any DLL or scriptlet that was registered and check its signature and prevalence across the fleet.",
+        "Look for earlier alerts on the same user, host and destination, and check whether other endpoints contacted that destination."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. Some legitimate software installers register COM components that check licenses or certificate revocation over the network.",
+        "Certificate revocation (CRL/OCSP) lookups to well-known vendor domains while a signed DLL is being registered."
+      ],
+      "response_steps": [
+        "Confirm the activity is malicious by checking the command line, the destination and the loaded file before you take action.",
+        "If it is malicious, isolate the endpoint and block the destination domain or IP at the proxy and firewall.",
+        "Collect the scriptlet or DLL, memory and persistence artifacts, then remove the malicious files and any registry entries they created.",
+        "Reset credentials for the affected user if payload execution is confirmed, then hunt for the same indicators on other hosts.",
+        "Consider ASR rules or firewall rules that block outbound traffic from regsvr32.exe."
+      ],
+      "severity_rationale": "Medium fits because outbound connections from regsvr32.exe are uncommon and suspicious, but they need command-line and destination context to confirm malicious proxy execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "regsvr32.exe initiates an outbound HTTPS connection to an external host, consistent with fetching a remote scriptlet.",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\System32\\regsvr32.exe",
+          "Initiated": "true",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.4.21",
+          "SourcePort": 51544,
+          "DestinationIp": "203.0.113.45",
+          "DestinationHostname": "cdn.example.org",
+          "DestinationPort": 443
+        }
+      },
+      {
+        "description": "32-bit regsvr32.exe from SysWOW64 connects outbound over HTTP.",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\SysWOW64\\regsvr32.exe",
+          "Initiated": "true",
+          "User": "ANDES\\mlopez",
+          "Computer": "WS-0217.andes.example.com",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.6.33",
+          "SourcePort": 49822,
+          "DestinationIp": "198.51.100.12",
+          "DestinationPort": 80
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "An inbound connection involving regsvr32.exe (Initiated is false), so the selection does not match.",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\System32\\regsvr32.exe",
+          "Initiated": "false",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "Protocol": "tcp",
+          "SourceIp": "192.0.2.10",
+          "SourcePort": 445,
+          "DestinationIp": "10.10.4.21",
+          "DestinationPort": 50112
+        }
+      },
+      {
+        "description": "An outbound connection initiated by rundll32.exe rather than regsvr32.exe, so the Image does not match.",
+        "event": {
+          "EventID": 3,
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "Initiated": "true",
+          "User": "ANDES\\jperez",
+          "Computer": "WS-0142.andes.example.com",
+          "Protocol": "tcp",
+          "SourceIp": "10.10.4.21",
+          "SourcePort": 51600,
+          "DestinationIp": "203.0.113.45",
+          "DestinationPort": 443
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

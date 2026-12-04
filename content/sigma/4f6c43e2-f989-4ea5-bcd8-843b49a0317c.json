@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "4f6c43e2-f989-4ea5-bcd8-843b49a0317c",
+    "title": "UAC Bypass Using WOW64 Logger DLL Hijack",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/process_access/proc_access_win_uac_bypass_wow64_logger.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_uac_bypass_wow64_logger.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso de 32 bits que se ejecuta desde SysWOW64 abrió otro proceso con acceso total (0x1fffff), y su pila de llamadas comienza con frames desconocidos sin módulo asociado. Este patrón coincide con el bypass de UAC por secuestro de la DLL del logger de WOW64 (UACMe método 30).",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) en los que SourceImage está bajo \\Windows\\SysWOW64\\, GrantedAccess es 0x1fffff (PROCESS_ALL_ACCESS) y CallTrace inicia con dos frames UNKNOWN(0000000000000000). Esto indica código que se ejecuta fuera de cualquier módulo cargado.",
+      "why_it_matters": "El método 30 de UACMe coloca wow64log.dll en System32. WoW64 carga esa DLL en los procesos de 32 bits, incluso en los autoelevados, de modo que el código del atacante corre con privilegios elevados sin mostrar el aviso de UAC. Corresponde a ATT&CK T1548.002, Bypass User Account Control.",
+      "triage_steps": [
+        "Revise SourceImage, TargetImage, GrantedAccess y CallTrace, y confirme que el origen es un binario de sistema de 32 bits autoelevado o inesperado.",
+        "Verifique si existe C:\\Windows\\System32\\wow64log.dll. Windows no incluye ese archivo, así que registre su hash, firmante, proceso creador y fecha de creación.",
+        "En el mismo host, +/- 15 minutos, busque creación de archivos en System32, cargas de wow64log.dll y actividad de elevación COM en DllHost.exe.",
+        "Reconstruya el árbol de procesos: el padre de SourceImage, los hijos que generó y su nivel de integridad (High a partir de un padre Medium es sospechoso).",
+        "Identifique al usuario con sesión iniciada y confirme si es administrador local sin una elevación legítima a esa hora.",
+        "Busque alertas previas del mismo host o usuario, sobre todo otros métodos de UACMe o indicios de acceso inicial."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Algunas herramientas de seguridad, depuración o anti-cheat de 32 bits pueden abrir procesos con acceso total desde código JIT o sin módulo asociado. Valide el binario y al fabricante antes de excluirlas."
+      ],
+      "response_steps": [
+        "Confirme el hallazgo: verifique que wow64log.dll no corresponde y recolecte la DLL, la memoria del proceso de origen y el árbol de procesos.",
+        "Si se confirma el bypass, aísle el endpoint y suspenda los procesos elevados después de capturar la evidencia.",
+        "Elimine la wow64log.dll maliciosa y la persistencia que haya creado el payload elevado, tras preservar copias.",
+        "Restablezca las credenciales del usuario afectado, revise la membresía de los grupos de administradores y considere configurar UAC en Notificar siempre.",
+        "Busque en toda la flota wow64log.dll en System32 y los mismos hashes."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque el patrón indica código sin módulo con acceso total en un contexto elevado, la regla no documenta causas benignas y el resultado es una escalada de privilegios silenciosa."
+    },
+    "en": {
+      "summary": "A 32-bit process running from SysWOW64 opened another process with full access (0x1fffff), and the call stack starts with unknown, unbacked frames. This pattern matches the WOW64 logger DLL hijack UAC bypass (UACMe method 30).",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where SourceImage is under \\Windows\\SysWOW64\\, GrantedAccess is 0x1fffff (PROCESS_ALL_ACCESS) and CallTrace starts with two UNKNOWN(0000000000000000) frames, which points to code running outside any loaded module.",
+      "why_it_matters": "UACMe method 30 plants wow64log.dll in System32. WoW64 loads that DLL into 32-bit processes, including auto-elevated ones, so attacker code runs elevated without a UAC prompt. This is ATT&CK T1548.002, Bypass User Account Control.",
+      "triage_steps": [
+        "Review SourceImage, TargetImage, GrantedAccess and CallTrace, and confirm that the source is an auto-elevated or otherwise unexpected 32-bit system binary.",
+        "Check whether C:\\Windows\\System32\\wow64log.dll exists. Windows does not ship this file, so note its hash, signer, creator and creation time.",
+        "Pivot on the same host +/- 15 minutes for file creation in System32, image loads of wow64log.dll and DllHost.exe COM elevation activity.",
+        "Build the process tree: parent of SourceImage, child processes it spawned and their integrity level (High from a Medium parent is suspicious).",
+        "Identify the logged-on user and check whether they are a local admin who ran no elevation prompt at that time.",
+        "Search for earlier alerts on the same host or user, especially other UACMe methods or initial-access indicators."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Some 32-bit security, debugging or anti-cheat tools may open processes with full access from JIT or unbacked code. Validate the binary and the vendor before you whitelist it."
+      ],
+      "response_steps": [
+        "Verify the finding: confirm that wow64log.dll is unexpected and collect the DLL, the memory of the source process and the process tree.",
+        "Isolate the endpoint if the bypass is confirmed, and suspend the elevated processes after capturing evidence.",
+        "Remove the malicious wow64log.dll and any persistence the elevated payload created, after you have preserved copies.",
+        "Reset credentials of the affected user, review admin group membership and consider setting UAC to Always notify.",
+        "Hunt across the fleet for wow64log.dll in System32 and for the same hashes."
+      ],
+      "severity_rationale": "High fits because the pattern points to unbacked code holding full access in an elevated context, the rule lists no known benign cause and the result is silent privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An auto-elevated 32-bit binary in SysWOW64 opens a process with full access from unbacked code after loading a planted wow64log.dll.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 4412,
+          "SourceImage": "C:\\Windows\\SysWOW64\\wusa.exe",
+          "TargetProcessId": 5120,
+          "TargetImage": "C:\\Windows\\SysWOW64\\cmd.exe",
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "UNKNOWN(0000000000000000)|UNKNOWN(0000000000000000)|C:\\Windows\\System32\\wow64log.dll+1a2b|C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Mixed-case path and access value still match, because Sigma string matching is case-insensitive.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0207.andes.example.com",
+          "SourceImage": "D:\\WINDOWS\\SysWOW64\\Dism\\DismHost.exe",
+          "TargetImage": "C:\\Windows\\System32\\conhost.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "UNKNOWN(0000000000000000)|UNKNOWN(0000000000000000)|UNKNOWN(00000000776A1234)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same SysWOW64 source with full access, but the call trace starts in ntdll and is backed by a module.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\SysWOW64\\wusa.exe",
+          "TargetImage": "C:\\Windows\\SysWOW64\\cmd.exe",
+          "GrantedAccess": "0x1fffff",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2b5ad|UNKNOWN(0000000000000000)"
+        }
+      },
+      {
+        "description": "A 64-bit System32 process with limited query access and an unknown call trace, so neither the path nor the access value matches.",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\svchost.exe",
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "UNKNOWN(0000000000000000)|UNKNOWN(0000000000000000)|C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

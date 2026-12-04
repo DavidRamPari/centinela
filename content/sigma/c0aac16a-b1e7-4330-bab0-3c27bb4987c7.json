@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "c0aac16a-b1e7-4330-bab0-3c27bb4987c7",
+    "title": "Remote Thread Creation In Mstsc.Exe From Suspicious Location",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/create_remote_thread/create_remote_thread_win_mstsc_susp_location.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_mstsc_susp_location.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que se ejecuta desde una carpeta temporal o de escritura pública creó un hilo dentro de mstsc.exe, el cliente de Escritorio Remoto de Windows. Esto suele indicar inyección de código para interceptar APIs de autenticación RDP y robar credenciales.",
+      "what_it_detects": "Eventos CreateRemoteThread de Sysmon (Event ID 8) en los que TargetImage termina en \\mstsc.exe y SourceImage está en C:\\Temp, C:\\Users\\Public, C:\\Windows\\PerfLogs, C:\\Windows\\Tasks, C:\\Windows\\Temp o en AppData\\Local\\Temp de un usuario.",
+      "why_it_matters": "Inyectar código en mstsc.exe permite interceptar APIs de credenciales que usan las DLL de RDP y capturar los usuarios y contraseñas escritos para sesiones remotas. Es acceso a credenciales mediante API hooking e inyección de procesos (ATT&CK T1056.004, T1055).",
+      "triage_steps": [
+        "Registre SourceImage, SourceProcessId, TargetProcessId, StartAddress, StartModule y el usuario del evento.",
+        "Obtenga hash, firma y fecha de creación de SourceImage; revise reputación y prevalencia en otros endpoints.",
+        "Revise el árbol del proceso origen: ParentImage, CommandLine y cómo llegó el binario a la carpeta temporal o pública (navegador, correo, descompresor).",
+        "Verifique si el usuario inició una sesión RDP cerca de la alerta y a qué hosts remotos se conectó mstsc.exe.",
+        "En el mismo host, +/- 15 minutos, busque DLL creadas, cargas de imágenes en mstsc.exe, archivos nuevos en esa carpeta y conexiones salientes.",
+        "Busque alertas previas para el host, el usuario y el hash de SourceImage, y ese hash en otros equipos."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Excepcionalmente, un instalador o herramienta de soporte remoto descomprimida en Temp podría inyectar en mstsc.exe; confirme por firma del proveedor y registros de cambios."
+      ],
+      "response_steps": [
+        "Si el binario origen no está firmado o es desconocido, aísle el endpoint y conserve el binario y un volcado de memoria de mstsc.exe.",
+        "Considere comprometidas las credenciales usadas en sesiones RDP recientes: restablézcalas y revise los inicios de sesión en los servidores destino.",
+        "Termine el inyector y elimine el binario y su persistencia solo después de recolectar evidencia.",
+        "Busque el hash y el patrón de carpeta en toda la flota; restaure el host a un estado confiable si se confirma la manipulación."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque el software legítimo casi nunca inyecta en el cliente RDP desde carpetas temporales o públicas, y un positivo real implica robo activo de credenciales."
+    },
+    "en": {
+      "summary": "A process running from a temporary or world-writable folder created a thread inside mstsc.exe, the Windows Remote Desktop client. This often means code injection to hook RDP authentication APIs and steal credentials.",
+      "what_it_detects": "Sysmon CreateRemoteThread events (Event ID 8) where TargetImage ends with \\mstsc.exe and SourceImage is under C:\\Temp, C:\\Users\\Public, C:\\Windows\\PerfLogs, C:\\Windows\\Tasks, C:\\Windows\\Temp or a user's AppData\\Local\\Temp.",
+      "why_it_matters": "Injecting into mstsc.exe lets an attacker hook credential APIs that RDP DLLs use and capture the usernames and passwords typed for remote sessions. This is credential access through API hooking and process injection (ATT&CK T1056.004, T1055).",
+      "triage_steps": [
+        "Record SourceImage, SourceProcessId, TargetProcessId, StartAddress, StartModule and the user from the event.",
+        "Get the hash, signature and creation time of SourceImage, then check reputation and prevalence across endpoints.",
+        "Review the source process tree: ParentImage, CommandLine and how the binary got into the temp or public folder (browser, email, archive tool).",
+        "Check whether the user started an RDP session around the alert and which remote hosts mstsc.exe connected to.",
+        "On the same host within +/- 15 minutes, look for DLL drops, image loads into mstsc.exe, new files in the same folder and outbound connections.",
+        "Search for earlier alerts for this host, user and SourceImage hash, and for the same hash on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Rarely, an installer or remote-support tool unpacked to a Temp folder may inject into mstsc.exe; confirm by vendor signature and change records."
+      ],
+      "response_steps": [
+        "If the source binary is unsigned or unknown, isolate the endpoint and keep the binary and a memory image of mstsc.exe.",
+        "Treat credentials entered in recent RDP sessions as compromised: reset them and review sign-ins on the target servers.",
+        "Terminate the injector, remove it and any persistence only after evidence is collected.",
+        "Hunt for the hash and folder pattern across the fleet, then restore the host from a known-good state if tampering is confirmed."
+      ],
+      "severity_rationale": "High fits because legitimate software rarely injects into the RDP client from temp or public folders, and a true positive means active credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned injector in the user's AppData\\Local\\Temp creates a remote thread in mstsc.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6512,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\rdphelper.exe",
+          "TargetProcessId": 4388,
+          "TargetImage": "C:\\Windows\\System32\\mstsc.exe",
+          "StartAddress": "0x00007FF8A1B21000",
+          "StartModule": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "StartFunction": "LoadLibraryW",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Binary launched from C:\\Users\\Public injects into mstsc.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0207.andes.example.com",
+          "SourceProcessId": 7720,
+          "SourceImage": "C:\\Users\\Public\\Inject.exe",
+          "TargetProcessId": 5120,
+          "TargetImage": "C:\\Windows\\System32\\mstsc.exe",
+          "StartAddress": "0x0000020C4F3A0000",
+          "SourceUser": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Signed program from Program Files creates a thread in mstsc.exe; SourceImage is not in a suspicious folder",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 3010,
+          "SourceImage": "C:\\Program Files\\Example Accessibility\\screenreader.exe",
+          "TargetProcessId": 4388,
+          "TargetImage": "C:\\Windows\\System32\\mstsc.exe",
+          "StartAddress": "0x00007FF8A1B21000",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Injector in a Temp folder but the target is notepad.exe, not mstsc.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6512,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\rdphelper.exe",
+          "TargetProcessId": 2244,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "StartAddress": "0x00007FF8A1B21000",
+          "SourceUser": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

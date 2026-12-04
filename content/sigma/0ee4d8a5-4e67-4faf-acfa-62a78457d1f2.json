@@ -1,0 +1,109 @@
+{
+  "rule": {
+    "id": "0ee4d8a5-4e67-4faf-acfa-62a78457d1f2",
+    "title": "HybridConnectionManager Service Installation",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/builtin/security/win_security_hybridconnectionmgr_svc_installation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_hybridconnectionmgr_svc_installation.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1554"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló en el host un servicio de Windows llamado HybridConnectionManager cuyo binario contiene \"HybridConnectionManager\" en la ruta. Puede ser una instalación legítima de Azure o un túnel saliente creado por un atacante hacia la red interna.",
+      "what_it_detects": "Eventos de Security 4697 (servicio instalado) con ServiceName igual a HybridConnectionManager y ServiceFileName que contiene HybridConnectionManager. Requiere la auditoría 'System Security Extension'.",
+      "why_it_matters": "Hybrid Connection Manager abre una conexión saliente por 443 hacia Azure Relay que permite a App Service o Azure Functions llegar a recursos internos. Un atacante puede usarlo como túnel persistente que evade el firewall perimetral (persistencia, ATT&CK T1554).",
+      "triage_steps": [
+        "Revisar SubjectUserName y SubjectDomainName del 4697: ¿quién instaló el servicio y es una cuenta autorizada para administrar integraciones de Azure?",
+        "Validar ServiceFileName: ruta esperada en C:\\Program Files\\Microsoft\\HybridConnectionManager*; obtener el hash y verificar la firma digital de Microsoft.",
+        "Confirmar con el equipo de nube si existe un cambio aprobado y una Hybrid Connection registrada en la suscripción para este host.",
+        "Revisar procesos en el host +/- 15 minutos: instalador MSI (msiexec), PowerShell o descargas previas, y su proceso padre.",
+        "Revisar conexiones salientes a *.servicebus.windows.net y qué hosts y puertos internos se exponen en la configuración del listener.",
+        "Buscar alertas previas para el mismo host y usuario (inicios de sesión anómalos, movimiento lateral, creación de cuentas)."
+      ],
+      "false_positives": [
+        "Uso legítimo de Hybrid Connection Manager por Azure Function Apps o App Service, instalado por administradores autorizados.",
+        "Actualizaciones o reinstalaciones del agente HCM realizadas por herramientas de gestión de software."
+      ],
+      "response_steps": [
+        "Si no hay cambio aprobado, aislar el host o bloquear la salida a *.servicebus.windows.net mientras se investiga.",
+        "Identificar en Azure la Hybrid Connection y el recurso asociado; deshabilitar o rotar sus claves SAS si no son legítimos.",
+        "Tras confirmar abuso, detener y desinstalar el servicio, preservando antes configuración, binarios y logs como evidencia.",
+        "Restablecer credenciales de la cuenta instaladora y revisar el acceso a los recursos internos expuestos por el túnel."
+      ],
+      "severity_rationale": "Es alta porque instala un canal persistente desde la nube hacia la red interna, poco frecuente y con alto impacto si no está autorizado."
+    },
+    "en": {
+      "summary": "A Windows service named HybridConnectionManager, whose binary path contains \"HybridConnectionManager\", was installed on the host. It may be a legitimate Azure install or an attacker-created outbound tunnel into the internal network.",
+      "what_it_detects": "Security event 4697 (service installed) where ServiceName equals HybridConnectionManager and ServiceFileName contains HybridConnectionManager. Requires the 'System Security Extension' audit subcategory.",
+      "why_it_matters": "Hybrid Connection Manager opens an outbound 443 connection to Azure Relay so App Service or Azure Functions can reach internal resources. Attackers can abuse it as a persistent tunnel that bypasses perimeter firewalls (persistence, ATT&CK T1554).",
+      "triage_steps": [
+        "Check SubjectUserName and SubjectDomainName in the 4697 event: who installed the service, and is that account authorized to manage Azure integrations?",
+        "Validate ServiceFileName: expected under C:\\Program Files\\Microsoft\\HybridConnectionManager*; collect the hash and verify the Microsoft signature.",
+        "Confirm with the cloud team that an approved change and a registered Hybrid Connection exist for this host.",
+        "Review process activity on the host +/- 15 minutes: msiexec installer, PowerShell, prior downloads, and their parent processes.",
+        "Review outbound connections to *.servicebus.windows.net and which internal hosts and ports the listener configuration exposes.",
+        "Search earlier alerts for the same host and user (unusual logons, lateral movement, account creation)."
+      ],
+      "false_positives": [
+        "Legitimate Hybrid Connection Manager use by Azure Function Apps or App Service, installed by authorized administrators.",
+        "Agent upgrades or reinstalls pushed by software management tooling."
+      ],
+      "response_steps": [
+        "If no approved change exists, isolate the host or block egress to *.servicebus.windows.net while investigating.",
+        "Identify the Hybrid Connection and linked resource in Azure; disable it or rotate its SAS keys if not legitimate.",
+        "Once abuse is confirmed, stop and uninstall the service after preserving configuration, binaries and logs as evidence.",
+        "Reset the installing account's credentials and review access to internal resources exposed through the tunnel."
+      ],
+      "severity_rationale": "High because it installs a rare, persistent cloud-to-internal channel with significant impact when unauthorized."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Hybrid Connection Manager service installed by a domain user on a workstation",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "HybridConnectionManager",
+          "ServiceFileName": "\"C:\\Program Files\\Microsoft\\HybridConnectionManager 0.7\\Microsoft.HybridConnectionManager.Listener.exe\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Binary path contains HybridConnectionManager but the service name differs, so the exact ServiceName match fails",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "SubjectUserName": "svc_deploy",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "HCMListenerHelper",
+          "ServiceFileName": "C:\\Program Files\\Microsoft\\HybridConnectionManager 0.7\\helper.exe",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "63e4f530-65dc-49cc-8f80-ccfa95c69d43",
+    "title": "UAC Bypass Using EventVwr",
+    "level": "high",
+    "status": "test",
+    "author": "Antonio Cocomazzi (idea), Florian Roth (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_uac_bypass_eventvwr.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_uac_bypass_eventvwr.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado fuera de C:\\Windows\\System32 y SysWOW64 escribió el archivo RecentViews de Event Viewer. Este patrón coincide con una evasión de UAC que usa eventvwr.exe.",
+      "what_it_detects": "Eventos de creación o escritura de archivos cuyo TargetFilename termina en \\Microsoft\\Event Viewer\\RecentViews o \\Microsoft\\EventV~1\\RecentViews, cuando el Image que escribe no está en C:\\Windows\\System32\\ ni en C:\\Windows\\SysWOW64\\.",
+      "why_it_matters": "eventvwr.exe se eleva automáticamente y su consola deserializa RecentViews. Si un atacante coloca ahí un payload serializado, puede ejecutar código con integridad alta sin ver el aviso de UAC (Abuse Elevation Control Mechanism: Bypass UAC, T1548.002).",
+      "triage_steps": [
+        "Revise Image, TargetFilename y el usuario. Confirme a qué perfil pertenece la ruta RecentViews y si el binario está en una ruta escribible por el usuario, como Temp, Downloads o Public.",
+        "Obtenga el hash, la firma y el origen del Image. Busque ese hash en la flota y en threat intel.",
+        "Busque en el mismo host, en un rango de +/- 15 minutos, ejecuciones de eventvwr.exe o mmc.exe y sus procesos hijos con integridad alta.",
+        "Reconstruya el árbol del Image: revise su ParentImage, su CommandLine y la forma en que llegó al equipo, por ejemplo por correo, navegador o un recurso compartido.",
+        "Si es posible, recolecte una copia de RecentViews y revise si contiene datos serializados de .NET o gadgets en lugar de vistas normales.",
+        "Revise alertas anteriores del mismo usuario y host. Busque también conexiones de red, persistencia o creación de cuentas posteriores al evento."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Herramientas de perfiles, migración o respaldo instaladas fuera de System32 que copian %LOCALAPPDATA% completo. Valide el binario y la ruta antes de crear una exclusión."
+      ],
+      "response_steps": [
+        "Si confirma actividad maliciosa, aísle el endpoint de la red y preserve el archivo RecentViews, el binario escritor y la memoria antes de modificar el equipo.",
+        "Termine los procesos elevados sospechosos que descienden de eventvwr.exe o mmc.exe y bloquee el hash del binario.",
+        "Elimine o restaure RecentViews y los artefactos de persistencia identificados. Restablezca las credenciales del usuario afectado.",
+        "Configure UAC en 'Notificar siempre' y evite que los usuarios diarios tengan privilegios de administrador local."
+      ],
+      "severity_rationale": "El nivel es alto porque casi no hay razones legítimas para que un binario fuera del sistema escriba RecentViews, y el resultado es una escalada de privilegios silenciosa."
+    },
+    "en": {
+      "summary": "A process located outside C:\\Windows\\System32 and SysWOW64 wrote the Event Viewer RecentViews file. This matches a UAC bypass that uses eventvwr.exe.",
+      "what_it_detects": "File creation or write events where TargetFilename ends with \\Microsoft\\Event Viewer\\RecentViews or \\Microsoft\\EventV~1\\RecentViews and the writing Image is not in C:\\Windows\\System32\\ or C:\\Windows\\SysWOW64\\.",
+      "why_it_matters": "eventvwr.exe auto-elevates, and its console deserializes RecentViews. An attacker who plants a serialized payload there can run code at high integrity with no UAC prompt (Abuse Elevation Control Mechanism: Bypass UAC, T1548.002).",
+      "triage_steps": [
+        "Review Image, TargetFilename and the user. Note whose profile owns the RecentViews path and whether the binary sits in a user-writable path such as Temp, Downloads or Public.",
+        "Get the Image hash, signature and origin. Look for that hash across the fleet and in threat intel.",
+        "On the same host within +/- 15 minutes, look for eventvwr.exe or mmc.exe launches and any high-integrity child processes.",
+        "Rebuild the Image process tree: check its ParentImage and CommandLine, and how it reached the host, for example by email, browser or file share.",
+        "If possible, collect a copy of RecentViews and check whether it holds .NET serialized data or gadgets instead of normal view entries.",
+        "Check earlier alerts for the same user and host. Also look for network connections, persistence or new accounts after the event."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Profile migration or backup tools installed outside System32 that copy all of %LOCALAPPDATA%. Validate the binary and its path before you add an exclusion."
+      ],
+      "response_steps": [
+        "If the activity is confirmed malicious, isolate the endpoint. Preserve RecentViews, the writing binary and memory before you change the host.",
+        "Kill suspicious elevated processes that descend from eventvwr.exe or mmc.exe, and block the binary's hash.",
+        "Remove or restore RecentViews and any persistence artifacts you found. Reset the affected user's credentials.",
+        "Set UAC to 'Always notify' and keep everyday users out of the local Administrators group."
+      ],
+      "severity_rationale": "High fits because non-system binaries have almost no legitimate reason to write RecentViews, and the result is a silent privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in the user's Temp folder writes the RecentViews file",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "ProcessId": 6120,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Microsoft\\Event Viewer\\RecentViews",
+          "CreationUtcTime": "2024-05-14 10:22:31.512"
+        }
+      },
+      {
+        "description": "Binary in C:\\Users\\Public writes RecentViews through the 8.3 short path",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Users\\Public\\svc_helper.exe",
+          "ProcessId": 4388,
+          "TargetFilename": "C:\\Users\\mrojas\\AppData\\Local\\Microsoft\\EventV~1\\RecentViews",
+          "CreationUtcTime": "2024-05-14 11:05:02.004"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Event Viewer console (mmc.exe from System32) updates RecentViews, so the filter excludes it",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\mmc.exe",
+          "ProcessId": 7720,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Microsoft\\Event Viewer\\RecentViews",
+          "CreationUtcTime": "2024-05-14 09:12:40.330"
+        }
+      },
+      {
+        "description": "Backup tool writes a differently named copy, so TargetFilename does not end with RecentViews",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\BackupAgent\\agent.exe",
+          "ProcessId": 3012,
+          "TargetFilename": "D:\\Backups\\jperez\\Microsoft\\Event Viewer\\RecentViews.bak",
+          "CreationUtcTime": "2024-05-14 02:00:11.871"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

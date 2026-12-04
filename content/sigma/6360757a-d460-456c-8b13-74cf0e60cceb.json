@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "6360757a-d460-456c-8b13-74cf0e60cceb",
+    "title": "Potential DLL Sideloading Via comctl32.dll",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems), Subhash Popuri (@pbssubhash)",
+    "path": "windows/image_load/image_load_side_load_comctl32.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_comctl32.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cargó comctl32.dll desde una carpeta de redirección '.exe.local' en C:\\Windows\\System32 asociada a logonUI, WerFault, consent, narrator o wermgr. Esto indica abuso de redirección de DLL que puede ejecutar código del atacante como SYSTEM.",
+      "what_it_detects": "Eventos de carga de imagen donde ImageLoaded comienza con C:\\Windows\\System32\\<logonUI|werFault|consent|narrator|wermgr>.exe.local\\ y termina en \\comctl32.dll. Windows usa estas carpetas DotLocal para cargar DLL en lugar de la copia normal de WinSxS.",
+      "why_it_matters": "Secuestro del orden de búsqueda de DLL (T1574.001). Herramientas públicas como DirCreate2System convierten un fallo de creación arbitraria de directorios en ejecución como SYSTEM: colocan un comctl32.dll malicioso en una carpeta .exe.local y disparan un binario privilegiado.",
+      "triage_steps": [
+        "Registre la ruta completa de ImageLoaded, el Image que la cargó, User, ProcessId y hashes. Una carpeta .exe.local en System32 casi nunca existe de forma legítima.",
+        "Revise la firma y el hash de la DLL: un comctl32.dll firmado por Microsoft no se espera aquí; uno sin firma o con hash desconocido indica compromiso.",
+        "Determine quién creó la carpeta .exe.local y la DLL: revise eventos de creación de archivos en el host en ±15 minutos e identifique proceso y usuario creador.",
+        "Revise los procesos hijos del proceso que cargó la DLL (por ejemplo wermgr.exe o WerFault.exe) buscando shells, PowerShell o nuevos procesos como SYSTEM.",
+        "Busque el disparador: ejecución de tareas programadas de Windows Error Reporting, fallos de aplicaciones, avisos UAC o inicio de Narrator cerca de la alerta.",
+        "Pivotee por el mismo usuario y host para hallar alertas previas, explotación de servicios privilegiados o cuentas y servicios creados después."
+      ],
+      "false_positives": [
+        "La regla indica 'Unlikely'; las carpetas .exe.local en System32 no forman parte del funcionamiento normal de Windows.",
+        "Pruebas poco comunes de compatibilidad de aplicaciones heredadas o ejercicios de red team autorizados que crean carpetas DotLocal a propósito."
+      ],
+      "response_steps": [
+        "Verifique que la DLL no sea legítima y confirme con el responsable si había alguna prueba autorizada en curso.",
+        "Aísle el endpoint de la red y preserve la DLL, la carpeta .exe.local y la memoria de los procesos afectados.",
+        "Tras recolectar evidencia, elimine la carpeta .exe.local y la DLL maliciosa; finalice procesos SYSTEM derivados y quite cualquier persistencia creada.",
+        "Identifique y corrija el vector de creación arbitraria de directorios, restablezca credenciales usadas en el host y monitoree recurrencias."
+      ],
+      "severity_rationale": "Nivel alto porque la ruta de carga casi no tiene explicación benigna y su éxito otorga privilegios SYSTEM al atacante."
+    },
+    "en": {
+      "summary": "A process loaded comctl32.dll from a '.exe.local' redirection folder under C:\\Windows\\System32 for logonUI, WerFault, consent, narrator or wermgr. This indicates DLL redirection abuse that can run attacker code as SYSTEM.",
+      "what_it_detects": "Image load events where ImageLoaded starts with C:\\Windows\\System32\\<logonUI|werFault|consent|narrator|wermgr>.exe.local\\ and ends with \\comctl32.dll. Windows uses these DotLocal folders to load DLLs instead of the normal WinSxS copy.",
+      "why_it_matters": "DLL search order hijacking (T1574.001). Public tools such as DirCreate2System turn an arbitrary directory creation bug into SYSTEM code execution: they plant a malicious comctl32.dll in a .exe.local folder and trigger a privileged binary.",
+      "triage_steps": [
+        "Record the full ImageLoaded path, the loading Image, User, ProcessId and hashes. A System32 .exe.local folder almost never exists legitimately.",
+        "Check the DLL signature and hash: a genuine Microsoft-signed comctl32.dll is unexpected here; an unsigned or unknown hash strongly suggests compromise.",
+        "Find who created the .exe.local folder and DLL: review file creation events on the host within ±15 minutes and identify the creating process and user.",
+        "Review child processes of the loading process (for example wermgr.exe or WerFault.exe) for shells, PowerShell or new SYSTEM-level processes.",
+        "Look for the trigger: scheduled task runs (Windows Error Reporting tasks), crashes, UAC prompts or Narrator launches around the alert time.",
+        "Pivot on the same user and host for earlier alerts, exploitation of privileged services, or new accounts and services created afterwards."
+      ],
+      "false_positives": [
+        "Rule lists 'Unlikely'; System32 .exe.local folders are not part of normal Windows operation.",
+        "Rare legacy application compatibility testing or authorized red team exercises that deliberately create DotLocal folders."
+      ],
+      "response_steps": [
+        "Verify the DLL is not legitimate and confirm with the owner whether any authorized test was running.",
+        "Isolate the endpoint from the network and preserve the DLL, the .exe.local folder and memory of the affected processes.",
+        "Remove the .exe.local folder and malicious DLL after evidence collection; kill spawned SYSTEM processes and remove any persistence created.",
+        "Identify and patch the arbitrary directory creation vector, reset credentials used on the host, and monitor for recurrence."
+      ],
+      "severity_rationale": "High fits because the load path has almost no benign explanation and success gives an attacker SYSTEM privileges."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wermgr.exe loads an unsigned comctl32.dll planted in the wermgr.exe.local DotLocal folder",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wermgr.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\wermgr.exe.local\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.19041.1110_none_60b5254171f9507e\\comctl32.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 4312
+        }
+      },
+      {
+        "description": "consent.exe loads comctl32.dll from consent.exe.local (mixed case path)",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0215.andes.example.com",
+          "Image": "C:\\Windows\\System32\\consent.exe",
+          "ImageLoaded": "C:\\WINDOWS\\system32\\Consent.exe.local\\x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.19041.1110_none_a8625c1886757984\\COMCTL32.DLL",
+          "Signed": "false",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 7720
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "wermgr.exe loads the legitimate Microsoft-signed comctl32.dll from WinSxS",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wermgr.exe",
+          "ImageLoaded": "C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.19041.1110_none_60b5254171f9507e\\comctl32.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 4312
+        }
+      },
+      {
+        "description": "A different DLL (uxtheme.dll) loaded from narrator.exe.local does not end with comctl32.dll",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\Narrator.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\narrator.exe.local\\uxtheme.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "User": "ANDES\\jperez",
+          "ProcessId": 5108
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

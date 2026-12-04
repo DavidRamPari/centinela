@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "5f87308a-0a5b-4623-ae15-d8fa1809bc60",
+    "title": "Suspicious Files in Default GPO Folder",
+    "level": "medium",
+    "status": "test",
+    "author": "elhoim",
+    "path": "windows/file/file_event/file_event_win_susp_default_gpo_dir_write.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_susp_default_gpo_dir_write.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1036.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un archivo EXE o DLL dentro de la carpeta de la GPO Default Domain Policy ({31B2F340-016D-11D2-945F-00C04FB984F9}). Un atacante puede usar esta ubicación confiable de SYSVOL para preparar, ocultar o distribuir binarios maliciosos.",
+      "what_it_detects": "Eventos de creación de archivo donde TargetFilename contiene \\Policies\\{31B2F340-016D-11D2-945F-00C04FB984F9}\\ y termina en .exe o .dll. Ese GUID es la carpeta de la Default Domain Policy en SYSVOL, que normalmente contiene archivos de directivas (.inf, .pol, .xml) y scripts, no ejecutables.",
+      "why_it_matters": "SYSVOL se replica a todos los controladores de dominio y todos los usuarios del dominio pueden leerlo, así que un binario ahí se camufla en una ruta confiable y puede alcanzar muchos equipos. Corresponde a ATT&CK T1036.005, enmascaramiento usando un nombre o ubicación legítimos.",
+      "triage_steps": [
+        "Registre host, TargetFilename, Image, User y hora. Confirme si el host es controlador de dominio y en qué subcarpeta (MACHINE, USER, Scripts) está el archivo.",
+        "Revise Image: DFSRs.exe suele indicar replicación desde otro DC; ubique el DC donde se escribió primero el archivo e investigue allí.",
+        "Si Image es System o explorer.exe, revise inicios de sesión SMB (4624 tipo 3, 5145) en el DC en +/- 15 minutos para identificar IP de origen y cuenta.",
+        "Calcule el hash, verifique reputación, firma y nombre; marque nombres que imiten binarios del sistema como svchost.exe o rundll32.dll.",
+        "Revise cambios en la GPO (evento 5136, Scripts.ini, XML de tareas programadas) que ejecuten el binario en los equipos del dominio.",
+        "Busque en todos los endpoints el mismo hash o nombre ejecutándose desde \\\\<dominio>\\SYSVOL en los últimos días.",
+        "Verifique si la cuenta que escribió el archivo es administradora autorizada de GPO y si existe un ticket de cambio."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Administradores que guardan herramientas o instaladores en la carpeta de la Default Domain Policy contra las buenas prácticas; valide con los registros de cambios.",
+        "Copias por replicación DFSR de un archivo ya conocido que aparecen en otros controladores de dominio."
+      ],
+      "response_steps": [
+        "Preserve una copia del binario y su hash antes de cualquier cambio; recopile los archivos de la GPO y los logs del DC.",
+        "Si es malicioso, revierta los cambios de la GPO que lo referencian y elimine el archivo de SYSVOL tras confirmar el alcance de la replicación.",
+        "Restablezca las credenciales de la cuenta que escribió el archivo y revise su demás actividad en el dominio.",
+        "Busque y aísle los endpoints que ejecutaron el binario; luego restaure la GPO desde un respaldo confiable."
+      ],
+      "severity_rationale": "Media es adecuada porque los ejecutables en la carpeta de la Default Domain Policy son inusuales y de alcance potencial a todo el dominio, pero existe mal uso administrativo y el impacto exige confirmar ejecución."
+    },
+    "en": {
+      "summary": "An EXE or DLL file was written inside the folder of the Default Domain Policy GPO ({31B2F340-016D-11D2-945F-00C04FB984F9}). Attackers can use this trusted SYSVOL location to stage, hide or distribute malicious binaries.",
+      "what_it_detects": "File creation events where TargetFilename contains \\Policies\\{31B2F340-016D-11D2-945F-00C04FB984F9}\\ and ends with .exe or .dll. This GUID is the Default Domain Policy folder in SYSVOL, which normally holds policy files (.inf, .pol, .xml) and scripts, not executables.",
+      "why_it_matters": "SYSVOL replicates to every domain controller and is readable by all domain users, so a binary placed there blends into a trusted location and can reach many hosts. This maps to ATT&CK T1036.005, masquerading by matching a legitimate name or location.",
+      "triage_steps": [
+        "Record the host, TargetFilename, Image, User and time. Confirm whether the host is a domain controller and which subfolder (MACHINE, USER, Scripts) holds the file.",
+        "Check Image: DFSRs.exe usually means replication from another DC; find the DC where the file was first written and investigate there.",
+        "If Image is System or explorer.exe, review SMB logon events (4624 type 3, 5145) on the DC within +/- 15 minutes to identify the source IP and account.",
+        "Hash the file and check reputation, signature and file name; flag names imitating system binaries such as svchost.exe or rundll32.dll.",
+        "Review the GPO for changes (event 5136, gPCFileSysPath, Scripts.ini, scheduled tasks XML) that would execute the binary on domain hosts.",
+        "Search all endpoints for the same hash or file name being executed from \\\\<domain>\\SYSVOL in the last days.",
+        "Check whether the writing account is an approved GPO administrator and whether a change ticket exists."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Administrators storing startup tools or installers in the Default Domain Policy folder against best practice; verify with change records.",
+        "DFSR replication copies of an already known file appearing on additional domain controllers."
+      ],
+      "response_steps": [
+        "Preserve a copy of the binary and its hash before any change; collect related GPO files and DC logs.",
+        "If malicious, unlink or revert the GPO changes that reference the binary and remove the file from SYSVOL after confirming replication scope.",
+        "Reset credentials of the account that wrote the file and review its other activity across the domain.",
+        "Hunt for and isolate endpoints that executed the binary, then restore the GPO from a known-good backup."
+      ],
+      "severity_rationale": "Medium fits because executables in the Default Domain Policy folder are unusual and potentially domain-wide, but admin misuse occurs and impact requires confirming execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Executable masquerading as svchost.exe written to the Default Domain Policy MACHINE folder on a domain controller via SMB.",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetFilename": "C:\\Windows\\SYSVOL\\domain\\Policies\\{31B2F340-016D-11D2-945F-00C04FB984F9}\\MACHINE\\svchost.exe",
+          "CreationUtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "DLL dropped into the Default Domain Policy USER folder by PowerShell, mixed-case GUID path.",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-02.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 5520,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "C:\\Windows\\SYSVOL\\sysvol\\example.com\\Policies\\{31b2f340-016d-11d2-945f-00c04fb984f9}\\USER\\update.DLL",
+          "CreationUtcTime": "2024-10-25 14:05:40.117"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate policy template file written in the Default Domain Policy folder; not an EXE or DLL.",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.example.com",
+          "Image": "C:\\Windows\\System32\\dsac.exe",
+          "ProcessId": 3120,
+          "User": "ANDES\\admin.gpo",
+          "TargetFilename": "C:\\Windows\\SYSVOL\\domain\\Policies\\{31B2F340-016D-11D2-945F-00C04FB984F9}\\MACHINE\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf",
+          "CreationUtcTime": "2024-10-25 09:12:03.552"
+        }
+      },
+      {
+        "description": "Executable written to a different GPO folder (Default Domain Controllers Policy GUID), so the path condition does not match.",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetFilename": "C:\\Windows\\SYSVOL\\domain\\Policies\\{6AC1786C-016F-11D2-945F-00C04fB984F9}\\MACHINE\\Scripts\\Startup\\inventory.exe",
+          "CreationUtcTime": "2024-10-25 10:30:44.009"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

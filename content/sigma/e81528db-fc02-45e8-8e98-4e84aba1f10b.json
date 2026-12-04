@@ -1,0 +1,148 @@
+{
+  "rule": {
+    "id": "e81528db-fc02-45e8-8e98-4e84aba1f10b",
+    "title": "Network Connection Initiated Via Notepad.EXE",
+    "level": "high",
+    "status": "test",
+    "author": "EagleEye Team",
+    "path": "windows/network_connection/net_connection_win_notepad.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_notepad.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "notepad.exe inició una conexión de red a un puerto distinto de 9100. Notepad casi nunca usa la red, por lo que podría tener código inyectado, por ejemplo un beacon.",
+      "what_it_detects": "Eventos de conexión de red de Sysmon (Event ID 3) o equivalentes en los que Image termina en \\notepad.exe. Se excluyen las conexiones a DestinationPort 9100 (impresión raw).",
+      "why_it_matters": "Los atacantes suelen inyectar código en procesos inofensivos como notepad.exe para ocultar el tráfico de comando y control y operar con los privilegios de ese proceso (Process Injection, T1055).",
+      "triage_steps": [
+        "Revise DestinationIp, DestinationHostname y DestinationPort. Valide la reputación, el ASN y si el destino es interno, una impresora o Internet.",
+        "Confirme que Image sea C:\\Windows\\System32 o SysWOW64\\notepad.exe y verifique su hash y su firma.",
+        "Ubique la creación del proceso notepad.exe: ParentImage, CommandLine y User. Busque si se lanzó sin archivo desde rundll32, powershell u Office.",
+        "Busque conexiones periódicas del mismo ProcessId (beaconing) y revise el volumen de datos enviado en el mismo host dentro de +/- 15 minutos.",
+        "Busque eventos CreateRemoteThread o de acceso a procesos (Sysmon 8/10) dirigidos a notepad.exe, y procesos hijos que haya creado notepad.",
+        "Revise alertas previas del mismo host, del mismo usuario y de la misma IP de destino en toda la flota."
+      ],
+      "false_positives": [
+        "Impresión en impresoras de red por puertos distintos de 9100, como SMB 445, IPP 631 o LPD 515.",
+        "Apertura o guardado de archivos en recursos compartidos de red o rutas WebDAV desde Notepad.",
+        "Editores de terceros o portables llamados notepad.exe que buscan actualizaciones."
+      ],
+      "response_steps": [
+        "Si el destino es una impresora o un servidor de archivos conocido y el árbol de procesos es normal, documéntelo y evalúe una exclusión acotada.",
+        "Si el destino es desconocido o externo, aísle el host y luego obtenga un volcado de memoria de notepad.exe antes de finalizarlo.",
+        "Bloquee la IP o el dominio de destino en el proxy o el firewall, y busque otros hosts que se comuniquen con ese destino.",
+        "Identifique el proceso que inyectó el código y su persistencia y elimínelos. Restablezca las credenciales del usuario y reinstale o restaure el host si se confirma el compromiso."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque el tráfico saliente de notepad.exe fuera de la impresión es inusual y sugiere con fuerza código de comando y control inyectado."
+    },
+    "en": {
+      "summary": "notepad.exe opened a network connection to a port other than 9100. Notepad almost never talks to the network, so code may have been injected into it, for example by a beacon.",
+      "what_it_detects": "Sysmon network connection events (Event ID 3) or equivalent where Image ends with \\notepad.exe. Connections to DestinationPort 9100 (raw printing) are excluded.",
+      "why_it_matters": "Attackers often inject code into harmless processes like notepad.exe to hide command-and-control traffic and to run with that process's privileges (Process Injection, T1055). Cobalt Strike's default spawn-to process has historically been notepad-like binaries.",
+      "triage_steps": [
+        "Review DestinationIp, DestinationHostname and DestinationPort. Check reputation, ASN and whether the destination is internal, a printer or the internet.",
+        "Confirm the Image path is C:\\Windows\\System32 or SysWOW64\\notepad.exe and check its hash and signature.",
+        "Find the notepad.exe process creation: ParentImage, CommandLine and User. Look for notepad started without a file argument by rundll32, powershell or Office apps.",
+        "Look for periodic connections from the same ProcessId (beaconing) and how many bytes were sent on the same host within +/- 15 minutes.",
+        "Search for CreateRemoteThread or process access events (Sysmon 8/10) that target notepad.exe, and for child processes notepad spawned.",
+        "Check earlier alerts for the same host, user and destination IP across the fleet."
+      ],
+      "false_positives": [
+        "Printing to network printers over ports other than 9100, such as SMB 445, IPP 631 or LPD 515.",
+        "Opening or saving files on network shares or WebDAV paths from notepad.",
+        "Third-party notepad.exe replacements or portable editors with the same name that check for updates."
+      ],
+      "response_steps": [
+        "If the destination is a printer or a known file server and the process tree is normal, document it and consider a scoped tuning exclusion.",
+        "If the destination is unknown or external, isolate the host, then collect a memory dump of notepad.exe before you terminate it.",
+        "Block the destination IP or domain at the proxy or firewall and look for other hosts that contact it.",
+        "Find the injecting process and its persistence, remove them, reset the affected user's credentials, then reimage or restore the host if compromise is confirmed."
+      ],
+      "severity_rationale": "High fits because outbound traffic from notepad.exe outside printing is unusual and strongly suggests injected command-and-control code."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "notepad.exe connects to an external IP over HTTPS, a likely injected beacon",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.local",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\notepad.exe",
+          "ProcessId": 6120,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.4.22",
+          "SourcePort": 51544,
+          "DestinationIp": "203.0.113.45",
+          "DestinationHostname": "cdn.example.com",
+          "DestinationPort": 443
+        }
+      },
+      {
+        "description": "32-bit notepad.exe connects to an internal host over port 8080",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0207.andes.local",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\SysWOW64\\NOTEPAD.EXE",
+          "ProcessId": 4432,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.6.15",
+          "SourcePort": 50211,
+          "DestinationIp": "198.51.100.20",
+          "DestinationPort": 8080
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "notepad.exe printing to a network printer on port 9100, excluded by the filter",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.local",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\notepad.exe",
+          "ProcessId": 7012,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.4.22",
+          "SourcePort": 51600,
+          "DestinationIp": "192.0.2.50",
+          "DestinationHostname": "prn-floor2.example.org",
+          "DestinationPort": 9100
+        }
+      },
+      {
+        "description": "notepad++.exe makes an update check; Image does not end with \\notepad.exe",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.local",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Notepad++\\notepad++.exe",
+          "ProcessId": 3388,
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "10.10.4.22",
+          "SourcePort": 51702,
+          "DestinationIp": "198.51.100.77",
+          "DestinationHostname": "updates.example.org",
+          "DestinationPort": 443
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "rule": {
+    "id": "36fbec91-fa1b-4d5d-8df1-8d8edcb632ad",
+    "title": "Code Executed Via Office Add-in XLL File",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_office_comobject_registerxll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_office_comobject_registerxll.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1137.006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell creó un objeto COM de Office (normalmente Excel.Application) y llamó a RegisterXLL, que carga una DLL de complemento XLL en Excel. Esto permite ejecutar código nativo arbitrario y es una técnica conocida de persistencia en Office.",
+      "what_it_detects": "Eventos de Script Block Logging de PowerShell (4104) cuyo ScriptBlockText contiene todas estas cadenas: 'new-object ', '-ComObject ', '.application' y '.RegisterXLL'.",
+      "why_it_matters": "Los archivos XLL son DLL que Excel carga como complementos. Al registrarlos por COM, su código se ejecuta dentro de Excel, y un complemento registrado así puede persistir entre reinicios. Corresponde a ATT&CK T1137.006 (Office Application Startup: Add-ins).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y obtenga la ruta del XLL que se pasa a RegisterXLL. Reconstruya los scripts divididos en varias partes con ScriptBlockId y MessageNumber.",
+        "Identifique el host y el usuario, el proceso que ejecutó el script (powershell.exe, pwsh u otro) y su proceso padre.",
+        "Revise el archivo XLL: ubicación (Temp, Downloads, AppData, recursos compartidos), firmante, reputación del hash, fecha de creación y cómo llegó al equipo.",
+        "Revise los eventos de EXCEL.EXE en el mismo host en un intervalo de +/- 15 minutos. Busque procesos hijos, conexiones de red y carga de DLL.",
+        "Revise las claves HKCU\\Software\\Microsoft\\Office\\*\\Excel\\Options (valores OPEN) y las carpetas XLSTART en busca de complementos persistentes.",
+        "Busque alertas previas y el mismo hash o contenido del script en otros hosts y usuarios."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Scripts de TI o de desarrollo que despliegan o prueban complementos XLL de Excel aprobados y firmados, como plugins financieros o de análisis.",
+        "Pruebas autorizadas de red team o de Atomic Red Team para T1137.006."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o con el responsable de la aplicación si el XLL está aprobado. Escale el caso si es desconocido o no está firmado.",
+        "Si es malicioso, aísle el endpoint y recolecte el XLL, el script y los artefactos de memoria o del proceso de Excel.",
+        "Elimine el registro del complemento (valores OPEN en el registro, entradas en XLSTART) y borre el XLL solo después de preservar la evidencia.",
+        "Bloquee el hash, búsquelo en el resto de los equipos y restablezca las credenciales del usuario si el código tuvo acceso a la red o a credenciales."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque cargar un XLL por COM ejecuta código nativo de inmediato dentro de un proceso de Office de confianza, y su uso legítimo mediante scripts es poco común."
+    },
+    "en": {
+      "summary": "A PowerShell script block created an Office COM object (typically Excel.Application) and called RegisterXLL, which loads an XLL add-in DLL into Excel. This can run arbitrary native code and is a known Office persistence method.",
+      "what_it_detects": "PowerShell Script Block Logging events (4104) whose ScriptBlockText contains all of: 'new-object ', '-ComObject ', '.application' and '.RegisterXLL'.",
+      "why_it_matters": "XLL files are DLLs that Excel loads as add-ins. Registering one through COM runs its code inside Excel, and an add-in registered this way can survive restarts. This maps to ATT&CK T1137.006 (Office Application Startup: Add-ins).",
+      "triage_steps": [
+        "Read the full ScriptBlockText and get the XLL path passed to RegisterXLL. Rebuild multi-part scripts using ScriptBlockId and MessageNumber.",
+        "Identify the host and user, and the hosting process (powershell.exe, pwsh, or something else) and its parent process.",
+        "Check the XLL file: location (Temp, Downloads, AppData, network shares), signer, hash reputation, creation time and how it got there.",
+        "Look at process events for EXCEL.EXE on the same host within +/- 15 minutes. Watch for child processes, network connections and DLL loads.",
+        "Review registry keys under HKCU\\Software\\Microsoft\\Office\\*\\Excel\\Options (OPEN values) and the XLSTART folders for persistent add-in entries.",
+        "Search for earlier alerts and the same XLL hash or script content on other hosts and users."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "IT or developer scripts that deploy or test approved, signed Excel XLL add-ins, such as financial or analytics plugins.",
+        "Authorized red team or Atomic Red Team T1137.006 tests."
+      ],
+      "response_steps": [
+        "Confirm with the user or the application owner whether the XLL is approved. Escalate if it is unknown or unsigned.",
+        "If malicious, isolate the endpoint and collect the XLL, the script and Excel memory or process artifacts.",
+        "Remove the add-in registration (Excel OPEN registry values, XLSTART entries) and delete the XLL only after you have preserved evidence.",
+        "Block the hash, hunt for it across the fleet, and reset the user's credentials if the code had network or credential access."
+      ],
+      "severity_rationale": "High fits because loading an XLL through COM directly runs native code inside a trusted Office process, and legitimate scripted use is rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell creates an Excel COM object and registers an XLL from the user's Temp folder",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "5f1c2a9e-3b7d-4c11-9a0e-7e2d1b4c8f30",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "$excel = New-Object -ComObject Excel.Application; $excel.RegisterXLL('C:\\Users\\jperez\\AppData\\Local\\Temp\\report.xll')",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Atomic-style test that splits the commands across lines",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "UserID": "ANDES\\mrojas",
+          "ScriptBlockId": "a0b9c8d7-1111-4222-8333-944455556666",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "$xlApp = new-object -ComObject excel.application\n$xlApp.RegisterXLL(\"\\\\fs01.example.com\\share\\addin.xll\")\n$xlApp.Quit()",
+          "Path": "C:\\Users\\mrojas\\Downloads\\setup.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate reporting script that automates Excel through COM but never calls RegisterXLL",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "UserID": "ANDES\\jperez",
+          "ScriptBlockId": "c3d4e5f6-7777-4888-9999-aaaabbbbcccc",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "$excel = New-Object -ComObject Excel.Application; $wb = $excel.Workbooks.Open('C:\\Reports\\monthly.xlsx'); $wb.RefreshAll(); $wb.Save(); $excel.Quit()",
+          "Path": "C:\\Scripts\\refresh_reports.ps1"
+        }
+      },
+      {
+        "description": "Script that mentions RegisterXLL in a comment but creates no COM object",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0310.andes.example.com",
+          "UserID": "ANDES\\lgomez",
+          "ScriptBlockId": "d1e2f3a4-1212-4343-8565-878798981010",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockText": "# TODO: check whether Excel.Application.RegisterXLL is required\nGet-ChildItem 'C:\\Program Files\\Contoso\\Addins' -Filter *.xll",
+          "Path": "C:\\Scripts\\inventory_addins.ps1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "b23818c7-e575-4d13-8012-332075ec0a2b",
+    "title": "Register New IFiltre For Persistence",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_ifilter.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_ifilter.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso fuera de System32 o Program Files registró un PersistentHandler o un IFilter de Windows Search. Puede tratarse de persistencia: Windows Search cargaría la DLL indicada al indexar archivos.",
+      "what_it_detects": "Escrituras de registro (registry_set) en TargetObject que contienen \\SOFTWARE\\Classes\\.<extensión>\\PersistentHandler o \\SOFTWARE\\Classes\\CLSID\\...\\PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}. Se excluyen los CLSID de handlers predeterminados y los procesos (Image) ubicados en C:\\Windows\\System32, C:\\Program Files o C:\\Program Files (x86).",
+      "why_it_matters": "Un IFilter es una DLL COM que el servicio Windows Search (SearchFilterHost/SearchIndexer) carga para extraer texto de los archivos. Si un atacante registra un filtro propio, su código se ejecuta de forma recurrente en un proceso confiable y logra persistencia (táctica Persistence de ATT&CK).",
+      "triage_steps": [
+        "Revise TargetObject: identifique la extensión afectada o el CLSID y si la ruta es PersistentHandler o PersistentAddinsRegistered.",
+        "Revise Details para obtener el CLSID del handler o filtro y busque HKLM\\SOFTWARE\\Classes\\CLSID\\{CLSID}\\InprocServer32 para ubicar la DLL registrada.",
+        "Verifique la DLL: ruta, firma digital, hash, fecha de creación y reputación. Una DLL en AppData, Temp, ProgramData o Public es muy sospechosa.",
+        "Analice el Image que hizo la escritura, su línea de comandos, su proceso padre y el usuario que lo ejecutó.",
+        "En el mismo host, revise los eventos de +/- 15 minutos: creación de archivos DLL, otras modificaciones de registro, descargas y conexiones de red.",
+        "Revise si SearchFilterHost.exe o SearchProtocolHost.exe cargaron la DLL (eventos de carga de imágenes) y si hubo conexiones salientes posteriores.",
+        "Busque alertas previas del mismo host, usuario o hash, y consulte si otros endpoints tienen el mismo CLSID."
+      ],
+      "false_positives": [
+        "Registro legítimo de IFilters por instaladores de software (lectores PDF, CAD, herramientas de archivo) que se ejecutan desde carpetas temporales.",
+        "Despliegues de software corporativo (SCCM, Intune) que registran filtros desde rutas de caché.",
+        "Software portable o instalado por usuario que agrega soporte de indexación."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o con TI si el software y el filtro son esperados antes de actuar.",
+        "Si es malicioso, aísle el endpoint y preserve la DLL y el export de las claves de registro afectadas para análisis.",
+        "Elimine el registro del filtro y la DLL solo después de documentar la evidencia; detenga y reinicie Windows Search.",
+        "Busque el hash y el CLSID en toda la flota, revise credenciales del usuario implicado y restaure la configuración del índice."
+      ],
+      "severity_rationale": "Medium es adecuado porque es una técnica de persistencia real pero poco común, y los instaladores legítimos fuera de rutas estándar pueden generar el mismo evento."
+    },
+    "en": {
+      "summary": "A process outside System32 or Program Files registered a Windows Search PersistentHandler or IFilter. This may be persistence, since Windows Search loads the referenced DLL when indexing files.",
+      "what_it_detects": "registry_set events where TargetObject contains \\SOFTWARE\\Classes\\.<extension>\\PersistentHandler or \\SOFTWARE\\Classes\\CLSID\\...\\PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}. Default handler CLSIDs and writers (Image) in C:\\Windows\\System32, C:\\Program Files or C:\\Program Files (x86) are excluded.",
+      "why_it_matters": "An IFilter is a COM DLL loaded by Windows Search (SearchFilterHost/SearchIndexer) to extract file content. A rogue filter lets an attacker run code repeatedly inside a trusted process, giving persistence (ATT&CK Persistence tactic).",
+      "triage_steps": [
+        "Read TargetObject: note the extension or CLSID and whether it is a PersistentHandler or PersistentAddinsRegistered path.",
+        "Take the CLSID from Details and look up HKLM\\SOFTWARE\\Classes\\CLSID\\{CLSID}\\InprocServer32 to find the registered DLL.",
+        "Check the DLL: path, signature, hash, creation time and reputation. DLLs in AppData, Temp, ProgramData or Public are highly suspicious.",
+        "Investigate the writing Image: command line, parent process and user.",
+        "On the same host, review +/- 15 minutes for DLL drops, other registry changes, downloads and network connections.",
+        "Check image-load events for SearchFilterHost.exe or SearchProtocolHost.exe loading the DLL, and any later outbound traffic.",
+        "Look for earlier alerts on the same host, user or hash, and hunt for the same CLSID on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate IFilter registration by installers (PDF readers, CAD tools, archivers) running from temporary folders.",
+        "Corporate software deployment (SCCM, Intune) registering filters from cache paths.",
+        "Portable or per-user software adding indexing support."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or IT whether the software and filter are expected before acting.",
+        "If malicious, isolate the endpoint and preserve the DLL and an export of the affected registry keys.",
+        "After documenting evidence, remove the filter registration and DLL, then restart Windows Search.",
+        "Hunt for the hash and CLSID fleet-wide, review the involved user's credentials and restore the index configuration."
+      ],
+      "severity_rationale": "Medium fits because this is a genuine but uncommon persistence technique, and legitimate installers running from non-standard paths can produce the same event."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Binary in user Temp sets a PersistentHandler for a custom extension",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd_svc.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\.xyz\\PersistentHandler\\(Default)",
+          "Details": "{6C3B1F2A-9D4E-4A7B-8C21-3E5F0A9B7D11}",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Process in C:\\Users\\Public registers an IFilter under PersistentAddinsRegistered of a non-default CLSID",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\Public\\Libraries\\helper.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\CLSID\\{6C3B1F2A-9D4E-4A7B-8C21-3E5F0A9B7D11}\\PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}\\(Default)",
+          "Details": "{0E1D2C3B-4A59-4687-9A8B-7C6D5E4F3A21}",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Installer under Program Files registers a PersistentHandler (excluded by filter_generic_paths)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleCAD\\setup\\cadfilter_setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\.dwgx\\PersistentHandler\\(Default)",
+          "Details": "{A7C2E9F0-1B3D-4E5F-8A9B-0C1D2E3F4A5B}",
+          "User": "ANDES\\admin.ti"
+        }
+      },
+      {
+        "description": "Registry write to an extension's shell open command, not a PersistentHandler path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd_svc.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\.xyz\\shell\\open\\command\\(Default)",
+          "Details": "C:\\Tools\\viewer.exe \"%1\"",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

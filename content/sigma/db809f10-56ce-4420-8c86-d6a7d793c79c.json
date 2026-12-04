@@ -1,0 +1,139 @@
+{
+  "rule": {
+    "id": "db809f10-56ce-4420-8c86-d6a7d793c79c",
+    "title": "Potential Defense Evasion Via Raw Disk Access By Uncommon Tools",
+    "level": "low",
+    "status": "test",
+    "author": "Teymur Kheirkhabarov, oscd.community",
+    "path": "windows/raw_access_thread/raw_access_thread_susp_disk_access_using_uncommon_tools.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/raw_access_thread/raw_access_thread_susp_disk_access_using_uncommon_tools.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado fuera de las carpetas habituales del sistema y de programas abrió un disco o volumen para lectura directa (Sysmon Event ID 9). Esto puede indicar un intento de leer archivos bloqueados, como NTDS.dit o hives del registro, evadiendo los controles del sistema de archivos.",
+      "what_it_detects": "Eventos de acceso directo a disco (raw_access_thread) donde Image no está en rutas confiables comunes (System32, Program Files, WinSxS, plataforma de Defender, entre otras), el Device no es floppy y no es una herramienta benigna conocida como git de GitHub Desktop, THOR de Nextron o Keybase.",
+      "why_it_matters": "El acceso directo al volumen (ATT&CK T1006) permite leer datos del disco sin pasar por bloqueos de archivos, ACL ni el monitoreo de acceso a archivos. Se usa para copiar SAM, SYSTEM o NTDS.dit y extraer credenciales.",
+      "triage_steps": [
+        "Revisar Image y Device: anotar ruta y nombre del ejecutable y qué volumen o disco físico se leyó.",
+        "Obtener el hash y la firma de Image; verificar reputación y si es una herramienta conocida de disco, respaldo o forense.",
+        "Revisar el evento de creación de proceso con el mismo ProcessGuid: CommandLine, ParentImage, usuario y nivel de integridad.",
+        "Buscar en el mismo host +/- 15 minutos archivos nuevos como copias de SAM, SYSTEM, SECURITY o ntds.dit, o archivos comprimidos en carpetas temporales.",
+        "Pivotar por el usuario: inicios de sesión recientes, privilegios de administrador y si la actividad corresponde a su rol o a un cambio aprobado.",
+        "Buscar alertas previas para este host o hash, y el mismo Image en otros endpoints.",
+        "Verificar transferencias salientes o movimiento lateral desde el host después del acceso."
+      ],
+      "false_positives": [
+        "El campo falsepositives indica 'Likely': herramientas legítimas poco comunes lo activan con frecuencia.",
+        "Herramientas de respaldo, imagen, clonación o particionado instaladas fuera de Program Files.",
+        "Herramientas forenses o de respuesta a incidentes ejecutadas por el equipo de seguridad desde carpetas portables.",
+        "Actualizadores de firmware o almacenamiento del fabricante ejecutados desde carpetas temporales o de usuario."
+      ],
+      "response_steps": [
+        "Confirmar con el usuario o responsable del activo si la herramienta y el acceso estaban autorizados.",
+        "Si no lo estaban, aislar el endpoint y preservar el binario, la memoria y los registros relevantes.",
+        "Si se leyeron almacenes de credenciales, restablecer las cuentas afectadas, incluida krbtgt dos veces si se trata de NTDS.dit.",
+        "Eliminar la herramienta y los archivos copiados tras recolectar evidencia; buscar el mismo hash en otros equipos.",
+        "Agregar un filtro acotado por ruta completa y hash para herramientas verificadas como benignas."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque la regla depende de exclusiones por ruta y genera muchos aciertos benignos, aunque un verdadero positivo puede implicar robo de credenciales."
+    },
+    "en": {
+      "summary": "A process outside the usual system and program folders opened a disk or volume for raw reading (Sysmon Event ID 9). This may be an attempt to read locked files, such as NTDS.dit or registry hives, while bypassing file system controls.",
+      "what_it_detects": "Raw disk access events (raw_access_thread) where the Image is not in a common trusted path (System32, Program Files, WinSxS, Defender platform, and others), not a floppy Device, and not a known benign tool such as GitHub Desktop git, Nextron THOR or Keybase.",
+      "why_it_matters": "Direct Volume Access (ATT&CK T1006) lets tools read data straight from the disk, bypassing file locks, ACLs and file access monitoring. Attackers use it to copy SAM, SYSTEM or NTDS.dit and to dump credentials.",
+      "triage_steps": [
+        "Review Image and Device: note the executable path, name and which volume or physical disk was read.",
+        "Get the Image hash and signature; check reputation and whether the binary is a known disk, backup or forensic tool.",
+        "Check the process creation event for the same ProcessGuid: CommandLine, ParentImage, user and integrity level.",
+        "Look on the same host +/- 15 minutes for new files such as copies of SAM, SYSTEM, SECURITY or ntds.dit, or archives in temp folders.",
+        "Pivot on the user: recent logons, admin rights, and whether the activity fits their role or a change ticket.",
+        "Search for earlier alerts on this host or hash, and for the same Image on other endpoints.",
+        "Check for outbound transfers or lateral movement from the host after the access."
+      ],
+      "false_positives": [
+        "Rule falsepositives is 'Likely': legitimate low-volume tools often trigger it.",
+        "Backup, imaging, disk cloning or partition tools installed outside Program Files.",
+        "Forensic or incident response tools run by the security team from portable folders.",
+        "Vendor firmware or storage updaters running from temp or user folders."
+      ],
+      "response_steps": [
+        "Confirm with the user or asset owner whether the tool and access were authorized.",
+        "If unauthorized, isolate the endpoint and preserve the binary, memory and relevant logs.",
+        "If credential stores were read, reset affected accounts, including krbtgt twice on domain controllers when NTDS.dit is involved.",
+        "Remove the tool and any copied files after evidence is collected; hunt for the same hash elsewhere.",
+        "Add a narrow filter by full path and hash for verified benign tools."
+      ],
+      "severity_rationale": "Low fits because the rule relies on path exclusions and generates many benign hits, though a true positive can mean credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in a public user folder reads the system volume directly",
+        "event": {
+          "EventID": 9,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2025-03-14 10:22:41.512",
+          "ProcessGuid": "{3f2a1b7c-0001-0000-0000-000000000142}",
+          "ProcessId": 6120,
+          "Image": "C:\\Users\\Public\\Downloads\\rawcopy64.exe",
+          "Device": "\\Device\\HarddiskVolume3",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Tool dropped in ProgramData reads a physical disk on a domain controller",
+        "event": {
+          "EventID": 9,
+          "Computer": "DC-01.andes.example.com",
+          "UtcTime": "2025-03-14 11:05:09.004",
+          "ProcessGuid": "{3f2a1b7c-0002-0000-0000-000000000201}",
+          "ProcessId": 4432,
+          "Image": "C:\\ProgramData\\svcdata\\ninjacopy.exe",
+          "Device": "\\Device\\Harddisk0\\DR0",
+          "User": "ANDES\\adm-mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Microsoft Defender engine performing raw access, excluded by filter_main_windefender",
+        "event": {
+          "EventID": 9,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2025-03-14 10:30:00.100",
+          "ProcessGuid": "{3f2a1b7c-0003-0000-0000-000000000142}",
+          "ProcessId": 3012,
+          "Image": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\MsMpEng.exe",
+          "Device": "\\Device\\HarddiskVolume3",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Virtual Disk Service in System32, excluded by filter_main_generic",
+        "event": {
+          "EventID": 9,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2025-03-14 10:31:15.220",
+          "ProcessGuid": "{3f2a1b7c-0004-0000-0000-000000000142}",
+          "ProcessId": 2280,
+          "Image": "C:\\Windows\\System32\\vds.exe",
+          "Device": "\\Device\\Harddisk0\\DR0",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

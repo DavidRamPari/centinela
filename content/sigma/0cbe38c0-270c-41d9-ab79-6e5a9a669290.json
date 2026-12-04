@@ -1,0 +1,132 @@
+{
+  "rule": {
+    "id": "0cbe38c0-270c-41d9-ab79-6e5a9a669290",
+    "title": "Trusted Path Bypass via Windows Directory Spoofing",
+    "level": "high",
+    "status": "experimental",
+    "author": "Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/image_load/image_load_win_trusted_path_bypass.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_win_trusted_path_bypass.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002",
+      "T1574.007"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cargó una DLL desde un directorio de Windows falsificado que lleva un espacio extra, por ejemplo \"C:\\Windows \\System32\\\". Esto suele indicar un intento de bypass de UAC mediante un directorio de confianza simulado y DLL hijacking.",
+      "what_it_detects": "Eventos de carga de imagen en los que ImageLoaded contiene \":\\Windows \\System32\\\" o \":\\Windows \\SysWOW64\\\", con un espacio entre \"Windows\" y el nombre de la carpeta del sistema.",
+      "why_it_matters": "Windows puede tratar estas rutas falsificadas como confiables. Así, un atacante puede copiar un binario con autoelevación a la carpeta falsa y hacer que cargue una DLL maliciosa con integridad alta, sin que aparezca el aviso de UAC. Corresponde a Bypass UAC (T1548.002) y al secuestro del flujo de ejecución por intercepción de rutas (T1574.007).",
+      "triage_steps": [
+        "Revise Image e ImageLoaded. Confirme si el proceso que carga la DLL también se ejecuta desde la carpeta falsificada y anote qué binario con autoelevación se copió.",
+        "Revise los campos Signed, Signature y Hashes de la DLL. Si no está firmada o su hash no coincide con el del archivo legítimo de System32, la sospecha es alta.",
+        "Reconstruya el árbol de procesos a partir del padre de Image. Identifique quién creó la carpeta \"C:\\Windows \\\" y su contenido con eventos de creación de archivos y de procesos del mismo host en ±15 minutos.",
+        "Verifique el usuario y el nivel de integridad de los procesos generados. Busque hijos elevados como cmd.exe, powershell.exe o rundll32.exe.",
+        "En el endpoint, liste el contenido completo de la carpeta falsificada y busque persistencia que apunte a ella, como tareas programadas, servicios o claves Run.",
+        "Busque en todo el entorno el mismo hash de la DLL, la misma ruta y alertas previas para este host o usuario."
+      ],
+      "false_positives": [
+        "La regla no considera probables los falsos positivos. Una carpeta Windows con espacio al final no tiene ningún uso administrativo normal.",
+        "Pruebas autorizadas de red team o pentesting que reproducen el bypass de UAC con un directorio de confianza simulado."
+      ],
+      "response_steps": [
+        "Confirme que la actividad es maliciosa revisando la firma y el hash de la DLL y averiguando cómo se creó la carpeta. Descarte primero una prueba autorizada.",
+        "Aísle el host. Suspenda o termine los procesos que se ejecutan desde la ruta falsificada, después de preservar la DLL y los binarios como evidencia.",
+        "Elimine la carpeta falsificada y cualquier persistencia asociada. Restablezca las credenciales del usuario afectado si hubo acciones con privilegios elevados.",
+        "Busque los mismos indicadores en otros hosts. Evalúe configurar UAC en \"Notificar siempre\" y limitar los privilegios de administrador local."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este patrón de ruta prácticamente no tiene uso legítimo y revela un intento de ejecutar código con privilegios elevados sin aviso de UAC."
+    },
+    "en": {
+      "summary": "A process loaded a DLL from a fake Windows directory that has a trailing space, such as \"C:\\Windows \\System32\\\". This usually means someone is trying to bypass UAC with a mock trusted directory and DLL hijacking.",
+      "what_it_detects": "Image load events where ImageLoaded contains \":\\Windows \\System32\\\" or \":\\Windows \\SysWOW64\\\", with a space between \"Windows\" and the system folder name.",
+      "why_it_matters": "Windows can treat these spoofed paths as trusted. That lets an attacker copy an auto-elevating binary into the fake folder and have it load a malicious DLL at high integrity without a UAC prompt. This matches Bypass UAC (T1548.002) and execution-flow hijacking through path interception (T1574.007).",
+      "triage_steps": [
+        "Look at Image and ImageLoaded. Confirm the loading process also runs from the spoofed folder and note which auto-elevating binary it copies.",
+        "Check the DLL's Signed, Signature and Hashes fields. An unsigned DLL, or one whose hash doesn't match the genuine System32 file, strongly suggests malicious use.",
+        "Build the process tree from the parent of Image. Find out who created the \"C:\\Windows \\\" folder and its contents, using file-creation and process events on the same host within ±15 minutes.",
+        "Check the user and the integrity level of the spawned processes. Look for elevated children such as cmd.exe, powershell.exe or rundll32.exe.",
+        "On the endpoint, list everything in the spoofed folder and look for persistence that points to it, such as scheduled tasks, services or Run keys.",
+        "Search for the same DLL hash, the same folder path and earlier alerts for this host or user across the environment."
+      ],
+      "false_positives": [
+        "The rule lists none as likely. Paths with a trailing-space Windows folder have no normal administrative use.",
+        "Authorized red-team or penetration tests that reproduce the mock trusted directory UAC bypass."
+      ],
+      "response_steps": [
+        "Confirm the activity is malicious by checking DLL signatures and hashes and finding out how the folder was created. Rule out an authorized test.",
+        "Isolate the host. Suspend or terminate the processes running from the spoofed path. Preserve the DLL and binaries as evidence first.",
+        "Remove the spoofed folder and any persistence that points to it. Reset credentials for the affected user if elevated actions took place.",
+        "Hunt for the same indicators on other hosts. Consider setting UAC to Always notify and limiting local administrator rights."
+      ],
+      "severity_rationale": "The level is high because this path pattern has essentially no legitimate use and shows an attempt to get elevated code execution without a UAC prompt."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Auto-elevating ComputerDefaults.exe copied to a spoofed 'C:\\Windows \\System32' folder loads an unsigned PROPSYS.dll from the same folder.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows \\System32\\ComputerDefaults.exe",
+          "ImageLoaded": "C:\\Windows \\System32\\PROPSYS.dll",
+          "Signed": "false",
+          "Signature": "",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      },
+      {
+        "description": "A 32-bit binary in a spoofed 'C:\\Windows \\SysWOW64' folder loads a planted version.dll.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0217.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows \\SysWOW64\\fodhelper.exe",
+          "ImageLoaded": "C:\\Windows \\SysWOW64\\version.dll",
+          "Signed": "false",
+          "Signature": "",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000002"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate load of PROPSYS.dll from the real C:\\Windows\\System32 path, with no space.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\ComputerDefaults.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\propsys.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000003"
+        }
+      },
+      {
+        "description": "DLL loaded from a backup folder named 'Windows Backup\\System32'. It does not contain the exact ':\\Windows \\System32\\' string.",
+        "event": {
+          "EventID": 7,
+          "Computer": "SRV-FILE-01.andes.example.com",
+          "User": "ANDES\\svc_backup",
+          "Image": "D:\\Tools\\restorecheck.exe",
+          "ImageLoaded": "D:\\Windows Backup\\System32\\helper.dll",
+          "Signed": "true",
+          "Signature": "Example Corp",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000004"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

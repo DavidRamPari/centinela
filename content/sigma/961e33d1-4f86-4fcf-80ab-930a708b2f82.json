@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "961e33d1-4f86-4fcf-80ab-930a708b2f82",
+    "title": "Potential Persistence Via Excel Add-in - Registry",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_persistence_xll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_xll.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1137.006"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió en la clave Excel\\Options del registro un valor que carga un add-in XLL con el modificador /R. Desde ese momento, Excel ejecutará ese archivo cada vez que se abra.",
+      "what_it_detects": "Eventos registry_set en los que TargetObject contiene Software\\Microsoft\\Office\\ y termina en \\Excel\\Options, y Details empieza con '/R ' y termina en '.xll'. Normalmente corresponde al valor OPEN/OPENn que Excel usa para cargar add-ins al iniciar.",
+      "why_it_matters": "Un XLL es una DLL nativa que Excel carga en su propio proceso. Al registrarlo para el inicio, el atacante obtiene persistencia y ejecución de código cada vez que el usuario abre Excel (ATT&CK T1137.006, add-ins de Office).",
+      "triage_steps": [
+        "Revise el TargetObject y anote el hive o SID del usuario afectado, la versión de Office y el nombre exacto del valor (OPEN, OPEN1, etc.).",
+        "Extraiga la ruta del XLL desde Details. Las rutas en AppData, Temp, Downloads o recursos compartidos de red son más sospechosas que Program Files.",
+        "Identifique el proceso que escribió el valor (Image) y su proceso padre. Un script, PowerShell, reg.exe o un binario desconocido son señales de alerta.",
+        "Obtenga el hash del archivo XLL, revise su firma digital y su reputación, y busque cuándo se creó y desde dónde llegó (descarga, adjunto, archivo comprimido).",
+        "Pivote sobre el mismo host +/- 15 minutos: creación de archivos, conexiones de red, procesos hijos de EXCEL.EXE y otros cambios de registro.",
+        "Consulte con el usuario o con TI si el add-in es una herramienta autorizada, y busque alertas anteriores sobre el mismo usuario, host o hash."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos.",
+        "Add-ins XLL legítimos de proveedores financieros, analíticos o internos que se instalan para el inicio con /R, sobre todo si están firmados y en Program Files.",
+        "Pruebas de Atomic Red Team (T1137.006) o ejercicios de red team autorizados."
+      ],
+      "response_steps": [
+        "Confirme la legitimidad del XLL: hash, firma, proveedor y ticket de cambio. Si no se puede justificar, trátelo como incidente.",
+        "Contenga el endpoint aislándolo de la red y preserve una copia del XLL y la exportación de la clave del registro antes de modificar nada.",
+        "Una vez verificado, elimine el valor de registro malicioso y ponga el archivo XLL en cuarentena. Busque el mismo hash o ruta en otros hosts.",
+        "Investigue el acceso inicial y la actividad posterior; restablezca las credenciales del usuario si hubo ejecución de código, y bloquee el hash en el EDR."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque el cambio garantiza la ejecución automática de código nativo dentro de Excel y la regla no tiene falsos positivos documentados."
+    },
+    "en": {
+      "summary": "A value was written under the Excel\\Options registry key that loads an XLL add-in with the /R switch. From now on, Excel will run that file every time it starts.",
+      "what_it_detects": "registry_set events where TargetObject contains Software\\Microsoft\\Office\\ and ends with \\Excel\\Options, and Details starts with '/R ' and ends with '.xll'. This usually matches the OPEN/OPENn value Excel uses to load add-ins at startup.",
+      "why_it_matters": "An XLL is a native DLL that Excel loads into its own process. Registering one for startup gives the attacker persistence and code execution every time the user opens Excel (ATT&CK T1137.006, Office add-ins).",
+      "triage_steps": [
+        "Review TargetObject and note the user hive or SID, the Office version and the exact value name (OPEN, OPEN1, and so on).",
+        "Get the XLL path from Details. Paths in AppData, Temp, Downloads or network shares are more suspicious than Program Files.",
+        "Identify the process that wrote the value (Image) and its parent. Scripts, PowerShell, reg.exe or unknown binaries are red flags.",
+        "Get the XLL hash, check its signature and reputation, and find when it was created and where it came from (download, attachment, archive).",
+        "Pivot on the same host within +/- 15 minutes: file creations, network connections, EXCEL.EXE child processes and other registry changes.",
+        "Ask the user or IT whether the add-in is an approved tool, and look for earlier alerts on the same user, host or hash."
+      ],
+      "false_positives": [
+        "The rule documents no known false positives.",
+        "Legitimate XLL add-ins from financial, analytics or in-house vendors that are set to load at startup with /R, especially when signed and installed in Program Files.",
+        "Atomic Red Team (T1137.006) tests or authorized red team exercises."
+      ],
+      "response_steps": [
+        "Confirm whether the XLL is legitimate: hash, signature, vendor and change ticket. If it cannot be justified, treat it as an incident.",
+        "Contain the endpoint by isolating it from the network. Before changing anything, preserve a copy of the XLL and an export of the registry key.",
+        "After verification, delete the malicious registry value and quarantine the XLL. Hunt for the same hash or path on other hosts.",
+        "Investigate initial access and any follow-on activity. Reset the user's credentials if code ran, and block the hash in EDR."
+      ],
+      "severity_rationale": "High fits because the change guarantees automatic execution of native code inside Excel, and the rule has no documented false positives."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell registers a user-writable XLL to load at Excel startup with /R",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ProcessId": 6120,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Microsoft\\Office\\16.0\\Excel\\Options",
+          "Details": "/R C:\\Users\\jperez\\AppData\\Roaming\\Microsoft\\AddIns\\report_tools.xll"
+        }
+      },
+      {
+        "description": "reg.exe adds an XLL from the Temp folder to the Excel startup options",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 4388,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1188\\Software\\Microsoft\\Office\\15.0\\Excel\\Options",
+          "Details": "/R C:\\Users\\mrojas\\AppData\\Local\\Temp\\invoice.xll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Excel registers a legitimate .xlam add-in. Details does not end with .xll",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE",
+          "ProcessId": 7012,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Microsoft\\Office\\16.0\\Excel\\Options",
+          "Details": "/R C:\\Program Files\\Microsoft Office\\root\\Office16\\Library\\Analysis\\ANALYS32.xlam"
+        }
+      },
+      {
+        "description": "An XLL path is written under the Word options key, not Excel\\Options, and has no /R prefix",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0310.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "Image": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+          "ProcessId": 5520,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1210\\Software\\Microsoft\\Office\\16.0\\Word\\Options",
+          "Details": "C:\\Program Files\\Contoso\\FinanceAddin\\finance.xll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

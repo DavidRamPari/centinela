@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "69aeb277-f15f-4d2d-b32a-55e883609563",
+    "title": "Windows Event Auditing Disabled",
+    "level": "low",
+    "status": "test",
+    "author": "@neu5ron, Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/builtin/security/win_security_disable_event_auditing.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_disable_event_auditing.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un evento 4719 de Seguridad de Windows indica que se quitó la auditoría de éxito o de error de una subcategoría de la directiva de auditoría. Alguien podría estar reduciendo el registro local para ocultar actividad posterior.",
+      "what_it_detects": "El evento 4719 (directiva de auditoría del sistema modificada) cuando AuditPolicyChanges contiene %%8448 (éxito eliminado) o %%8450 (error eliminado). Se excluyen por SubcategoryGuid las subcategorías cubiertas por la regla relacionada (Logon, Process Creation, Audit Policy Change y otras) para evitar duplicados.",
+      "why_it_matters": "Desactivar subcategorías de auditoría (por ejemplo File System, Registry o SAM) impide que Windows registre evidencia de las acciones del atacante. Es un deterioro de defensas mediante manipulación del registro de eventos (ATT&CK T1685.001), habitual antes de acceder a datos o persistir.",
+      "triage_steps": [
+        "Revise SubcategoryGuid, SubcategoryId y AuditPolicyChanges para saber qué subcategoría perdió auditoría y si se quitó éxito, error o ambos.",
+        "Identifique al actor con SubjectUserName, SubjectDomainName y SubjectLogonId. SYSTEM suele indicar Group Policy; un usuario nominal sugiere cambio manual con auditpol.exe o gpedit.msc.",
+        "Busque creación de procesos (4688 o Sysmon 1) en el host en +/- 15 minutos: auditpol.exe con /set, /clear o /remove, gpedit.msc, secedit.exe o PowerShell.",
+        "Correlacione SubjectLogonId con el evento 4624 para obtener el tipo de inicio de sesión y la IP de origen.",
+        "Verifique si existe un cambio de GPO en Active Directory (evento 5136, tickets de cambio) o un gpupdate que lo explique.",
+        "Revise otra actividad del mismo usuario y host: alertas previas, borrado de logs (1102), nuevos servicios o cuentas tras el cambio."
+      ],
+      "false_positives": [
+        "Cambios aprobados de Group Policy para reducir ruido de auditoría, aplicados como SYSTEM en muchos equipos.",
+        "Administradores ajustando la auditoría con auditpol.exe durante soporte o endurecimiento de la línea base.",
+        "Herramientas de seguridad o cumplimiento que restablecen la configuración de auditoría a una línea base del proveedor."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema o los registros de cambios si la modificación estaba autorizada.",
+        "Si no lo estaba, restaure la directiva (auditpol /restore o reaplicar la GPO) y verifique con auditpol /get /category:*.",
+        "Trate el host como posiblemente comprometido: aíslelo si hay otra actividad sospechosa y restablezca las credenciales de la cuenta involucrada.",
+        "Evalúe desactivar Local Group Policy Object Processing para que las GPO de dominio prevalezcan sobre cambios locales."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque el ajuste legítimo de auditoría es frecuente y las subcategorías más críticas las cubre otra regla; súbalo tras establecer una línea base."
+    },
+    "en": {
+      "summary": "A Windows Security event 4719 shows that success or failure auditing was removed from an audit policy subcategory. Someone may be reducing local logging to hide later activity.",
+      "what_it_detects": "Event ID 4719 (system audit policy changed) where AuditPolicyChanges contains %%8448 (Success removed) or %%8450 (Failure removed). Subcategories covered by the related high-value rule (Logon, Process Creation, Audit Policy Change and others) are excluded by SubcategoryGuid to avoid duplicate alerts.",
+      "why_it_matters": "Disabling audit subcategories (for example File System, Registry or SAM) stops Windows from recording evidence of attacker actions. This is defense impairment by tampering with event logging (ATT&CK T1685.001), often done right before data access or persistence.",
+      "triage_steps": [
+        "Read SubcategoryGuid, SubcategoryId and AuditPolicyChanges to identify which subcategory lost auditing and whether success, failure or both were removed.",
+        "Identify the actor from SubjectUserName, SubjectDomainName and SubjectLogonId. SYSTEM usually means Group Policy; a named user suggests manual change with auditpol.exe or gpedit.msc.",
+        "Search process creation (4688 or Sysmon 1) on the host within +/- 15 minutes for auditpol.exe with /set, /clear or /remove, gpedit.msc, secedit.exe or PowerShell.",
+        "Correlate SubjectLogonId with logon event 4624 to find the logon type and source IP of the session.",
+        "Check for a matching GPO change in Active Directory (event 5136, change tickets) or a gpupdate run that explains the change.",
+        "Review other activity by the same user and host: earlier alerts, log clearing (1102), new services or accounts after the change."
+      ],
+      "false_positives": [
+        "Approved Group Policy changes that reduce audit noise, applied as SYSTEM across many hosts.",
+        "Administrators tuning audit policy with auditpol.exe during troubleshooting or baseline hardening work.",
+        "Security or compliance tools resetting audit configuration to a vendor baseline."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether the change was authorized.",
+        "If unauthorized, restore the audit policy (auditpol /restore or reapply GPO) and verify with auditpol /get /category:*.",
+        "Treat the host as potentially compromised: isolate it if other suspicious activity exists and reset credentials of the account involved.",
+        "Consider disabling Local Group Policy Object Processing so domain GPOs override local edits, and alert on repeated changes."
+      ],
+      "severity_rationale": "Low fits because legitimate audit tuning is common and the most critical subcategories are handled by a separate rule; raise it after baselining your environment."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "User removes success and failure auditing for File System subcategory via auditpol",
+        "event": {
+          "EventID": 4719,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "CategoryId": "%%8279",
+          "SubcategoryId": "%%12801",
+          "SubcategoryGuid": "{0CCE921D-69AE-11D9-BED3-505054503030}",
+          "AuditPolicyChanges": "%%8448, %%8450"
+        }
+      },
+      {
+        "description": "Failure auditing removed for Registry subcategory",
+        "event": {
+          "EventID": 4719,
+          "Channel": "Security",
+          "Computer": "SRV-FS01.andes.example.com",
+          "SubjectUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1210",
+          "SubjectUserName": "admin.lgomez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5B19C4",
+          "CategoryId": "%%8279",
+          "SubcategoryId": "%%12802",
+          "SubcategoryGuid": "{0CCE921E-69AE-11D9-BED3-505054503030}",
+          "AuditPolicyChanges": "%%8450"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Success auditing removed for Process Creation, excluded by filter_main_guid (covered by related rule)",
+        "event": {
+          "EventID": 4719,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "CategoryId": "%%8276",
+          "SubcategoryId": "%%13312",
+          "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+          "AuditPolicyChanges": "%%8448"
+        }
+      },
+      {
+        "description": "Group Policy adds success and failure auditing for File System (no removal)",
+        "event": {
+          "EventID": 4719,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7",
+          "CategoryId": "%%8279",
+          "SubcategoryId": "%%12801",
+          "SubcategoryGuid": "{0CCE921D-69AE-11D9-BED3-505054503030}",
+          "AuditPolicyChanges": "%%8449, %%8451"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "857c8db3-c89b-42fb-882b-f681c7cf4da2",
+    "title": "Unsigned Image Loaded Into LSASS Process",
+    "level": "medium",
+    "status": "test",
+    "author": "Teymur Kheirkhabarov, oscd.community",
+    "path": "windows/image_load/image_load_lsass_unsigned_image_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_lsass_unsigned_image_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se cargó en lsass.exe una DLL o ejecutable sin firma válida. Puede indicar un paquete de seguridad, filtro de contraseñas o módulo de volcado de credenciales malicioso dentro de LSASS.",
+      "what_it_detects": "Eventos de carga de imagen de Sysmon (Event ID 7) donde Image termina en \\lsass.exe y Signed es false, es decir, el módulo cargado (ImageLoaded) no tiene firma válida.",
+      "why_it_matters": "LSASS guarda credenciales en memoria. Los atacantes cargan SSP, paquetes de autenticación o filtros de contraseñas propios para volcar o capturar credenciales (ATT&CK T1003.001, memoria de LSASS), con posible persistencia tras reiniciar.",
+      "triage_steps": [
+        "Registre ImageLoaded, su ruta, Hashes, Signature y SignatureStatus. Las rutas en carpetas escribibles por usuarios, Temp o ProgramData son sospechosas.",
+        "Consulte el hash del módulo en inteligencia de amenazas y en el EDR. Verifique si otros equipos cargan el mismo archivo.",
+        "Revise en el registro las entradas nuevas en HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa (Security Packages, Authentication Packages, Notification Packages) y en OSConfig.",
+        "Identifique el proceso que creó la DLL (Sysmon Event ID 11) y su cadena de procesos padre en el mismo equipo, +/- 15 minutos.",
+        "Busque accesos al proceso LSASS (Sysmon Event ID 10), herramientas de volcado o inicios de sesión de cuentas privilegiadas cerca de esa hora.",
+        "Determine si la carga coincide con una sesión RDP o con un agente conocido de autenticación o seguridad de terceros. Confírmelo con el responsable del activo."
+      ],
+      "false_positives": [
+        "Módulos cargados durante la conexión RDP de un usuario válido, como indica la regla.",
+        "Componentes de smart card, MFA o proveedores de credenciales de terceros sin firma o con firma inválida.",
+        "Agentes de seguridad o DLP que se inyectan en LSASS y quedaron con una firma inválida tras una actualización."
+      ],
+      "response_steps": [
+        "Si el módulo es desconocido o malicioso, aísle el equipo y capture la memoria y la DLL antes de modificar nada.",
+        "Una vez verificado, elimine las entradas LSA del registro y el módulo, y reinicie para que LSASS lo descargue.",
+        "Restablezca las contraseñas de las cuentas que iniciaron sesión en el equipo, y krbtgt dos veces si se trata de un controlador de dominio.",
+        "Habilite la protección LSA (RunAsPPL) y Credential Guard, y busque el mismo hash en todo el entorno."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque una carga sin firma en LSASS sugiere robo de credenciales, pero RDP legítimo y componentes de autenticación de terceros también la generan."
+    },
+    "en": {
+      "summary": "A DLL or executable without a valid signature was loaded into lsass.exe. This can mean a malicious security package, password filter or credential-dumping module is running inside LSASS.",
+      "what_it_detects": "Sysmon image load events (Event ID 7) where Image ends with \\lsass.exe and Signed is false, meaning the loaded module (ImageLoaded) has no valid signature.",
+      "why_it_matters": "LSASS holds credentials in memory. Attackers load custom SSPs, authentication packages or password filters into it to dump or capture credentials (ATT&CK T1003.001, LSASS Memory). The access can persist across reboots.",
+      "triage_steps": [
+        "Record ImageLoaded, its path, Hashes, Signature and SignatureStatus. Paths under user-writable folders, Temp or ProgramData are suspicious.",
+        "Look up the module hash in threat intelligence and your EDR. Check whether other hosts in the fleet load the same file.",
+        "Check the registry for new entries in HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa (Security Packages, Authentication Packages, Notification Packages) and in OSConfig.",
+        "Find the process that created the DLL file (Sysmon Event ID 11) and its parent chain on the same host within +/- 15 minutes.",
+        "Look for LSASS process access (Sysmon Event ID 10), credential dumping tools, or new logons by privileged accounts around the same time.",
+        "Check whether the load matches an RDP session or a known third-party authentication or security agent. Confirm with the asset owner."
+      ],
+      "false_positives": [
+        "Modules loaded during a valid user's RDP connection, as listed in the rule.",
+        "Third-party smart card, MFA or credential provider components that are unsigned or have broken signatures.",
+        "Security or DLP agents that inject into LSASS after an update that left a signature invalid."
+      ],
+      "response_steps": [
+        "If the module is unknown or malicious, isolate the host and capture memory and the DLL file before you change anything.",
+        "After verification, remove the LSA registry entries and the module, then reboot so LSASS unloads it.",
+        "Reset passwords for accounts that logged on to the host, and reset krbtgt twice if a domain controller is affected.",
+        "Turn on LSA protection (RunAsPPL) and Credential Guard, and hunt for the same hash across the environment."
+      ],
+      "severity_rationale": "Medium fits because unsigned LSASS loads strongly suggest credential theft, but legitimate RDP and third-party authentication components also cause them."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned DLL from ProgramData loaded into LSASS, consistent with a malicious SSP",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\lsass.exe",
+          "ImageLoaded": "C:\\ProgramData\\Microsoft\\mspwfilter.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Unsigned module in System32 loaded into LSASS, with Image in mixed case",
+        "event": {
+          "EventID": 7,
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\system32\\LSASS.EXE",
+          "ImageLoaded": "C:\\Windows\\System32\\kdcsvc_ext.dll",
+          "Signed": "false",
+          "SignatureStatus": "Invalid",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Signed Microsoft DLL loaded into LSASS",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\lsass.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\msv1_0.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "SignatureStatus": "Valid",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Unsigned DLL loaded into a different process, not LSASS",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleApp\\app.exe",
+          "ImageLoaded": "C:\\Program Files\\ExampleApp\\plugin.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

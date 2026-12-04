@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "fdbf0b9d-0182-4c43-893b-a1eaab92d085",
+    "title": "Potential Persistence Via Custom Protocol Handler",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_custom_protocol_handler.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_custom_protocol_handler.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado fuera de Program Files, System32 o SysWOW64 registró en HKCR un nuevo protocolo URL personalizado que no es de Microsoft (ms-). Puede ser un instalador legítimo por usuario o un mecanismo de persistencia.",
+      "what_it_detects": "Eventos registry_set donde TargetObject empieza con HKCR\\ y Details empieza con 'URL:' (marca de protocolo URL), excluyendo valores 'URL:ms-' y procesos (Image) en rutas estándar de instalación del sistema.",
+      "why_it_matters": "Un atacante puede registrar un esquema propio (por ejemplo, miapp://) cuyo subclave shell\\open\\command ejecute su payload cada vez que se invoque el enlace, logrando persistencia o ejecución mediante modificación del registro (T1112).",
+      "triage_steps": [
+        "Revise Image: ruta, firma digital, hash y reputación. Rutas como AppData\\Local\\Temp, Downloads o ProgramData son más sospechosas.",
+        "Identifique el nombre del protocolo en TargetObject y busque en el mismo host la escritura de HKCR\\<protocolo>\\shell\\open\\command; analice el comando que ejecutará.",
+        "Revise el proceso padre y la línea de comandos del proceso que escribió la clave, y quién lo inició (usuario).",
+        "Pivote en el mismo host +/- 15 minutos: descargas, creación de archivos, conexiones de red y otros cambios de registro (Run, servicios, tareas).",
+        "Verifique si el protocolo corresponde a software aprobado (Zoom, Slack, Teams, Spotify, etc.) instalado por usuario.",
+        "Busque el mismo nombre de protocolo o hash en otros endpoints y alertas previas del usuario o host."
+      ],
+      "false_positives": [
+        "Aplicaciones legítimas instaladas por usuario en AppData que registran su protocolo (clientes de chat, videoconferencia, lanzadores de juegos).",
+        "Actualizadores de software que reescriben su handler desde rutas temporales.",
+        "Herramientas de desarrollo o despliegue que registran esquemas personalizados en estaciones de trabajo."
+      ],
+      "response_steps": [
+        "Confirme la legitimidad del binario y del comando en shell\\open\\command con el usuario o el área de TI.",
+        "Si es malicioso, aísle el endpoint y conserve evidencia: exporte la clave de registro y obtenga el binario referenciado.",
+        "Tras validar, elimine la clave del protocolo y el payload asociado; revise otros mecanismos de persistencia en el host.",
+        "Restablezca credenciales del usuario si hubo ejecución y busque el IOC en toda la flota.",
+        "Si es benigno, agregue un filtro específico por nombre de protocolo e Image para reducir ruido."
+      ],
+      "severity_rationale": "Media porque muchas aplicaciones legítimas registran protocolos, pero hacerlo desde rutas no estándar es una técnica de persistencia viable que requiere revisión."
+    },
+    "en": {
+      "summary": "A process outside Program Files, System32 or SysWOW64 registered a new non-Microsoft custom URL protocol under HKCR. It may be a per-user installer or a persistence mechanism.",
+      "what_it_detects": "registry_set events where TargetObject starts with HKCR\\ and Details starts with 'URL:' (the URL protocol marker), excluding 'URL:ms-' values and writer processes (Image) in standard system install paths.",
+      "why_it_matters": "An attacker can register a custom scheme (e.g. myapp://) whose shell\\open\\command runs a payload whenever the link is invoked, gaining persistence or execution through registry modification (T1112).",
+      "triage_steps": [
+        "Check Image: path, signature, hash and reputation. Paths such as AppData\\Local\\Temp, Downloads or ProgramData are more suspicious.",
+        "Take the protocol name from TargetObject and find the HKCR\\<protocol>\\shell\\open\\command write on the same host; analyze the command it will launch.",
+        "Review the parent process, the writer's command line and the user who started it.",
+        "Pivot on the same host +/- 15 minutes: downloads, file creation, network connections and other registry persistence (Run keys, services, tasks).",
+        "Verify whether the protocol belongs to approved software (Zoom, Slack, Teams, Spotify, etc.) installed per user.",
+        "Search for the same protocol name or hash on other endpoints and in earlier alerts for this user or host."
+      ],
+      "false_positives": [
+        "Legitimate per-user apps installed in AppData registering their protocol (chat, conferencing, game launchers).",
+        "Software updaters rewriting their handler from temporary folders.",
+        "Developer or deployment tools registering custom schemes on workstations."
+      ],
+      "response_steps": [
+        "Confirm the binary and the shell\\open\\command value are legitimate with the user or IT.",
+        "If malicious, isolate the endpoint and preserve evidence: export the registry key and collect the referenced binary.",
+        "After validation, remove the protocol key and payload; check the host for other persistence.",
+        "Reset the user's credentials if execution occurred and hunt the IOC fleet-wide.",
+        "If benign, add a specific filter on protocol name and Image to reduce noise."
+      ],
+      "severity_rationale": "Medium because many legitimate apps register protocols, but doing so from non-standard paths is a viable persistence technique that warrants review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Binary in user Temp folder registers a custom 'updsvc' URL protocol",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updsvc.exe",
+          "TargetObject": "HKCR\\updsvc\\(Default)",
+          "Details": "URL:updsvc Protocol",
+          "ProcessId": 6412
+        }
+      },
+      {
+        "description": "Script host from ProgramData registers a custom protocol",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\ProgramData\\cache\\helper.exe",
+          "TargetObject": "HKCR\\syncnow\\(Default)",
+          "Details": "URL:syncnow",
+          "ProcessId": 3120
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Zoom installed in Program Files registers its protocol; excluded by the generic location filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\Zoom\\bin\\Zoom.exe",
+          "TargetObject": "HKCR\\zoommtg\\(Default)",
+          "Details": "URL:zoommtg Protocol",
+          "ProcessId": 5520
+        }
+      },
+      {
+        "description": "Microsoft 'ms-' protocol registered from a user folder; excluded by the ms- filter",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Microsoft\\Teams\\Update.exe",
+          "TargetObject": "HKCR\\ms-teams\\(Default)",
+          "Details": "URL:ms-teams",
+          "ProcessId": 7044
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

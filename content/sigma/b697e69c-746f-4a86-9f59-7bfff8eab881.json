@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "b697e69c-746f-4a86-9f59-7bfff8eab881",
+    "title": "UAC Bypass Using Disk Cleanup",
+    "level": "high",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems)",
+    "path": "windows/process_creation/proc_creation_win_uac_bypass_cleanmgr.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_uac_bypass_cleanmgr.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El Programador de tareas inició un proceso con integridad alta o System cuya línea de comandos termina con un fragmento de cleanmgr.exe precedido por comillas. Este patrón indica que se manipuló la variable de entorno %windir% para evadir UAC (UACMe método 34).",
+      "what_it_detects": "Eventos de creación de procesos en los que CommandLine termina en '\"\\system32\\cleanmgr.exe /autoclean /d C:', ParentCommandLine es 'C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule' e IntegrityLevel es High o System. La tarea legítima SilentCleanup ejecuta '%windir%\\system32\\cleanmgr.exe'. Si un usuario redefine windir en HKCU\\Environment con un comando terminado en comillas, la tarea ejecuta ese comando con privilegios elevados.",
+      "why_it_matters": "Corresponde a ATT&CK T1548.002 (Bypass User Account Control). Un usuario administrador con integridad media obtiene ejecución con integridad alta sin ver el aviso de UAC, lo que permite instalar persistencia, desactivar defensas o robar credenciales.",
+      "triage_steps": [
+        "Revise Image y el inicio de CommandLine: si el proceso es cmd.exe, powershell.exe u otro binario distinto de C:\\Windows\\System32\\cleanmgr.exe, considérelo malicioso.",
+        "Extraiga del texto anterior a '\"\\system32' el comando o la ruta inyectados y obtenga el hash y la firma del payload referenciado.",
+        "Busque eventos de registro de HKCU\\Environment\\windir o systemroot en el mismo host +/- 15 minutos y determine qué proceso los modificó.",
+        "Identifique al usuario cuya sesión originó el cambio y revise sus inicios de sesión y su pertenencia al grupo de administradores.",
+        "Analice los procesos hijos, las conexiones de red y los archivos creados por el proceso elevado.",
+        "Consulte alertas previas del mismo host y del mismo usuario, en especial por otras técnicas de UACMe o de persistencia."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos; un CommandLine legítimo de SilentCleanup no contiene comillas antes de \\system32.",
+        "Pruebas de red team o de validación de detecciones que ejecutan UACMe de manera autorizada."
+      ],
+      "response_steps": [
+        "Confirme el valor malicioso de windir en HKCU\\Environment y preserve evidencia (export del registro, volcado del proceso y payload).",
+        "Aísle el endpoint si el payload se ejecutó con éxito o si generó actividad de red sospechosa.",
+        "Elimine el valor windir agregado en HKCU\\Environment, termine los procesos maliciosos y retire la persistencia identificada.",
+        "Restablezca las credenciales del usuario afectado y revise el uso de esas credenciales en otros hosts.",
+        "Configure UAC en 'Notificar siempre' y limite los usuarios con privilegios de administrador local."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el patrón de comillas no aparece en la ejecución legítima y confirma una ejecución elevada de código arbitrario."
+    },
+    "en": {
+      "summary": "Task Scheduler launched a High or System integrity process whose command line ends with a quoted cleanmgr.exe fragment. This shows that the %windir% environment variable was hijacked to bypass UAC (UACMe method 34).",
+      "what_it_detects": "Process creation events where CommandLine ends with '\"\\system32\\cleanmgr.exe /autoclean /d C:', ParentCommandLine equals 'C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule' and IntegrityLevel is High or System. The legitimate SilentCleanup task runs '%windir%\\system32\\cleanmgr.exe'. If a user redefines windir in HKCU\\Environment as a command ending in a quote, the task runs that command elevated.",
+      "why_it_matters": "This maps to ATT&CK T1548.002 (Bypass User Account Control). An administrator running at medium integrity gets high-integrity execution without a UAC prompt, which lets them install persistence, disable defenses or dump credentials.",
+      "triage_steps": [
+        "Check Image and the start of CommandLine. If the process is cmd.exe, powershell.exe or anything other than C:\\Windows\\System32\\cleanmgr.exe, treat it as malicious.",
+        "Extract the injected command or path before '\"\\system32', then hash the referenced payload and check its signature.",
+        "Search for registry writes to HKCU\\Environment\\windir or systemroot on the same host within +/- 15 minutes, and find the process that made them.",
+        "Identify the user whose session made the change, and review their logons and local admin membership.",
+        "Review the elevated process's child processes, network connections and file writes.",
+        "Check earlier alerts for the same host and user, especially other UACMe or persistence techniques."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives. The legitimate SilentCleanup command line has no quote before \\system32.",
+        "Authorized red team or detection validation runs of UACMe."
+      ],
+      "response_steps": [
+        "Confirm the malicious windir value in HKCU\\Environment, then preserve evidence: a registry export, a process dump and the payload.",
+        "Isolate the endpoint if the payload ran successfully or made suspicious network connections.",
+        "Remove the added windir value, end the malicious processes and remove any persistence you found.",
+        "Reset the affected user's credentials and check whether they were used on other hosts.",
+        "Set UAC to 'Always notify' and reduce the number of local administrators."
+      ],
+      "severity_rationale": "High fits because the quoted pattern never appears in legitimate runs, so a match confirms that arbitrary code ran elevated."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "SilentCleanup task runs cmd.exe because HKCU\\Environment\\windir was hijacked, at High integrity",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "C:\\Windows\\System32\\cmd.exe /c start C:\\Users\\Public\\upd.exe && REM \"\\system32\\cleanmgr.exe /autoclean /d C:",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "ParentCommandLine": "C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule",
+          "IntegrityLevel": "High"
+        }
+      },
+      {
+        "description": "Hijacked windir points to a payload path ending in a quote; integrity is given as a SID",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\svc.exe",
+          "CommandLine": "\"C:\\Users\\mrojas\\AppData\\Local\\Temp\\svc.exe\" \"\\system32\\cleanmgr.exe /autoclean /d C:",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "ParentCommandLine": "C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule",
+          "IntegrityLevel": "S-1-16-12288"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate SilentCleanup run of cleanmgr.exe with no quote before \\system32",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cleanmgr.exe",
+          "CommandLine": "C:\\Windows\\system32\\cleanmgr.exe /autoclean /d C:",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "ParentCommandLine": "C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule",
+          "IntegrityLevel": "High"
+        }
+      },
+      {
+        "description": "Hijacked command line, but at Medium integrity, so the IntegrityLevel condition does not match",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0311.andes.example.com",
+          "User": "ANDES\\lgomez",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "C:\\Windows\\System32\\cmd.exe /c start notepad.exe && REM \"\\system32\\cleanmgr.exe /autoclean /d C:",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "ParentCommandLine": "C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule",
+          "IntegrityLevel": "Medium"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

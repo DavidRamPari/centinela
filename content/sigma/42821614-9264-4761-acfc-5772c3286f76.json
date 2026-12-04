@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "42821614-9264-4761-acfc-5772c3286f76",
+    "title": "Root Certificate Installed - PowerShell",
+    "level": "medium",
+    "status": "test",
+    "author": "oscd.community, @redcanary, Zach Stanford @svch0st",
+    "path": "windows/powershell/powershell_script/posh_ps_root_certificate_installed.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_root_certificate_installed.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1553.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script de PowerShell movió o importó un certificado al almacén de raíces de confianza del equipo (Cert:\\LocalMachine\\Root). Esto puede ser una tarea legítima de TI o un intento de hacer que el sistema confíe en servidores controlados por un atacante.",
+      "what_it_detects": "Eventos 4104 de Script Block Logging cuyo ScriptBlockText contiene 'Cert:\\LocalMachine\\Root' junto con 'Move-Item' o 'Import-Certificate'.",
+      "why_it_matters": "Una CA raíz instalada por un atacante permite interceptar tráfico TLS, firmar código o suplantar sitios sin advertencias en el navegador (ATT&CK T1553.004, Subvertir controles de confianza: instalar certificado raíz).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo: identifique la ruta del archivo .cer/.crt, el thumbprint y si el script se descargó o se ejecutó codificado.",
+        "Identifique al usuario y el proceso host de PowerShell (evento 4103/4688 o Sysmon 1) y revise el ParentImage y la línea de comandos.",
+        "En el endpoint, liste Cert:\\LocalMachine\\Root y revise el Subject, Issuer, NotBefore y thumbprint del certificado nuevo; compárelo con las CA corporativas aprobadas.",
+        "Verifique si existe un ticket de cambio o una tarea de TI, GPO o herramienta de gestión que justifique la instalación.",
+        "Pivote en el mismo host +/- 15 minutos: descargas, conexiones de red, cambios de proxy y otros eventos 4104.",
+        "Busque el mismo thumbprint o script en otros equipos y alertas previas para el mismo usuario o host."
+      ],
+      "false_positives": [
+        "Personal de Help Desk o TI que agrega manualmente una CA raíz corporativa.",
+        "Despliegues por GPO, Intune, SCCM u otra herramienta de gestión que usen Import-Certificate.",
+        "Instaladores de software (proxy de inspección TLS, VPN, EDR) que agregan su propia CA raíz."
+      ],
+      "response_steps": [
+        "Confirme con el propietario del sistema o TI si el certificado está autorizado antes de actuar.",
+        "Si no está autorizado, aísle el endpoint y conserve el certificado, el script y los logs como evidencia.",
+        "Elimine el certificado no autorizado del almacén Root y revise otros almacenes (CurrentUser\\Root, AuthRoot).",
+        "Investigue el vector de ejecución, restablezca credenciales comprometidas y busque el mismo certificado en la flota.",
+        "Bloquee los dominios o IPs relacionados y documente el thumbprint como IOC."
+      ],
+      "severity_rationale": "Nivel medio: la acción es de alto impacto si es maliciosa, pero las instalaciones legítimas de CA corporativas por TI son comunes y requieren validación."
+    },
+    "en": {
+      "summary": "A PowerShell script moved or imported a certificate into the machine's trusted root store (Cert:\\LocalMachine\\Root). This may be legitimate IT work or an attempt to make the host trust attacker-controlled servers.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains 'Cert:\\LocalMachine\\Root' together with either 'Move-Item' or 'Import-Certificate'.",
+      "why_it_matters": "A rogue root CA lets an attacker intercept TLS traffic, sign code or impersonate sites without browser warnings (ATT&CK T1553.004, Subvert Trust Controls: Install Root Certificate).",
+      "triage_steps": [
+        "Read the full ScriptBlockText: note the .cer/.crt path, thumbprint, and whether the script was downloaded or encoded.",
+        "Identify the user and PowerShell host process (4103/4688 or Sysmon 1); review ParentImage and command line.",
+        "On the endpoint, list Cert:\\LocalMachine\\Root and inspect the new certificate's Subject, Issuer, NotBefore and thumbprint against approved corporate CAs.",
+        "Check for a change ticket, GPO, or management tool task that justifies the installation.",
+        "Pivot on the same host +/- 15 minutes: downloads, network connections, proxy changes and other 4104 events.",
+        "Search for the same thumbprint or script on other hosts and earlier alerts for the same user or host."
+      ],
+      "false_positives": [
+        "Help Desk or IT staff manually adding a corporate root CA.",
+        "GPO, Intune, SCCM or other management deployments using Import-Certificate.",
+        "Software installers (TLS inspection proxy, VPN, EDR) adding their own root CA."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or IT whether the certificate is authorized before acting.",
+        "If unauthorized, isolate the endpoint and preserve the certificate, script and logs as evidence.",
+        "Remove the unauthorized certificate from the Root store and check other stores (CurrentUser\\Root, AuthRoot).",
+        "Investigate the execution vector, reset compromised credentials and hunt for the same certificate fleet-wide.",
+        "Block related domains or IPs and record the thumbprint as an IOC."
+      ],
+      "severity_rationale": "Medium: high impact if malicious, but legitimate corporate CA installs by IT are common and need validation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Import-Certificate of a downloaded cert into the LocalMachine Root store",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Import-Certificate -FilePath C:\\Users\\jperez\\AppData\\Local\\Temp\\update.cer -CertStoreLocation Cert:\\LocalMachine\\Root",
+          "ScriptBlockId": "5b1e2f4a-1c3d-4e6f-8a9b-0c1d2e3f4a5b",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Atomic-style Move-Item of a certificate from My store into Root",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0187.andes.example.com",
+          "ScriptBlockText": "$cert = New-SelfSignedCertificate -DnsName atomicredteam.example.com -CertStoreLocation cert:\\LocalMachine\\My; Move-Item -Path $cert.PSPath -Destination \"Cert:\\LocalMachine\\Root\"",
+          "ScriptBlockId": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+          "Path": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Import-Certificate into the Personal (My) store, not Root",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Import-Certificate -FilePath C:\\certs\\client.cer -CertStoreLocation Cert:\\LocalMachine\\My",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": ""
+        }
+      },
+      {
+        "description": "Read-only listing of the Root store without moving or importing",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Get-ChildItem -Path Cert:\\LocalMachine\\Root | Select-Object Subject, Thumbprint",
+          "ScriptBlockId": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

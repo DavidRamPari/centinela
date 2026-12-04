@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "4eec988f-7bf0-49f1-8675-1e6a510b3a2a",
+    "title": "Potential PendingFileRenameOperations Tampering",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_susp_pendingfilerenameoperations.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_susp_pendingfilerenameoperations.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1036.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso ubicado en C:\\Users\\Public\\, o reg.exe/regedit.exe, modificó el valor PendingFileRenameOperations. Esto programa archivos para renombrarse o eliminarse en el próximo reinicio.",
+      "what_it_detects": "Eventos registry_set cuyo TargetObject contiene \\CurrentControlSet\\Control\\Session Manager\\PendingFileRenameOperations y cuyo Image está en \\Users\\Public\\ o termina en \\reg.exe o \\regedit.exe.",
+      "why_it_matters": "Session Manager procesa este valor durante el arranque, antes de que se carguen la mayoría de los servicios. Un atacante puede usarlo para reemplazar binarios en uso, borrar evidencia o colocar archivos maliciosos con nombres legítimos (T1036.003, renombrar utilidades del sistema). Hay malware documentado que lo ha usado.",
+      "triage_steps": [
+        "Revise Image, el usuario y el host del evento. Confirme si el proceso se ejecutó desde \\Users\\Public\\ o si fue reg.exe o regedit.exe.",
+        "Lea el contenido escrito en Details: son pares origen→destino. Un destino vacío indica eliminación. Busque rutas en System32, drivers o binarios de seguridad.",
+        "Obtenga el proceso padre y la CommandLine del creador de procesos. Desconfíe si reg.exe fue lanzado por un script, cmd, PowerShell u Office.",
+        "Calcule el hash de los archivos de origen y del Image. Consulte su reputación y verifique la firma digital.",
+        "Revise la actividad del mismo host en una ventana de +/- 15 minutos: archivos nuevos en \\Users\\Public\\, servicios creados, conexiones de red y reinicios forzados.",
+        "Busque alertas anteriores del mismo usuario y del mismo host, y verifique si hay un instalador o una ventana de mantenimiento autorizada."
+      ],
+      "false_positives": [
+        "Instaladores y actualizadores que programan reemplazar o borrar archivos en uso hasta el próximo reinicio.",
+        "Administradores que usan reg.exe o regedit.exe para limpiar o corregir operaciones pendientes durante soporte técnico.",
+        "Herramientas de despliegue que se ejecutan desde \\Users\\Public\\ por una mala práctica de empaquetado."
+      ],
+      "response_steps": [
+        "Verifique con el dueño del equipo o con TI si el cambio estaba autorizado antes de actuar.",
+        "Si es malicioso, aísle el endpoint y evite reiniciarlo para que las operaciones pendientes no se ejecuten.",
+        "Respalde el valor del registro y los archivos involucrados como evidencia. Después elimine solo las entradas maliciosas.",
+        "Erradique los binarios y la persistencia asociados. Restaure desde fuentes confiables los archivos del sistema que estaban programados para reemplazo.",
+        "Busque el mismo hash o patrón en otros hosts y bloquee los indicadores."
+      ],
+      "severity_rationale": "Es media porque la técnica es sigilosa y de alto impacto, pero los administradores e instaladores también modifican este valor de forma legítima."
+    },
+    "en": {
+      "summary": "A process in C:\\Users\\Public\\, or reg.exe/regedit.exe, modified PendingFileRenameOperations. This schedules files to be renamed or deleted at the next reboot.",
+      "what_it_detects": "registry_set events where TargetObject contains \\CurrentControlSet\\Control\\Session Manager\\PendingFileRenameOperations and Image is under \\Users\\Public\\ or ends with \\reg.exe or \\regedit.exe.",
+      "why_it_matters": "Session Manager processes this value early in boot, before most services start. Attackers can use it to replace in-use binaries, delete evidence, or plant malicious files under legitimate names (T1036.003, renaming system utilities). Documented malware has used it.",
+      "triage_steps": [
+        "Review Image, the user and the host. Confirm whether the process ran from \\Users\\Public\\ or was reg.exe or regedit.exe.",
+        "Read the value written in Details. It holds source→destination pairs, and an empty destination means delete. Look for System32, driver or security-tool paths.",
+        "Get the parent process and CommandLine of the writing process. Be suspicious when reg.exe was launched by a script, cmd, PowerShell or Office.",
+        "Hash the source files and the Image. Check their reputation and digital signatures.",
+        "Pivot on the same host within +/- 15 minutes: new files in \\Users\\Public\\, created services, network connections and forced reboots.",
+        "Check earlier alerts for the same user and host. Confirm whether an authorized installer or maintenance window explains the change."
+      ],
+      "false_positives": [
+        "Installers and updaters that schedule in-use files for replacement or deletion at the next reboot.",
+        "Administrators using reg.exe or regedit.exe to clear or fix pending operations during support work.",
+        "Deployment tools run from \\Users\\Public\\ because of poor packaging practice."
+      ],
+      "response_steps": [
+        "Before acting, verify with the host owner or IT whether the change was authorized.",
+        "If it is malicious, isolate the endpoint and avoid rebooting it so the pending operations do not run.",
+        "Back up the registry value and the referenced files as evidence. Then remove only the malicious entries.",
+        "Eradicate the related binaries and persistence. Restore the system files that were scheduled for replacement from trusted sources.",
+        "Hunt for the same hash or pattern on other hosts and block the indicators."
+      ],
+      "severity_rationale": "Medium fits because the technique is stealthy and high-impact, but admins and installers also change this value legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe adds a pending rename that replaces a System32 binary",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\PendingFileRenameOperations",
+          "Details": "\\??\\C:\\Users\\Public\\upd.dll \\??\\C:\\Windows\\System32\\sethc.exe"
+        }
+      },
+      {
+        "description": "Binary under Users\\Public schedules a file deletion",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\Public\\Documents\\svchelper.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\PendingFileRenameOperations",
+          "Details": "\\??\\C:\\Users\\Public\\Documents\\svchelper.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Windows Installer (msiexec) legitimately sets a pending rename",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\PendingFileRenameOperations",
+          "Details": "\\??\\C:\\Program Files\\Example\\app.dll.new \\??\\C:\\Program Files\\Example\\app.dll"
+        }
+      },
+      {
+        "description": "reg.exe modifies a different Session Manager value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Environment\\TEMP",
+          "Details": "C:\\Windows\\Temp"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

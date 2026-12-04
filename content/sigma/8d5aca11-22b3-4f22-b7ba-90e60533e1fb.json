@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "8d5aca11-22b3-4f22-b7ba-90e60533e1fb",
+    "title": "Wmiexec Default Output File",
+    "level": "critical",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_wmiexec_default_filename.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_wmiexec_default_filename.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1047"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó en la raíz de C:, D: o en C:\\Windows un archivo con el nombre de salida por defecto de wmiexec de Impacket (__<timestamp>.<fracción>). Esto apunta con fuerza a ejecución remota de comandos mediante WMI.",
+      "what_it_detects": "Eventos de creación de archivos en los que TargetFilename coincide con \\Windows\\__1#########.#, C:\\__1… o D:\\__1…, es decir, el patrón __ más un timestamp Unix que usa wmiexec.py para capturar la salida de los comandos a través de los recursos ADMIN$, C$ o D$.",
+      "why_it_matters": "wmiexec ejecuta comandos de forma remota con WMI (T1047) usando credenciales o hashes válidos, y suele emplearse para el movimiento lateral. El atacante redirige la salida de cmd.exe a este archivo y luego lo lee por SMB.",
+      "triage_steps": [
+        "Confirma TargetFilename, host, hora y el proceso que escribe (Image). Puede ser cmd.exe o System, porque la escritura llega por un recurso compartido de loopback.",
+        "Busca en el mismo host, en una ventana de +/- 15 minutos, procesos cmd.exe /Q /c cuyo ParentImage sea WmiPrvSE.exe y cuya CommandLine contenga '1> \\\\127.0.0.1\\ADMIN$\\__' y '2>&1'.",
+        "Revisa los inicios de sesión de red (4624 tipo 3) en el host durante esa ventana: cuenta usada, IP de origen y si se usó NTLM.",
+        "Desde la IP de origen, busca conexiones DCOM/WMI (135 y puertos altos) y SMB (445) hacia otros hosts para estimar el alcance.",
+        "Revisa los comandos ejecutados (whoami, net, reconocimiento, volcado de credenciales) y si el archivo de salida sigue en disco.",
+        "Consulta alertas previas de la misma cuenta, el mismo host y la misma IP de origen."
+      ],
+      "false_positives": [
+        "Poco probable según la regla; podría deberse a un pentest o ejercicio de red team autorizado que use Impacket. Confírmalo con el responsable del ejercicio.",
+        "Scripts de administración propios basados en wmiexec, poco comunes. Verifica el propietario y documenta la excepción."
+      ],
+      "response_steps": [
+        "Escala de inmediato como posible movimiento lateral si no hay un ejercicio autorizado.",
+        "Aísla el host destino y, si está comprometido, también el de origen. Conserva el archivo de salida y los registros como evidencia.",
+        "Deshabilita o restablece la cuenta usada y rota las credenciales privilegiadas que puedan estar expuestas, incluidos hashes de cuentas locales.",
+        "Busca el mismo patrón de archivo y de proceso en toda la flota y erradica la persistencia que encuentres.",
+        "Restringe WMI/DCOM remoto y el acceso a ADMIN$ solo a hosts de administración autorizados."
+      ],
+      "severity_rationale": "Es crítica porque el nombre de archivo es una firma casi exclusiva de wmiexec, y una alerta indica ejecución remota activa con credenciales válidas."
+    },
+    "en": {
+      "summary": "A file with Impacket wmiexec's default output name (__<timestamp>.<fraction>) was created in C:\\Windows or in the root of C: or D:. This strongly suggests remote command execution over WMI.",
+      "what_it_detects": "File creation events where TargetFilename matches \\Windows\\__1#########.#, C:\\__1… or D:\\__1…, the double underscore plus Unix timestamp that wmiexec.py uses to capture command output through the ADMIN$, C$ or D$ shares.",
+      "why_it_matters": "wmiexec runs commands remotely through WMI (T1047) with valid credentials or hashes, and is commonly used for lateral movement. The attacker redirects cmd.exe output into this file and reads it back over SMB.",
+      "triage_steps": [
+        "Confirm TargetFilename, host, time and the writing Image. It may be cmd.exe or System, because the write arrives through a loopback share.",
+        "On the same host within +/- 15 minutes, look for cmd.exe /Q /c processes whose ParentImage is WmiPrvSE.exe and whose CommandLine contains '1> \\\\127.0.0.1\\ADMIN$\\__' and '2>&1'.",
+        "Check network logons (4624 type 3) on the host in that window: account, source IP and whether NTLM was used.",
+        "From the source IP, look for DCOM/WMI (135 and high ports) and SMB (445) connections to other hosts to estimate the scope.",
+        "Review the commands that ran (whoami, net, recon, credential dumping) and whether the output file is still on disk.",
+        "Check earlier alerts for the same account, host and source IP."
+      ],
+      "false_positives": [
+        "Unlikely according to the rule; it could be an authorized pentest or red team exercise that uses Impacket. Confirm with the exercise owner.",
+        "In-house admin scripts built on wmiexec, which are rare. Verify the owner and document the exception."
+      ],
+      "response_steps": [
+        "Escalate immediately as likely lateral movement unless an exercise is authorized.",
+        "Isolate the target host, and the source host too if it is compromised. Preserve the output file and logs as evidence.",
+        "Disable or reset the account used and rotate any exposed privileged credentials, including local account hashes.",
+        "Hunt for the same file and process pattern across the fleet and remove any persistence you find.",
+        "Restrict remote WMI/DCOM and ADMIN$ access to authorized admin hosts only."
+      ],
+      "severity_rationale": "It is critical because the filename is a near-unique wmiexec signature, and an alert means active remote execution with valid credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "wmiexec output written to C:\\Windows through ADMIN$ (Windows regex: '__1', 9 digits, '.', 7 digits)",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "System",
+          "ProcessId": 4,
+          "TargetFilename": "C:\\Windows\\__1717171717.4271234",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-05-31 16:08:37.512"
+        }
+      },
+      {
+        "description": "wmiexec output written to the root of C: through C$ (-share C$)",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 5120,
+          "TargetFilename": "C:\\__1717171802.56",
+          "User": "ANDES\\jperez",
+          "UtcTime": "2024-05-31 16:10:02.770"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Similar timestamped name, but under C:\\Windows\\Temp rather than directly under \\Windows or a drive root, so no regex matches",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleBackup\\agent.exe",
+          "ProcessId": 3388,
+          "TargetFilename": "C:\\Windows\\Temp\\__1717171717.42",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-05-31 16:08:40.101"
+        }
+      },
+      {
+        "description": "File in C:\\Windows starting with double underscore but without the numeric timestamp format",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "ProcessId": 2212,
+          "TargetFilename": "C:\\Windows\\__installer_log.txt",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-05-31 16:20:11.004"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

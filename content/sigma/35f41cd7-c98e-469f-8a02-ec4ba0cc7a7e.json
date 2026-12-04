@@ -1,0 +1,131 @@
+{
+  "rule": {
+    "id": "35f41cd7-c98e-469f-8a02-ec4ba0cc7a7e",
+    "title": "PowerShell Write-EventLog Usage",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_write_eventlog.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_write_eventlog.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó Write-EventLog con el parámetro -RawData, que escribe datos binarios arbitrarios en una entrada del registro de eventos de Windows. Un atacante puede usarlo para ocultar un payload en el event log y recuperarlo después.",
+      "what_it_detects": "Eventos de Script Block Logging de PowerShell (4104) cuyo ScriptBlockText contiene a la vez 'Write-EventLog' y '-RawData '. Requiere que Script Block Logging esté habilitado.",
+      "why_it_matters": "Casi nadie revisa los registros de eventos en busca de datos incrustados. Por eso un atacante puede usarlos como almacenamiento oculto y persistente para shellcode, scripts o configuración, que otro script extrae y ejecuta después. La regla está etiquetada como defense impairment.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Si el script se registró en varias partes, reconstrúyalo con ScriptBlockId. Anote -LogName, -Source, -EventId y cómo se construyen los bytes de -RawData.",
+        "Decodifique el valor de RawData (arreglo de bytes, Base64 o lectura de archivo) y busque shellcode, cabeceras PE, código PowerShell o URLs.",
+        "En el host, ubique la entrada escrita en el log de destino por Source y EventId, y exporte su campo Data binario para analizarlo.",
+        "Busque código de recuperación en el mismo host, como Get-WinEvent o Get-EventLog leyendo .Data o ReplacementStrings, seguido de Invoke-Expression, reflection o VirtualAlloc.",
+        "Identifique al usuario y al proceso padre que lanzó PowerShell (4103, Sysmon 1 o EDR), y revise el Path del script si existe.",
+        "Pivote sobre el mismo host y usuario en +/- 15 minutos para buscar conexiones de red, servicios nuevos, tareas programadas u otras alertas de PowerShell.",
+        "Revise alertas previas del host y del usuario, y verifique si el mismo par Source/EventId aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "Aplicaciones legítimas o scripts administrativos que registran eventos con datos binarios de diagnóstico mediante Write-EventLog -RawData.",
+        "Agentes de monitoreo, instaladores o herramientas internas que escriben en orígenes de eventos personalizados. Confirme la ruta del script, el firmante y el responsable."
+      ],
+      "response_steps": [
+        "Confirme que el script es malicioso: decodifique RawData e identifique si los datos se leen de vuelta y cómo.",
+        "Si es malicioso, aísle el endpoint y suspenda las sesiones y credenciales de la cuenta afectada.",
+        "Exporte el event log afectado y el script como evidencia antes de eliminar las entradas maliciosas, la persistencia y los scripts de carga.",
+        "Busque el mismo Source/EventId y el código de recuperación en todos los endpoints. Luego restablezca el host y ajuste exclusiones para herramientas benignas confirmadas."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque -RawData es poco común y sirve para ocultar payloads, pero algunas aplicaciones legítimas lo usan y la escritura por sí sola no ejecuta nada."
+    },
+    "en": {
+      "summary": "A PowerShell script block called Write-EventLog with the -RawData parameter, which writes arbitrary binary data into a Windows event log entry. Attackers can use this to hide a payload in the event log and read it back later.",
+      "what_it_detects": "PowerShell Script Block Logging events (4104) whose ScriptBlockText contains both 'Write-EventLog' and '-RawData '. This requires Script Block Logging to be enabled.",
+      "why_it_matters": "Event logs are rarely checked for embedded data, so attackers can use them to store shellcode, scripts or configuration as hidden storage that survives reboots. A later script can pull the data back out and run it. The rule is tagged as defense impairment.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. If the script was logged in several parts, put them back together using ScriptBlockId. Note -LogName, -Source, -EventId and how the -RawData bytes are built.",
+        "Decode the RawData value (byte array, Base64 or a file read) and look for shellcode, PE headers, PowerShell code or URLs.",
+        "On the host, find the written entry in the target log by Source and EventId and export its binary Data field for analysis.",
+        "Look for retrieval code on the same host, such as Get-WinEvent or Get-EventLog reading .Data or ReplacementStrings, followed by Invoke-Expression, reflection or VirtualAlloc.",
+        "Find the user and the parent process that launched PowerShell (4103, Sysmon 1 or EDR), and check the script Path if there is one.",
+        "Pivot on the same host and user within +/- 15 minutes for network connections, new services, scheduled tasks or other PowerShell alerts.",
+        "Check for earlier alerts on this host and user, and check whether the same Source/EventId pair appears on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate applications or admin scripts that log events with binary diagnostic data through Write-EventLog -RawData.",
+        "Monitoring agents, installers or internal tools that write custom event sources. Confirm the script path, signer and owner."
+      ],
+      "response_steps": [
+        "Confirm the script is malicious by decoding RawData and identifying whether and how the data is read back.",
+        "If it is malicious, isolate the endpoint and suspend the affected account's sessions and credentials.",
+        "Export the affected event log and the script for evidence before removing the malicious entries, persistence mechanisms and loader scripts.",
+        "Search all endpoints for the same Source/EventId and retrieval code, then restore the host and tune exclusions for confirmed benign tools."
+      ],
+      "severity_rationale": "Medium fits because -RawData is uncommon and can be used to hide payloads, but some legitimate software uses it and the write alone executes nothing."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Script stores a Base64-decoded byte array in the Application log via -RawData",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockId": "6f1d2c3a-8b4e-4f7a-9c21-0d5e7a1b2c3d",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.ps1",
+          "ScriptBlockText": "$b = [Convert]::FromBase64String($enc); Write-EventLog -LogName Application -Source 'Application Error' -EventId 1001 -EntryType Information -Message 'Fault bucket' -RawData $b"
+        }
+      },
+      {
+        "description": "Interactive one-liner writing raw bytes to a custom source",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-03.andes.example.com",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockId": "a3c9e1f0-2b7d-4c55-8e10-77f2d9b4a6c1",
+          "Path": "",
+          "ScriptBlockText": "write-eventlog -logname 'Windows PowerShell' -source PowerShell -eventid 400 -message 'ok' -RawData ([System.IO.File]::ReadAllBytes('C:\\ProgramData\\cfg.bin'))"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Write-EventLog usage without the RawData parameter",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-BKP-01.andes.example.com",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockId": "0b8e4d21-5c6f-4a3e-9d1b-3e2f7c8a9b10",
+          "Path": "C:\\Scripts\\Backup-Report.ps1",
+          "ScriptBlockText": "Write-EventLog -LogName Application -Source 'BackupJob' -EventId 2000 -EntryType Information -Message 'Nightly backup completed successfully'"
+        }
+      },
+      {
+        "description": "Script reads event data but never calls Write-EventLog",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "ScriptBlockId": "c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+          "Path": "C:\\Scripts\\Audit-Errors.ps1",
+          "ScriptBlockText": "Get-EventLog -LogName Application -EntryType Error -Newest 50 | Select-Object TimeGenerated, Source, EventID, Message"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

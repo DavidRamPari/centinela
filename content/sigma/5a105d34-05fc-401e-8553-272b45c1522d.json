@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "5a105d34-05fc-401e-8553-272b45c1522d",
+    "title": "CobaltStrike Service Installations - System",
+    "level": "critical",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), Wojciech Lesicki",
+    "path": "windows/builtin/system/service_control_manager/win_system_cobaltstrike_service_installs.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_cobaltstrike_service_installs.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1543.003",
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un nuevo servicio de Windows con un ImagePath que coincide con patrones típicos del movimiento lateral o escalamiento de privilegios de Cobalt Strike basado en servicios. Trátelo como un compromiso activo hasta demostrar lo contrario.",
+      "what_it_detects": "Event ID 7045 del log System con proveedor Service Control Manager donde ImagePath ejecuta un .exe desde el recurso ADMIN$, lanza PowerShell mediante %COMSPEC% con start, usa 'powershell -nop -w hidden -encodedcommand' o contiene en base64 un IEX DownloadString hacia 127.0.0.1.",
+      "why_it_matters": "Los módulos tipo psexec de Cobalt Strike copian un payload a ADMIN$ o incrustan PowerShell codificado en un servicio temporal y lo ejecutan como SYSTEM. Corresponde a recursos administrativos SMB (T1021.002), creación de servicios (T1543.003) y ejecución de servicios (T1569.002).",
+      "triage_steps": [
+        "Revise ImagePath, ServiceName, StartType y AccountName del evento 7045; nombres de servicio aleatorios y la cuenta LocalSystem son típicos.",
+        "Si ImagePath contiene PowerShell codificado, decodifique el base64 fuera de línea y busque DownloadString a loopback, loaders de shellcode o direcciones de C2.",
+        "Identifique el origen: correlacione en Security los eventos 4624 tipo 3 y 5140/5145 sobre ADMIN$ en este host dentro de +/- 15 minutos para obtener IP y cuenta.",
+        "Revise la creación de procesos en el host: hijos de services.exe, rundll32 o powershell iniciados minutos después de la instalación.",
+        "Pivote al host y cuenta de origen: busque eventos 7045 similares en otros equipos y alertas previas de las mismas entidades.",
+        "Recolecte el binario desde ADMIN$ (C:\\Windows) si existe, calcule su hash y verifique reputación y resultados de sandbox."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos; las herramientas administrativas legítimas rara vez ejecutan PowerShell oculto y codificado desde un servicio.",
+        "Ejercicios autorizados de red team o pentest con Cobalt Strike o herramientas tipo PsExec; confírmelo con el calendario del ejercicio."
+      ],
+      "response_steps": [
+        "Confirme que no es una prueba autorizada; si no lo es, escale de inmediato a respuesta a incidentes.",
+        "Aísle de la red el host destino y, si se confirma malicioso, también el host de origen.",
+        "Deshabilite o restablezca las credenciales de la cuenta usada en el inicio de sesión remoto y revise sus privilegios.",
+        "Elimine el servicio y el payload maliciosos después de recolectar evidencia forense (imagen de memoria, binario, logs de eventos).",
+        "Bloquee los indicadores de C2 identificados y busque el mismo hash, nombres de servicio y patrones de ImagePath en toda la flota."
+      ],
+      "severity_rationale": "El nivel crítico es adecuado porque estos patrones de ImagePath están fuertemente asociados a ejecución como SYSTEM de Cobalt Strike y casi no tienen uso legítimo."
+    },
+    "en": {
+      "summary": "A new Windows service was installed with an ImagePath matching patterns typical of Cobalt Strike's service-based lateral movement or privilege escalation. Treat this as likely hands-on-keyboard compromise until proven otherwise.",
+      "what_it_detects": "System log Event ID 7045 from Service Control Manager where ImagePath runs an .exe from an ADMIN$ share, launches PowerShell through %COMSPEC% with start, uses 'powershell -nop -w hidden -encodedcommand', or carries a base64-encoded IEX DownloadString from 127.0.0.1.",
+      "why_it_matters": "Cobalt Strike's psexec-style modules copy a payload to ADMIN$ or embed encoded PowerShell in a temporary service, then run it as SYSTEM. This maps to SMB admin shares (T1021.002), Windows service creation (T1543.003) and service execution (T1569.002).",
+      "triage_steps": [
+        "Read ImagePath, ServiceName, StartType and AccountName from the 7045 event; random-looking service names and LocalSystem accounts are typical.",
+        "If ImagePath is encoded PowerShell, decode the base64 offline and look for loopback DownloadString, shellcode loaders or C2 addresses.",
+        "Find the source: correlate Security 4624 logon type 3 and 5140/5145 ADMIN$ access on this host within +/- 15 minutes to get source IP and account.",
+        "Check process creation on this host for services.exe children, rundll32 or powershell spawned within minutes of the install.",
+        "Pivot to the source host and account: look for similar 7045 events on other hosts and earlier alerts for the same entities.",
+        "Collect the binary from ADMIN$ (C:\\Windows) if present, compute its hash and check reputation and internal sandbox results."
+      ],
+      "false_positives": [
+        "The rule lists none known; legitimate admin tools rarely run encoded hidden PowerShell from a service.",
+        "Authorized red team or penetration tests using Cobalt Strike or PsExec-like tooling; confirm with the engagement schedule."
+      ],
+      "response_steps": [
+        "Confirm the activity is not an authorized test; if not, escalate to incident response immediately.",
+        "Isolate the target host and, if confirmed malicious, the source host from the network.",
+        "Disable or reset credentials of the account used for the remote logon and review its privileges.",
+        "Remove the malicious service and payload after collecting forensic evidence (memory image, binary, event logs).",
+        "Block identified C2 indicators and hunt for the same hash, service names and ImagePath patterns across the fleet."
+      ],
+      "severity_rationale": "Critical fits because these ImagePath patterns are strongly tied to Cobalt Strike SYSTEM-level execution with almost no benign use."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service binary executed from the ADMIN$ share of the target host (psexec-style lateral movement).",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "7f3a9c2",
+          "ImagePath": "\\\\WS-0142\\ADMIN$\\7f3a9c2.exe",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service launching hidden encoded PowerShell via %COMSPEC% and start (matches selection2 and selection3).",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "ServiceName": "a81bd4e",
+          "ImagePath": "%COMSPEC% /b /c start /b /min powershell -nop -w hidden -encodedcommand UABMAEEAQwBFAEgATwBMAEQARQBSAA==",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate agent service installed from Program Files; no ADMIN$ path or PowerShell pattern.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleBackupAgent",
+          "ImagePath": "\"C:\\Program Files\\Example\\BackupAgent\\agent.exe\" -service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Maintenance service running a PowerShell script file without %COMSPEC%, hidden encoded command or ADMIN$.",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "SRV-APP-01.andes.example.com",
+          "ServiceName": "NightlyMaint",
+          "ImagePath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -ExecutionPolicy Bypass -File C:\\Scripts\\maint.ps1",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "ANDES\\svc_maint"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

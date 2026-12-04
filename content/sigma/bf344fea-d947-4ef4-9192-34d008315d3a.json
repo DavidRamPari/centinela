@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "bf344fea-d947-4ef4-9192-34d008315d3a",
+    "title": "Suspicious Shim Database Patching Activity",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_shim_database_susp_application.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_shim_database_susp_application.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió una entrada de registro en AppCompatFlags\\Custom para un proceso crítico de Windows (por ejemplo explorer.exe, svchost.exe o winlogon.exe). Esto indica que se registró una base de datos shim (.sdb) que podría parchear ese proceso para lograr inyección de código o persistencia.",
+      "what_it_detects": "Eventos registry_set donde TargetObject contiene \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom\\ y termina en el nombre de uno de diez procesos del sistema: csrss, dllhost, explorer, RuntimeBroker, services, sihost, svchost, taskhostw, winlogon o WmiPrvSe.",
+      "why_it_matters": "Application Shimming (ATT&CK T1546.011) usa el Application Compatibility Framework para cargar código o parchear memoria cada vez que se inicia el proceso objetivo. Si el objetivo es un proceso del sistema, se obtiene persistencia sigilosa y posible ejecución con privilegios elevados.",
+      "triage_steps": [
+        "Revise TargetObject, Details e Image: identifique el proceso objetivo y el binario que escribió la clave; sdbinst.exe o un binario desconocido en rutas de usuario o temporales merecen mayor atención.",
+        "Liste las subclaves y valores de AppCompatFlags\\Custom\\<proceso> y de AppCompatFlags\\InstalledSDB para obtener el GUID, la ruta DatabasePath y la descripción del .sdb.",
+        "Obtenga el archivo .sdb (normalmente en C:\\Windows\\AppPatch\\Custom\\ o Custom64\\), calcule su hash y analícelo con sdb-explorer o python-sdb en busca de PATCH o INJECTDLL.",
+        "Revise el árbol de procesos del Image que escribió la clave: proceso padre, línea de comandos, usuario y si se ejecutó con privilegios de administrador.",
+        "Busque en el mismo host, en una ventana de +/- 15 minutos, creación de archivos .sdb, ejecuciones de sdbinst.exe, cargas de DLL inusuales en el proceso objetivo y conexiones de red.",
+        "Consulte alertas previas del mismo host y usuario, y busque el mismo GUID o hash del .sdb en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos conocidos; parchear procesos del sistema mediante shims personalizados es muy poco común en software legítimo.",
+        "Herramientas de compatibilidad o pruebas internas de TI que instalen un .sdb propio para un proceso del sistema; confirme con el responsable y el registro de cambios."
+      ],
+      "response_steps": [
+        "Verifique con el análisis del .sdb y el contexto del proceso si la actividad es maliciosa antes de modificar el sistema.",
+        "Si se confirma, aísle el endpoint de la red y preserve el .sdb, las claves de registro y una imagen de memoria del proceso objetivo.",
+        "Desinstale el shim con sdbinst.exe -u <archivo.sdb> o elimine las claves Custom e InstalledSDB correspondientes, y borre el .sdb y cualquier DLL asociada.",
+        "Restablezca las credenciales de las cuentas usadas, busque el mismo indicador en toda la flota y reinicie el host para descargar el código inyectado."
+      ],
+      "severity_rationale": "Nivel alto porque un shim dirigido a procesos centrales del sistema casi nunca es legítimo y otorga persistencia y posible escalamiento de privilegios."
+    },
+    "en": {
+      "summary": "A registry entry was written under AppCompatFlags\\Custom for a core Windows process such as explorer.exe, svchost.exe or winlogon.exe. This indicates a shim database (.sdb) was registered that may patch that process for code injection or persistence.",
+      "what_it_detects": "registry_set events where TargetObject contains \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom\\ and ends with one of ten system processes: csrss, dllhost, explorer, RuntimeBroker, services, sihost, svchost, taskhostw, winlogon or WmiPrvSe.",
+      "why_it_matters": "Application Shimming (ATT&CK T1546.011) abuses the Application Compatibility Framework to load code or patch memory whenever the target process starts. Targeting system processes gives stealthy persistence and possible privileged execution.",
+      "triage_steps": [
+        "Review TargetObject, Details and Image: identify the targeted process and the writing binary; sdbinst.exe or an unknown binary in user or temp paths deserves extra scrutiny.",
+        "Enumerate subkeys and values under AppCompatFlags\\Custom\\<process> and AppCompatFlags\\InstalledSDB to get the GUID, DatabasePath and description of the .sdb.",
+        "Collect the .sdb (usually C:\\Windows\\AppPatch\\Custom\\ or Custom64\\), hash it and parse it with sdb-explorer or python-sdb, looking for PATCH or INJECTDLL entries.",
+        "Review the writing Image's process tree: parent, command line, user and whether it ran elevated.",
+        "On the same host within +/- 15 minutes, look for .sdb file creation, sdbinst.exe runs, unusual DLL loads into the target process and network connections.",
+        "Check earlier alerts for the same host and user, and hunt for the same GUID or .sdb hash on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; custom shims patching system processes are very rare in legitimate software.",
+        "Internal IT compatibility fixes or testing that install a custom .sdb for a system process; confirm with the owner and change records."
+      ],
+      "response_steps": [
+        "Confirm maliciousness through .sdb analysis and process context before changing the system.",
+        "If confirmed, isolate the endpoint and preserve the .sdb, registry keys and a memory image of the target process.",
+        "Uninstall the shim with sdbinst.exe -u <file.sdb> or remove the matching Custom and InstalledSDB keys, then delete the .sdb and any dropped DLLs.",
+        "Reset credentials of involved accounts, hunt fleet-wide for the same indicators and reboot the host to unload injected code."
+      ],
+      "severity_rationale": "High fits because a shim targeting core system processes is almost never legitimate and provides persistence and potential privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary from a temp folder registers a shim entry targeting explorer.exe",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd64.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom\\explorer.exe",
+          "Details": "{4c1a9e2b-7d33-4f0e-9a61-2b5c8e0d7f11}.sdb"
+        }
+      },
+      {
+        "description": "sdbinst.exe registers a shim entry targeting svchost.exe",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\sdbinst.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom\\svchost.exe",
+          "Details": "{9b0e2f44-1c6d-4a8b-b2e7-5d3f6a9c0e21}.sdb"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate shim installed for a legacy line-of-business application not in the monitored list",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\sdbinst.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom\\legacyerp.exe\\{1f2e3d4c-5b6a-4789-8a7b-6c5d4e3f2a10}.sdb",
+          "Details": "QWORD (0x01d9c4a2-0x5e3b1a00)"
+        }
+      },
+      {
+        "description": "AppCompatFlags Layers entry for explorer.exe path, not under the Custom key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\C:\\Windows\\explorer.exe",
+          "Details": "~ HIGHDPIAWARE"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

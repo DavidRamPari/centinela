@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "83844185-1c5b-45bc-bcf3-b5bf3084ca5b",
+    "title": "Suspicious Encoded Scripts in a WMI Consumer",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/wmi_event/sysmon_wmi_susp_encoded_scripts.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/wmi_event/sysmon_wmi_susp_encoded_scripts.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1047",
+      "T1546.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó o modificó un consumidor de eventos WMI cuyo campo Destination contiene texto en base64 que decodifica a la cabecera de un ejecutable de Windows o a la API WriteProcessMemory. Suele indicar un payload sin archivo o código de inyección almacenado en WMI.",
+      "what_it_detects": "Eventos WMI de Sysmon (Event ID 20, WmiEventConsumer) cuyo campo Destination contiene, en cualquier offset base64, 'WriteProcessMemory', 'This program cannot be run in DOS mode' o 'This program must be run under Win32'.",
+      "why_it_matters": "Las suscripciones de eventos WMI (ATT&CK T1546.003, ejecutadas mediante T1047) dan ejecución persistente como SYSTEM. Un PE codificado o código de inyección en un consumidor apunta a malware sin archivo o a herramientas como LiquidSnake.",
+      "triage_steps": [
+        "Revise los campos Destination, Name, Type y User. Anote el tipo de consumidor, por ejemplo ActiveScriptEventConsumer o CommandLineEventConsumer.",
+        "Decodifique el blob base64 en un sandbox. Confirme si es un PE (cabecera MZ) o código que llama a WriteProcessMemory. Registre su hash.",
+        "Busque en el mismo host los eventos Sysmon 19 (filtro) y 21 (binding) en +/- 15 minutos y revise qué consulta activa el filtro.",
+        "Identifique la cuenta que creó la suscripción. Busque logons remotos WMI/DCOM (4624 tipo 3) desde otros equipos en ese intervalo.",
+        "Pivote en el mismo host: procesos hijos de WmiPrvSE.exe o scrcons.exe, inyección en otros procesos y nuevas conexiones de red.",
+        "Busque en otros endpoints el mismo nombre de consumidor o hash del payload, y revise alertas previas del host o usuario."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Un PE codificado o código de inyección en un consumidor WMI es muy raro en software legítimo.",
+        "Ejercicios de red team o pruebas de penetración que usan persistencia WMI. Confírmelo con el calendario del ejercicio."
+      ],
+      "response_steps": [
+        "Confirme la intención maliciosa con el payload decodificado y los eventos de suscripción relacionados antes de actuar.",
+        "Aísle el host de la red y preserve evidencia volátil, incluida la memoria y el repositorio WMI (OBJECTS.DATA).",
+        "Exporte como evidencia y luego elimine el consumidor, el filtro y el binding en root\\subscription con Get-WmiObject/Remove-WmiObject.",
+        "Restablezca las credenciales de la cuenta usada y de las cuentas administrativas vistas en actividad WMI remota. Busque el hash en toda la flota.",
+        "Reinstale el host o verifique que esté limpio antes de reconectarlo y monitoree nuevas suscripciones WMI."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un ejecutable codificado o código de inyección dentro de un consumidor WMI casi no tiene uso legítimo e implica persistencia sin archivo con privilegios SYSTEM."
+    },
+    "en": {
+      "summary": "A WMI event consumer was created or modified whose Destination holds base64 text that decodes to a Windows executable header or to the WriteProcessMemory API name. This usually means a fileless payload or injection code is stored in WMI.",
+      "what_it_detects": "Sysmon WMI events (Event ID 20, WmiEventConsumer) where the Destination field contains, at any base64 offset, 'WriteProcessMemory', 'This program cannot be run in DOS mode' or 'This program must be run under Win32'.",
+      "why_it_matters": "WMI event subscriptions (ATT&CK T1546.003, executed via T1047) give persistent code execution as SYSTEM. An encoded PE or process-injection code in a consumer points to fileless malware or tools like LiquidSnake.",
+      "triage_steps": [
+        "Read the Destination, Name, Type and User fields of the alert. Note the consumer type, for example ActiveScriptEventConsumer or CommandLineEventConsumer.",
+        "Decode the base64 blob in a sandbox. Confirm whether it is a PE (MZ header) or script code that calls WriteProcessMemory. Record its hash.",
+        "Look for the matching Sysmon Event ID 19 (filter) and 21 (binding) on the same host within +/- 15 minutes, and check the filter query trigger.",
+        "Check which account created the subscription. Look for remote WMI or DCOM logons (4624 type 3) from other hosts around the same time.",
+        "Pivot on the same host: look for process creation by WmiPrvSE.exe or scrcons.exe, injection into other processes, and new network connections.",
+        "Search other endpoints for the same consumer name or payload hash, and look for earlier alerts on this host or user."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Encoded PE or injection code in a WMI consumer is very rare in legitimate software.",
+        "Red team or penetration test exercises that use WMI persistence. Confirm with the engagement schedule."
+      ],
+      "response_steps": [
+        "Confirm malicious intent from the decoded payload and the related subscription events before you act.",
+        "Isolate the host from the network and keep volatile evidence, including memory and the WMI repository (OBJECTS.DATA).",
+        "Remove the consumer, filter and binding with Get-WmiObject/Remove-WmiObject in root\\subscription, after exporting them as evidence.",
+        "Reset credentials of the account used and of any admin accounts seen in remote WMI activity. Hunt for the payload hash across the fleet.",
+        "Reimage the host or verify it is clean before reconnecting it, and keep monitoring for new WMI subscriptions."
+      ],
+      "severity_rationale": "High fits because encoded executables or injection code inside a WMI consumer have almost no benign use and mean SYSTEM-level fileless persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ActiveScriptEventConsumer embedding a base64-encoded PE whose DOS stub contains 'This program cannot be run in DOS mode'.",
+        "event": {
+          "EventID": 20,
+          "EventType": "WmiConsumerEvent",
+          "Operation": "Created",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Name": "\"SysUpdateConsumer\"",
+          "Type": "Script",
+          "Destination": "\"var p = \\\"TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAA4fug4AtAnNIbgBTM0hVGhpcyBwcm9ncmFtIGNhbm5vdCBiZSBydW4gaW4gRE9TIG1vZGUuDQ0KJAAAAAAAAAA\\\"; /* truncated */\""
+        }
+      },
+      {
+        "description": "Script consumer carrying a base64 blob that decodes to text starting with 'WriteProcessMemory'.",
+        "event": {
+          "EventID": 20,
+          "EventType": "WmiConsumerEvent",
+          "Operation": "Created",
+          "Computer": "SRV-FS02.andes.example.com",
+          "User": "ANDES\\adm-mrojas",
+          "Name": "\"PerfMonConsumer\"",
+          "Type": "Script",
+          "Destination": "\"Dim s: s = \\\"V3JpdGVQcm9jZXNzTWVtb3J5\\\" ' decoded and invoked at runtime\""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Consumer that mentions WriteProcessMemory only in plain text, not base64-encoded, so the base64offset match fails.",
+        "event": {
+          "EventID": 20,
+          "EventType": "WmiConsumerEvent",
+          "Operation": "Created",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Name": "\"DebugLogger\"",
+          "Type": "Script",
+          "Destination": "\"WScript.Echo \\\"WriteProcessMemory check skipped\\\"\""
+        }
+      },
+      {
+        "description": "Legitimate command-line consumer running a vendor inventory script with no encoded content.",
+        "event": {
+          "EventID": 20,
+          "EventType": "WmiConsumerEvent",
+          "Operation": "Created",
+          "Computer": "SRV-APP01.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Name": "\"InventoryAgentConsumer\"",
+          "Type": "Command Line",
+          "Destination": "\"C:\\\\Program Files\\\\ExampleInventory\\\\agent.exe --collect --quiet\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

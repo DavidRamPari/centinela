@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "4aafb0fa-bff5-4b9d-b99e-8093e659c65f",
+    "title": "Writing Local Admin Share",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/file/file_event/file_event_win_writing_local_admin_share.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_writing_local_admin_share.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un archivo en el recurso compartido local ADMIN$ mediante una ruta UNC de loopback (\\\\127.0.0.x\\ADMIN$\\). Así capturan la salida de comandos herramientas de ejecución remota como las de estilo wmiexec de Impacket, algo poco común en la administración normal.",
+      "what_it_detects": "Eventos de creación de archivos donde TargetFilename contiene \\\\127.0.0 y \\ADMIN$\\, es decir, una escritura en C:\\Windows a través del recurso administrativo SMB del propio host, como en la prueba de Atomic Red Team 'cmd /c hostname 1> \\\\127.0.0.1\\ADMIN$\\output.txt'.",
+      "why_it_matters": "Los frameworks de post-explotación ejecutan comandos de forma remota (WMI, servicios) y redirigen la salida a ADMIN$ local para leerla por SMB. Indica movimiento lateral mediante SMB/recursos administrativos (ATT&CK T1021.002); la regla también está etiquetada como T1546.002.",
+      "triage_steps": [
+        "Revisar TargetFilename: anotar el nombre del archivo (output.txt, nombres tipo __<timestamp>, cadenas aleatorias) y si está directamente bajo ADMIN$.",
+        "Identificar Image y el usuario que escribió el archivo; cmd.exe o powershell.exe iniciado por WmiPrvSE.exe o services.exe es muy sospechoso.",
+        "Obtener la creación de procesos del host +/- 15 minutos y revisar el CommandLine con '1> \\\\127.0.0.1\\ADMIN$\\' y la cadena de procesos padre.",
+        "Revisar inicios de sesión (4624 tipo 3, 4672) en el host cerca de la alerta para hallar la IP de origen y la cuenta de la sesión remota.",
+        "Buscar el mismo patrón de nombre de archivo o la misma IP de origen en otros hosts, y alertas previas del host o usuario.",
+        "Si el archivo sigue en C:\\Windows, recolectarlo junto con su hash antes de que se elimine y revisar si contiene salida de reconocimiento."
+      ],
+      "false_positives": [
+        "La regla indica Unknown; en raros casos, scripts de administración o despliegue que redirigen salida a \\\\127.0.0.1\\ADMIN$\\ para recolección remota.",
+        "Pruebas de penetración autorizadas o ejercicios de Atomic Red Team T1021.002."
+      ],
+      "response_steps": [
+        "Confirmar con el responsable del sistema o los registros de cambios si una tarea administrativa o prueba autorizada explica la actividad.",
+        "Si no hay explicación, aislar el endpoint y deshabilitar o restablecer las credenciales usadas en el inicio de sesión remoto.",
+        "Rastrear el host de origen de la sesión, investigarlo como probablemente comprometido y bloquear su acceso SMB/WMI a otros equipos.",
+        "Eliminar artefactos solo después de recolectarlos, buscar persistencia y restaurar el acceso normal cuando se haya delimitado el alcance."
+      ],
+      "severity_rationale": "Medium es adecuado porque el patrón se parece mucho a herramientas de ejecución remota, pero se necesita contexto de la sesión y los comandos para confirmar intención maliciosa."
+    },
+    "en": {
+      "summary": "A process wrote a file to the local ADMIN$ share through a loopback UNC path (\\\\127.0.0.x\\ADMIN$\\). This is how remote-execution tools such as Impacket wmiexec-style tooling capture command output, and is rare in normal administration.",
+      "what_it_detects": "File creation events where TargetFilename contains both \\\\127.0.0 and \\ADMIN$\\, i.e. a write to C:\\Windows through the host's own administrative SMB share, as in the Atomic Red Team test 'cmd /c hostname 1> \\\\127.0.0.1\\ADMIN$\\output.txt'.",
+      "why_it_matters": "Post-exploitation frameworks run commands remotely (WMI, services) and redirect output to the local ADMIN$ share so they can read it back over SMB. This points to lateral movement via SMB/admin shares (ATT&CK T1021.002); the rule is also tagged T1546.002.",
+      "triage_steps": [
+        "Read TargetFilename: note the file name (e.g. output.txt, __<timestamp>-like names, random strings) and whether it sits directly under ADMIN$.",
+        "Identify Image and the user that wrote the file; cmd.exe or powershell.exe started by WmiPrvSE.exe or services.exe is highly suspicious.",
+        "Pull process creation events on the host +/- 15 minutes and review the CommandLine containing '1> \\\\127.0.0.1\\ADMIN$\\' and the parent chain.",
+        "Check logon events (4624 type 3, 4672) on the host around the alert to find the source IP and account used for the remote session.",
+        "Look for the same file name pattern or source IP on other hosts and for earlier alerts on this host or user.",
+        "If the file still exists in C:\\Windows, collect it and its hash before anything deletes it; review its content for reconnaissance output."
+      ],
+      "false_positives": [
+        "Rule lists Unknown; rarely, admin or deployment scripts that redirect output to \\\\127.0.0.1\\ADMIN$\\ for remote collection.",
+        "Authorized penetration tests or Atomic Red Team T1021.002 exercises."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether a scheduled admin task or authorized test explains the activity.",
+        "If unexplained, isolate the endpoint and disable or reset the credentials used in the remote logon.",
+        "Trace the source host of the session, investigate it as likely compromised, and block its SMB/WMI access to other hosts.",
+        "Remove artifacts only after collecting them, hunt for persistence, and restore normal access once the scope is cleared."
+      ],
+      "severity_rationale": "Medium fits because the pattern strongly resembles remote-execution tooling, but it requires context on the source session and commands to confirm malicious intent."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "cmd.exe spawned remotely redirects hostname output to the local ADMIN$ share via 127.0.0.1 (Atomic Red Team pattern).",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 4812,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "\\\\127.0.0.1\\ADMIN$\\output.txt",
+          "CreationUtcTime": "2024-10-25 14:03:12.418"
+        }
+      },
+      {
+        "description": "wmiexec-style output file written with a timestamp-like name to \\\\127.0.0.1\\ADMIN$.",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-APP-03.andes.example.com",
+          "Image": "C:\\Windows\\System32\\cmd.exe",
+          "ProcessId": 6120,
+          "User": "ANDES\\svc_backup",
+          "TargetFilename": "\\\\127.0.0.1\\ADMIN$\\__1729865012.53",
+          "CreationUtcTime": "2024-10-25 14:10:05.002"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Write to the ADMIN$ share of a remote file server, not a loopback address.",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\robocopy.exe",
+          "ProcessId": 3304,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "\\\\FILESRV01\\ADMIN$\\Temp\\deploy.log",
+          "CreationUtcTime": "2024-10-25 15:20:44.771"
+        }
+      },
+      {
+        "description": "Loopback UNC path to a regular share (not ADMIN$).",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\explorer.exe",
+          "ProcessId": 2216,
+          "User": "ANDES\\jperez",
+          "TargetFilename": "\\\\127.0.0.1\\Public\\report.docx",
+          "CreationUtcTime": "2024-10-25 16:02:10.115"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

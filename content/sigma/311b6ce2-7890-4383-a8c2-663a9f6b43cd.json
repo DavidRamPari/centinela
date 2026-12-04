@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "311b6ce2-7890-4383-a8c2-663a9f6b43cd",
+    "title": "Enabled User Right in AD to Control User Objects",
+    "level": "high",
+    "status": "test",
+    "author": "@neu5ron",
+    "path": "windows/builtin/security/win_security_alert_active_directory_user_control.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_alert_active_directory_user_control.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1098"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio registró el evento 4704: se asignó un derecho de usuario que incluye SeEnableDelegationPrivilege. Una cuenta con ese derecho puede activar la delegación en usuarios y equipos, y así tomar control de otros objetos de AD.",
+      "what_it_detects": "El evento de seguridad 4704 (se asignó un derecho de usuario) cuando PrivilegeList contiene SeEnableDelegationPrivilege. Requiere tener habilitada la auditoría Audit Authorization Policy Change.",
+      "why_it_matters": "Una cuenta con SeEnableDelegationPrivilege puede configurar delegación no restringida o restringida en los objetos que controla, lo que permite suplantar a otros usuarios. Los atacantes otorgan este derecho como persistencia discreta en el dominio o para escalar privilegios (T1098, Account Manipulation).",
+      "triage_steps": [
+        "Identifique la cuenta que hizo el cambio (SubjectUserName/SubjectDomainName) y la cuenta o SID de destino que recibió SeEnableDelegationPrivilege.",
+        "Verifique si el destino es un titular predeterminado (Administrators en los DC) o un usuario, grupo o cuenta de servicio inesperado.",
+        "Busque un ticket de cambio aprobado o una edición de GPO (Default Domain Controllers Policy, GptTmpl.inf) que coincida con la hora del evento.",
+        "En el mismo DC, +/- 15 minutos, revise logons 4624 de la cuenta que hizo el cambio, modificaciones 5136, cambios 4738 y 4742, y altas en grupos 4732 o 4728.",
+        "Después del cambio, busque modificaciones a msDS-AllowedToDelegateTo o a userAccountControl (TRUSTED_FOR_DELEGATION) hechas por la cuenta de destino.",
+        "Revise alertas previas de ambas cuentas y el host de origen del logon de la cuenta que hizo el cambio."
+      ],
+      "false_positives": [
+        "Endurecimiento planificado de GPO o una línea base de seguridad que redefine la directiva Enable computer and user accounts to be trusted for delegation para Administrators.",
+        "Promoción de un controlador de dominio o reaplicación de la directiva que lista los titulares predeterminados del derecho."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la GPO si la asignación estaba autorizada. Conserve el evento 4704 y el historial de versiones de la GPO.",
+        "Si no estaba autorizada, quite el derecho de la GPO y fuerce la actualización de directivas en los DC.",
+        "Restablezca las credenciales de ambas cuentas y revise cualquier configuración de delegación que hayan modificado.",
+        "Busque persistencia y movimiento lateral desde el host de origen y escale a respuesta a incidentes."
+      ],
+      "severity_rationale": "La severidad alta corresponde porque este derecho casi nunca cambia y permite directamente suplantación y persistencia en todo el dominio."
+    },
+    "en": {
+      "summary": "A domain controller logged event 4704: a user right assignment that includes SeEnableDelegationPrivilege. Any account holding this right can turn on delegation for users and computers, so it can take control of other AD objects.",
+      "what_it_detects": "Security event ID 4704 (a user right was assigned) where PrivilegeList contains SeEnableDelegationPrivilege. The rule needs Audit Authorization Policy Change to be enabled.",
+      "why_it_matters": "An account with SeEnableDelegationPrivilege can set unconstrained or constrained delegation on objects it controls, which can lead to impersonating other users. Attackers grant the right as stealthy domain persistence or for privilege escalation (T1098, Account Manipulation).",
+      "triage_steps": [
+        "Identify the subject account (SubjectUserName/SubjectDomainName) that made the change and the target account or SID that received SeEnableDelegationPrivilege.",
+        "Check whether the target is a default holder (Administrators on DCs) or an unexpected user, group or service account.",
+        "Search for an approved change ticket or GPO edit (Default Domain Controllers Policy, GptTmpl.inf) that matches the timestamp.",
+        "On the same DC within +/- 15 minutes, look for 4624 logons by the subject account, 5136 GPO or object modifications, 4738 and 4742 account changes, and 4732 or 4728 group additions.",
+        "After the change, look for edits to msDS-AllowedToDelegateTo or userAccountControl (TRUSTED_FOR_DELEGATION) made by the target account.",
+        "Look for earlier alerts on the subject and target accounts, and check the source host of the subject's logon."
+      ],
+      "false_positives": [
+        "Planned GPO hardening or a security baseline that redefines the Enable computer and user accounts to be trusted for delegation setting for Administrators.",
+        "Domain controller promotion or a policy reapply that lists default holders of the right."
+      ],
+      "response_steps": [
+        "Confirm with the GPO owner whether the assignment was authorized. Keep the 4704 event and the GPO version history.",
+        "If it was not authorized, remove the right from the GPO and force a policy refresh on the DCs.",
+        "Reset credentials for the subject and target accounts, and review any delegation settings they changed.",
+        "Hunt for signs of persistence and lateral movement from the subject's source host, then escalate to incident response."
+      ],
+      "severity_rationale": "High fits because this right is rarely changed and can directly enable domain-wide impersonation and persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "SeEnableDelegationPrivilege assigned to a regular user account on a DC",
+        "event": {
+          "EventID": 4704,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3e7a1f",
+          "TargetSid": "S-1-5-21-1111111111-2222222222-3333333333-1642",
+          "PrivilegeList": "SeEnableDelegationPrivilege"
+        }
+      },
+      {
+        "description": "Several privileges assigned at once, including SeEnableDelegationPrivilege",
+        "event": {
+          "EventID": 4704,
+          "Channel": "Security",
+          "Computer": "DC-02.andes.example.com",
+          "SubjectUserName": "DC-02$",
+          "SubjectDomainName": "ANDES",
+          "TargetSid": "S-1-5-21-1111111111-2222222222-3333333333-1105",
+          "PrivilegeList": "SeBackupPrivilege\r\n\t\t\tSeEnableDelegationPrivilege"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Event 4704 that assigns a different privilege",
+        "event": {
+          "EventID": 4704,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "DC-01$",
+          "SubjectDomainName": "ANDES",
+          "TargetSid": "S-1-5-32-551",
+          "PrivilegeList": "SeBackupPrivilege"
+        }
+      },
+      {
+        "description": "Event 4705 (a right was removed) for SeEnableDelegationPrivilege, so the event ID does not match",
+        "event": {
+          "EventID": 4705,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "DC-01$",
+          "SubjectDomainName": "ANDES",
+          "TargetSid": "S-1-5-21-1111111111-2222222222-3333333333-1642",
+          "PrivilegeList": "SeEnableDelegationPrivilege"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

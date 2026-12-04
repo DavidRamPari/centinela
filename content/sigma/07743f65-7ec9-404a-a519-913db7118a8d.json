@@ -1,0 +1,138 @@
+{
+  "rule": {
+    "id": "07743f65-7ec9-404a-a519-913db7118a8d",
+    "title": "COM Hijack via Sdclt",
+    "level": "high",
+    "status": "test",
+    "author": "Omkar Gudhate",
+    "path": "windows/registry/registry_set/registry_set_comhijack_sdclt.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_comhijack_sdclt.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546",
+      "T1548"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió el valor DelegateExecute bajo la clave Software\\Classes\\Folder\\shell\\open\\command de un usuario. Es un paso conocido para preparar un bypass de UAC que abusa del binario autoelevado sdclt.exe.",
+      "what_it_detects": "Eventos de escritura de registro donde TargetObject contiene \\Software\\Classes\\Folder\\shell\\open\\command\\DelegateExecute. Normalmente es un valor vacío creado junto a un (Default) que apunta al payload del atacante.",
+      "why_it_matters": "sdclt.exe (Copias de seguridad y restauración) se autoeleva y abre carpetas mediante el manejador Folder del usuario. Secuestrarlo ejecuta el comando del atacante con integridad alta sin aviso de UAC (T1548 abuso del control de elevación y T1546 ejecución desencadenada por eventos).",
+      "triage_steps": [
+        "Registre el host, el SID del usuario en TargetObject, el Image que escribió, Details y la hora del evento.",
+        "Revise el valor (Default) hermano en Folder\\shell\\open\\command y anote el ejecutable o script al que apunta.",
+        "Analice el proceso escritor (Image) y su padre: reg.exe, powershell.exe o un binario desconocido son sospechosos.",
+        "Busque en el mismo host +/- 15 minutos ejecuciones de sdclt.exe y procesos hijos de integridad alta lanzados desde sdclt.exe.",
+        "Obtenga el hash del payload referenciado en (Default) y verifique su reputación y firma.",
+        "Confirme si el usuario es administrador local; el bypass solo aplica a cuentas administrativas con token dividido.",
+        "Busque alertas previas del mismo usuario o host, incluidas otras claves de bypass de UAC como ms-settings o mscfile."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos; el software legítimo rara vez escribe este valor por usuario.",
+        "Pruebas autorizadas de red team o pentesting que reproducen el bypass de UAC con sdclt.",
+        "Instaladores de extensiones de shell o gestores de archivos que registran el manejador Folder; verifique instalador firmado y comando benigno."
+      ],
+      "response_steps": [
+        "Confirme la intención maliciosa revisando el comando en (Default) y los procesos hijos elevados.",
+        "Aísle el endpoint si se ejecutó un payload elevado o si el payload es desconocido.",
+        "Tras preservar evidencia, elimine los valores secuestrados de Folder\\shell\\open\\command en la colmena del usuario y ponga el payload en cuarentena.",
+        "Restablezca las credenciales del usuario y busque persistencia creada por el proceso elevado.",
+        "Configure UAC en 'Notificar siempre' y limite los privilegios de administrador local."
+      ],
+      "severity_rationale": "Nivel alto porque la clave casi no tiene uso legítimo y su modificación indica un intento de escalamiento de privilegios."
+    },
+    "en": {
+      "summary": "A process wrote the DelegateExecute value under a user's Software\\Classes\\Folder\\shell\\open\\command key. This is a known setup step for a UAC bypass that abuses the auto-elevated sdclt.exe binary.",
+      "what_it_detects": "Registry set events where TargetObject contains \\Software\\Classes\\Folder\\shell\\open\\command\\DelegateExecute. Usually it is an empty value created next to a (Default) command pointing at the attacker's payload.",
+      "why_it_matters": "sdclt.exe (Backup and Restore) auto-elevates and opens folders through the per-user Folder handler. Hijacking that handler runs the attacker's command at high integrity without a UAC prompt, which maps to T1548 abuse of elevation control and T1546 event-triggered execution.",
+      "triage_steps": [
+        "Note the host, user SID in TargetObject, writing Image, Details and event time.",
+        "Check the sibling (Default) value under Folder\\shell\\open\\command; note the executable or script it points to.",
+        "Review the writing process (Image) and its parent: reg.exe, powershell.exe or an unknown binary are suspicious.",
+        "Search the same host +/- 15 minutes for sdclt.exe executions and high-integrity children spawned by sdclt.exe or explorer-like parents.",
+        "Hash and inspect the payload referenced by (Default); check reputation and signer.",
+        "Check whether the user is a local administrator; the bypass only matters for admin accounts in split-token mode.",
+        "Look for earlier alerts on the same user or host, including other UAC bypass keys such as ms-settings or mscfile."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; legitimate software rarely writes this per-user value.",
+        "Authorized red team or penetration tests reproducing the sdclt UAC bypass.",
+        "Shell extension or file manager installers that re-register the Folder open handler; verify the signed installer and benign command."
+      ],
+      "response_steps": [
+        "Confirm malicious intent by reviewing the (Default) command and any elevated child processes.",
+        "Isolate the endpoint if an elevated payload ran or the payload is unknown.",
+        "After capturing evidence, remove the hijacked Folder\\shell\\open\\command values from the user's hive and quarantine the payload.",
+        "Reset the user's credentials and hunt for persistence created by the elevated process.",
+        "Enforce UAC at 'Always notify' and limit local admin rights to reduce exposure."
+      ],
+      "severity_rationale": "High fits because the key has almost no legitimate use and its modification indicates a privilege escalation attempt."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe creates an empty DelegateExecute value in the user's Folder open handler before launching sdclt.exe",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Classes\\Folder\\shell\\open\\command\\DelegateExecute",
+          "Details": "(Empty)",
+          "ProcessId": 6120
+        }
+      },
+      {
+        "description": "PowerShell sets DelegateExecute via HKCU path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKCU\\Software\\Classes\\Folder\\shell\\open\\command\\DelegateExecute",
+          "Details": "(Empty)",
+          "ProcessId": 4388
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Write to the (Default) value of a different verb (explore) under Folder shell, not DelegateExecute of open\\command",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Program Files\\ExampleFiles\\setup.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1105\\Software\\Classes\\Folder\\shell\\explore\\command\\(Default)",
+          "Details": "C:\\Program Files\\ExampleFiles\\examplefm.exe \"%1\"",
+          "ProcessId": 5012
+        }
+      },
+      {
+        "description": "Legitimate DelegateExecute registration for a different class (Directory\\Background) by a signed installer",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0310.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\Directory\\Background\\shell\\ExampleTerminal\\command\\DelegateExecute",
+          "Details": "{00000000-1111-2222-3333-444444444444}",
+          "ProcessId": 2290
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

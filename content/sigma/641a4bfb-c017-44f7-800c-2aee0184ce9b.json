@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "641a4bfb-c017-44f7-800c-2aee0184ce9b",
+    "title": "Invoke-Obfuscation Via Use Rundll32 - System",
+    "level": "high",
+    "status": "test",
+    "author": "Nikita Nazarov, oscd.community",
+    "path": "windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_use_rundll32_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_use_rundll32_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio de Windows (evento 7045 de System) cuyo ImagePath encadena comandos con '&&' y ejecuta código mediante rundll32 shell32.dll,ShellExec_RunDLL con palabras clave de PowerShell. Coincide con el lanzador rundll32 de Invoke-Obfuscation y casi nunca es legítimo.",
+      "what_it_detects": "Evento 7045 de Service Control Manager donde ImagePath contiene '&&', 'rundll32', 'shell32.dll' y 'shellexec_rundll', además de al menos uno de 'value', 'invoke', 'comspec' o 'iex'.",
+      "why_it_matters": "Los atacantes crean servicios para ejecutar PowerShell ofuscado como SYSTEM, a menudo para movimiento lateral o persistencia. ATT&CK T1027 (ofuscación) y T1059.001 (ejecución con PowerShell).",
+      "triage_steps": [
+        "Lea el ImagePath completo; decodifique o desofusque la etapa de PowerShell (variables de entorno, iex, InvokeCommand) y anote URLs, IP o archivos referenciados.",
+        "Revise ServiceName, AccountName y StartType; nombres aleatorios con LocalSystem e inicio manual son típicos de herramientas de ejecución remota.",
+        "Identifique quién creó el servicio: eventos de Security 4624/4648 y 4697 en el host en +/- 15 minutos, sobre todo inicios de sesión de red (tipo 3).",
+        "Revise la telemetría de procesos: hijos de services.exe, líneas de comando de cmd.exe, rundll32.exe y powershell.exe cerca de la hora de la alerta.",
+        "Verifique eventos 7036/7009 para saber si el servicio arrancó y busque conexiones de red o escritura de archivos posteriores de powershell.exe.",
+        "Busque el mismo ImagePath o ServiceName en otros hosts y alertas previas de la misma cuenta o IP de origen."
+      ],
+      "false_positives": [
+        "Desconocidos según la regla; el software legítimo casi nunca construye rutas de servicio de esta forma.",
+        "Ejercicios autorizados de red team o pentest con Invoke-Obfuscation o frameworks similares; confírmelo con el calendario del ejercicio."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa con el payload decodificado y el origen del inicio de sesión; escale como incidente si no es una prueba autorizada.",
+        "Aísle el host y deshabilite la cuenta que creó el servicio, así como las credenciales usadas desde el host de origen.",
+        "Tras preservar evidencia, detenga y elimine el servicio malicioso y retire archivos o mecanismos de persistencia encontrados.",
+        "Busque en toda la flota el mismo nombre de servicio, fragmentos de ImagePath e IP de origen; restablezca credenciales expuestas y restaure el host si es necesario."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un servicio que ejecuta PowerShell ofuscado vía rundll32 otorga ejecución como SYSTEM y no tiene uso legítimo conocido."
+    },
+    "en": {
+      "summary": "A new Windows service was installed (System event 7045) whose ImagePath chains commands with '&&' and launches code through rundll32 shell32.dll,ShellExec_RunDLL with PowerShell execution keywords. This matches the Invoke-Obfuscation rundll32 launcher pattern and is rarely legitimate.",
+      "what_it_detects": "Service Control Manager event 7045 where ImagePath contains '&&', 'rundll32', 'shell32.dll' and 'shellexec_rundll', plus at least one of 'value', 'invoke', 'comspec' or 'iex'.",
+      "why_it_matters": "Attackers create services to run obfuscated PowerShell as SYSTEM, often for lateral movement or persistence. ATT&CK T1027 (obfuscated files or information) and T1059.001 (PowerShell execution).",
+      "triage_steps": [
+        "Read the full ImagePath; decode or deobfuscate the PowerShell stage (environment variables, iex, InvokeCommand) and note any URLs, IPs or files it references.",
+        "Check ServiceName, AccountName and StartType; random names and LocalSystem accounts with demand start are typical of remote execution tools.",
+        "Find who created the service: Security 4624/4648 logons and 4697 on the host within +/- 15 minutes, especially network logons (type 3) from other hosts.",
+        "Review process telemetry on the host: services.exe children, cmd.exe, rundll32.exe and powershell.exe command lines around the alert time.",
+        "Check System events 7036/7009 to see whether the service started, and look for subsequent network connections or file writes by powershell.exe.",
+        "Search for the same ImagePath or ServiceName on other hosts and for earlier alerts from the same source account or source IP."
+      ],
+      "false_positives": [
+        "Unknown per the rule; legitimate software almost never builds service paths this way.",
+        "Authorized red team or penetration tests using Invoke-Obfuscation or similar frameworks; confirm with the engagement schedule."
+      ],
+      "response_steps": [
+        "Confirm maliciousness from the decoded payload and logon source; escalate as an incident if not an authorized test.",
+        "Isolate the host and disable the account that created the service, plus any credentials used from the source host.",
+        "After capturing evidence, stop and delete the malicious service and remove any dropped files or persistence found.",
+        "Hunt fleet-wide for the same service name, ImagePath fragments and source IP; reset exposed credentials and restore the host from known-good state if needed."
+      ],
+      "severity_rationale": "High fits because a service running obfuscated PowerShell via rundll32 gives SYSTEM-level execution and has no known legitimate use."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with cmd chaining && into rundll32 shell32.dll,ShellExec_RunDLL launching PowerShell with iex on an environment variable",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "kTxQwPz",
+          "ImagePath": "C:\\Windows\\System32\\cmd.exe /c set kTx=Write-Host test&&rundll32.exe shell32.dll,ShellExec_RunDLL powershell.exe -NoProfile -Command \"iex $env:kTx\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Variant using COMSPEC and InvokeCommand via rundll32 ShellExec_RunDLL",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-FILE02.andes.example.com",
+          "ServiceName": "zRbnaUe",
+          "ImagePath": "%COMSPEC% /c set a=Write-Output ok&&rundll32 SHELL32.DLL,ShellExec_RunDLL powershell -c \"${ExecutionContext}.InvokeCommand.InvokeScript($env:a)\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Vendor service using rundll32 ShellExec_RunDLL to start an updater, without command chaining or PowerShell keywords",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleUpdater",
+          "ImagePath": "rundll32.exe shell32.dll,ShellExec_RunDLL \"C:\\Program Files\\Example\\updater.exe\"",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service whose ImagePath chains commands with && and calls PowerShell but does not use rundll32 shell32.dll",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-APP01.andes.example.com",
+          "ServiceName": "AppMaintenance",
+          "ImagePath": "cmd.exe /c cd C:\\Apps\\Maint&&powershell.exe -File maint.ps1 -Invoke",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

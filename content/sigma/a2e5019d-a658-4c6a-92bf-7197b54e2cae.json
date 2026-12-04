@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "a2e5019d-a658-4c6a-92bf-7197b54e2cae",
+    "title": "PowerShell Scripts Installed as Services",
+    "level": "high",
+    "status": "test",
+    "author": "oscd.community, Natalia Shornikova",
+    "path": "windows/builtin/system/service_control_manager/win_system_powershell_script_installed_as_service.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_powershell_script_installed_as_service.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un nuevo servicio de Windows (evento 7045 del Service Control Manager) cuyo ImagePath invoca PowerShell (powershell o pwsh). Es una técnica común para ejecutar código o mantener persistencia con privilegios de SYSTEM.",
+      "what_it_detects": "Eventos 7045 del registro System con Provider_Name 'Service Control Manager' en los que el ImagePath del servicio contiene 'powershell' o 'pwsh'.",
+      "why_it_matters": "Los servicios se ejecutan normalmente como LocalSystem. Un atacante puede crear uno que lance PowerShell, a menudo con un payload codificado, para ejecutar código de forma remota o persistir (ATT&CK T1569.002, ejecución mediante servicios del sistema).",
+      "triage_steps": [
+        "Revisar ImagePath completo: buscar -enc/-EncodedCommand, -nop, -w hidden, IEX, DownloadString, URLs o rutas en carpetas temporales o de usuario.",
+        "Decodificar cualquier bloque Base64 en un entorno aislado y analizar el script resultante.",
+        "Anotar ServiceName, StartType y AccountName; los nombres aleatorios o genéricos y la cuenta LocalSystem aumentan la sospecha.",
+        "Identificar quién creó el servicio: buscar en ese host, +/- 15 minutos, inicios de sesión tipo 3 (4624) y eventos 4697 y la IP de origen.",
+        "Revisar en el mismo intervalo los procesos hijos de services.exe, los eventos 4104 de PowerShell y las conexiones de red salientes.",
+        "Buscar el mismo ServiceName o ImagePath en otros hosts para detectar movimiento lateral (PsExec, Impacket, Cobalt Strike, etc.).",
+        "Consultar alertas previas del host y de la cuenta que se autenticó."
+      ],
+      "false_positives": [
+        "Herramientas legítimas de despliegue o gestión (SCCM, agentes RMM) que instalan servicios envoltorios de scripts de PowerShell.",
+        "Scripts de administración propios registrados como servicio por el equipo de TI; validar con el responsable y el control de cambios."
+      ],
+      "response_steps": [
+        "Confirmar con el dueño del sistema o con el registro de cambios si el servicio es legítimo.",
+        "Si es malicioso, aislar el endpoint y deshabilitar el servicio (sc config start= disabled) tras preservar la evidencia.",
+        "Restablecer las credenciales de la cuenta usada para crear el servicio y revisar su actividad en otros hosts.",
+        "Eliminar el servicio y los artefactos asociados, y bloquear IOC (IP, dominios, hashes) obtenidos del payload.",
+        "Recuperar el host desde una imagen confiable si hubo ejecución con privilegios de SYSTEM y monitorear reincidencias."
+      ],
+      "severity_rationale": "Es alta porque la instalación de servicios que lanzan PowerShell es rara en entornos legítimos y suele indicar ejecución remota o persistencia como SYSTEM."
+    },
+    "en": {
+      "summary": "A new Windows service was installed (Service Control Manager event 7045) whose ImagePath invokes PowerShell (powershell or pwsh). This is a common way to run code or persist with SYSTEM privileges.",
+      "what_it_detects": "System log 7045 events from Provider_Name 'Service Control Manager' where the service ImagePath contains 'powershell' or 'pwsh'.",
+      "why_it_matters": "Services usually run as LocalSystem. Attackers create services that launch PowerShell, often with an encoded payload, for remote execution or persistence (ATT&CK T1569.002, System Services: Service Execution).",
+      "triage_steps": [
+        "Read the full ImagePath: look for -enc/-EncodedCommand, -nop, -w hidden, IEX, DownloadString, URLs or paths in temp or user folders.",
+        "Decode any Base64 block in an isolated environment and analyze the resulting script.",
+        "Note ServiceName, StartType and AccountName; random or generic names and LocalSystem raise suspicion.",
+        "Find who created it: on that host within +/- 15 minutes, check type 3 logons (4624), 4697 events and the source IP.",
+        "In the same window, review child processes of services.exe, PowerShell 4104 events and outbound network connections.",
+        "Search other hosts for the same ServiceName or ImagePath to spot lateral movement (PsExec, Impacket, Cobalt Strike, etc.).",
+        "Check earlier alerts for the host and the authenticating account."
+      ],
+      "false_positives": [
+        "Legitimate deployment or management tools (SCCM, RMM agents) installing services that wrap PowerShell scripts.",
+        "In-house admin scripts registered as services by IT; validate with the owner and change records."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether the service is legitimate.",
+        "If malicious, isolate the endpoint and disable the service (sc config start= disabled) after preserving evidence.",
+        "Reset credentials of the account used to create the service and review its activity on other hosts.",
+        "Remove the service and related artifacts; block IOCs (IPs, domains, hashes) extracted from the payload.",
+        "Restore the host from a trusted image if code ran as SYSTEM, and monitor for recurrence."
+      ],
+      "severity_rationale": "High fits because services launching PowerShell are rare legitimately and usually indicate remote execution or SYSTEM-level persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Randomly named service running hidden encoded PowerShell, typical of remote execution tooling",
+        "event": {
+          "EventID": 7045,
+          "Provider_Name": "Service Control Manager",
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "xKq7TbZ",
+          "ImagePath": "%COMSPEC% /b /c start /b /min powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA=",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service launching a PowerShell 7 script from a public folder",
+        "event": {
+          "EventID": 7045,
+          "Provider_Name": "Service Control Manager",
+          "Channel": "System",
+          "Computer": "SRV-FILE01.andes.example.com",
+          "ServiceName": "WinUpdateHelper",
+          "ImagePath": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -ExecutionPolicy Bypass -File C:\\Users\\Public\\upd.ps1",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Normal service installation with a non-PowerShell binary",
+        "event": {
+          "EventID": 7045,
+          "Provider_Name": "Service Control Manager",
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "ExampleBackupAgent",
+          "ImagePath": "\"C:\\Program Files\\ExampleBackup\\agent.exe\" --service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "PowerShell in ImagePath but a different event ID (service state change 7036), so the selection fails",
+        "event": {
+          "EventID": 7036,
+          "Provider_Name": "Service Control Manager",
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "xKq7TbZ",
+          "ImagePath": "powershell.exe -File C:\\Scripts\\check.ps1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

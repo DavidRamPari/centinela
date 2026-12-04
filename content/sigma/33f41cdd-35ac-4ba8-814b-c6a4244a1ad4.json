@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "33f41cdd-35ac-4ba8-814b-c6a4244a1ad4",
+    "title": "WMI Persistence - Script Event Consumer File Write",
+    "level": "high",
+    "status": "test",
+    "author": "Thomas Patzke",
+    "path": "windows/file/file_event/file_event_win_wmi_persistence_script_event_consumer_write.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_wmi_persistence_script_event_consumer_write.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "scrcons.exe, el host de WMI para ActiveScriptEventConsumer, escribió un archivo en este endpoint. Normalmente significa que una suscripción permanente de WMI está ejecutando VBScript o JScript, una técnica conocida de persistencia.",
+      "what_it_detects": "Eventos de creación de archivos en los que Image es C:\\Windows\\System32\\wbem\\scrcons.exe. Ese proceso solo se ejecuta cuando se activa un ActiveScriptEventConsumer, así que todo archivo que escribe proviene de un script disparado por WMI.",
+      "why_it_matters": "ATT&CK T1546.003 (suscripción a eventos WMI): el atacante vincula un filtro de eventos con un consumer de script para ejecutar código como SYSTEM ante un disparador, como el arranque o un temporizador. La suscripción no usa archivos y sobrevive a los reinicios.",
+      "triage_steps": [
+        "Revise TargetFilename: ruta, extensión y nombre. Considere sospechosos los scripts, ejecutables o DLL en Temp, ProgramData, Public o carpetas de inicio.",
+        "Obtenga el hash del archivo escrito y consulte su reputación. Guarde una copia antes de que alguien lo modifique.",
+        "Liste las suscripciones con Get-CimInstance -Namespace root\\subscription: __EventFilter, ActiveScriptEventConsumer y __FilterToConsumerBinding. Lea ScriptText y la consulta del filtro.",
+        "Revise los eventos Sysmon 19/20/21 y el evento 5861 de WMI-Activity/Operational para saber quién creó la suscripción y cuándo.",
+        "En el mismo host, +/- 15 minutos, busque procesos hijos de scrcons.exe, conexiones de red y consultas DNS.",
+        "Verifique si está instalado Dell Power Manager (DpmPowerPlanSetup.exe) y busque alertas previas del host o del usuario que creó la suscripción."
+      ],
+      "false_positives": [
+        "El instalador de Dell Power Manager (C:\\Program Files\\Dell\\PowerManager\\DpmPowerPlanSetup.exe) usa un consumer de script que escribe archivos.",
+        "Herramientas heredadas de administración o monitoreo que TI implementa a propósito como consumers de script."
+      ],
+      "response_steps": [
+        "Confirme que el consumer es malicioso leyendo su script y relacionándolo con el archivo escrito. Descarte también software conocido de proveedores.",
+        "Aísle el endpoint si el script es malicioso o desconocido. Preserve el repositorio WMI y los archivos escritos.",
+        "Elimine el filtro, el consumer y el binding solo después de exportarlos como evidencia. Luego borre los archivos dejados.",
+        "Busque en todo el parque el mismo nombre de consumer, el mismo contenido de script o el mismo hash. Restablezca las credenciales usadas para crear la suscripción."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque las escrituras de scrcons.exe son poco comunes, hay pocos casos legítimos conocidos y la actividad apunta a persistencia con privilegios de SYSTEM."
+    },
+    "en": {
+      "summary": "scrcons.exe, the WMI host for ActiveScriptEventConsumer, wrote a file on this endpoint. This usually means a WMI permanent event subscription is running VBScript or JScript, a known persistence technique.",
+      "what_it_detects": "File creation events where Image is C:\\Windows\\System32\\wbem\\scrcons.exe. That process runs only when an ActiveScriptEventConsumer fires, so any file it writes comes from a WMI-triggered script.",
+      "why_it_matters": "ATT&CK T1546.003 (WMI Event Subscription): attackers bind an event filter to a script consumer so code runs as SYSTEM on a trigger such as startup or a timer. The subscription is fileless and survives reboots.",
+      "triage_steps": [
+        "Review TargetFilename: path, extension and name. Treat scripts, executables or DLLs in Temp, ProgramData, Public or startup folders as suspicious.",
+        "Get the hash of the written file and check reputation. Collect a copy before anyone changes it.",
+        "List subscriptions: Get-CimInstance -Namespace root\\subscription for __EventFilter, ActiveScriptEventConsumer and __FilterToConsumerBinding. Read the ScriptText and the filter query.",
+        "Check Sysmon events 19/20/21 and WMI-Activity/Operational 5861 to see who created the subscription and when.",
+        "On the same host within +/- 15 minutes, look for scrcons.exe child processes, network connections and DNS queries.",
+        "Check for Dell Power Manager (DpmPowerPlanSetup.exe) and for earlier alerts on this host or the user who created the subscription."
+      ],
+      "false_positives": [
+        "Dell Power Manager setup (C:\\Program Files\\Dell\\PowerManager\\DpmPowerPlanSetup.exe) uses a script consumer that writes files.",
+        "Legacy management or monitoring tools that IT deliberately deploys as script event consumers."
+      ],
+      "response_steps": [
+        "Confirm the consumer is malicious by reading its script and matching it to the written file. Check any known vendor software too.",
+        "Isolate the endpoint if the script is malicious or unknown. Preserve the WMI repository and the written files.",
+        "Remove the filter, consumer and binding only after exporting them as evidence. Then delete the dropped files.",
+        "Hunt the fleet for the same consumer name, script content or file hash. Reset credentials used to create the subscription."
+      ],
+      "severity_rationale": "High fits because writes by scrcons.exe are rare, the known legitimate cases are few, and the activity points to SYSTEM-level persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "scrcons.exe writes a VBScript payload into ProgramData after a WMI script consumer fires",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\scrcons.exe",
+          "ProcessId": 4312,
+          "TargetFilename": "C:\\ProgramData\\Updater\\svcupd.vbs",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 14:03:12.481"
+        }
+      },
+      {
+        "description": "Upper-case path variant of scrcons.exe dropping an executable in the Temp folder; the match is case-insensitive",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\WINDOWS\\SYSTEM32\\WBEM\\SCRCONS.EXE",
+          "ProcessId": 5120,
+          "TargetFilename": "C:\\Windows\\Temp\\wupd.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "UtcTime": "2024-10-25 14:05:40.102"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "WmiPrvSE.exe writes a normal WMI repository log file; the Image is not scrcons.exe",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+          "ProcessId": 2876,
+          "TargetFilename": "C:\\Windows\\System32\\wbem\\Logs\\wmiprov.log",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "UtcTime": "2024-10-25 14:03:15.007"
+        }
+      },
+      {
+        "description": "The 32-bit scrcons.exe in SysWOW64 writes a file; the path is not the System32 path the rule requires",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\SysWOW64\\wbem\\scrcons.exe",
+          "ProcessId": 6020,
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\report.tmp",
+          "User": "ANDES\\jperez",
+          "UtcTime": "2024-10-25 15:10:02.330"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

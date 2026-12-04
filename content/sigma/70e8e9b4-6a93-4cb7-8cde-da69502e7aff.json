@@ -1,0 +1,116 @@
+{
+  "rule": {
+    "id": "70e8e9b4-6a93-4cb7-8cde-da69502e7aff",
+    "title": "VMGuestLib DLL Sideload",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/image_load/image_load_side_load_vmguestlib.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_side_load_vmguestlib.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El servicio WMI Performance Adapter (WmiApSrv.exe) cargó un vmGuestLib.dll sin firma desde la carpeta vmStatsProvider\\win32 de VMware Tools. Esto puede indicar que alguien colocó ahí una DLL maliciosa para hacer sideloading.",
+      "what_it_detects": "Eventos de carga de imagen donde Image termina en \\Windows\\System32\\wbem\\WmiApSrv.exe e ImageLoaded contiene \\VMware\\VMware Tools\\vmStatsProvider\\win32 y \\vmGuestLib.dll, mientras Signed no es 'true'.",
+      "why_it_matters": "WmiApSrv se ejecuta como SYSTEM y busca vmGuestLib.dll en esa ruta. Una DLL plantada obtiene ejecución como SYSTEM y persistencia dentro de un proceso confiable de Windows (secuestro del orden de búsqueda de DLL, T1574.001).",
+      "triage_steps": [
+        "Confirme los campos de la alerta: ruta de Image, ruta completa de ImageLoaded, Signed, Signature, SignatureStatus y los hashes de la DLL.",
+        "Verifique si VMware Tools está instalado y si el equipo es realmente una VM de VMware; esa carpeta en un equipo físico ya es sospechosa.",
+        "Consulte la reputación del hash y compárelo con el vmGuestLib.dll que incluye la versión instalada de VMware Tools.",
+        "Revise los eventos de creación de archivos en vmStatsProvider\\win32: qué proceso y qué usuario escribieron la DLL y cuándo.",
+        "Pivotee en el mismo host +/- 15 minutos: procesos hijos de WmiApSrv, conexiones de red, servicios nuevos y cambios en el registro.",
+        "Busque el mismo hash o un vmGuestLib.dll sin firma en esa ruta en otros endpoints y revise alertas previas del host."
+      ],
+      "false_positives": [
+        "Un vmGuestLib.dll legítimo ya presente que aparece sin firma por una validación de firma fallida o ausente.",
+        "Versiones antiguas o personalizadas de VMware Tools donde el evento de carga no incluye datos de firma."
+      ],
+      "response_steps": [
+        "Recolecte la DLL, su hash y la línea de tiempo de creación del archivo antes de hacer cambios.",
+        "Si la DLL no es el archivo genuino de VMware, aísle el host y detenga el servicio WMI Performance Adapter.",
+        "Elimine la DLL plantada y cualquier persistencia relacionada; reinstale o repare VMware Tools si es necesario.",
+        "Restablezca las credenciales usadas en el host, busque el hash en toda la flota y reconecte el equipo tras confirmar con monitoreo que está limpio."
+      ],
+      "severity_rationale": "Medium es adecuado porque una DLL sin firma en un servicio SYSTEM sugiere sideloading, aunque fallas en el reporte de firmas y variantes de VMware Tools pueden generar alertas benignas."
+    },
+    "en": {
+      "summary": "The WMI Performance Adapter service (WmiApSrv.exe) loaded an unsigned vmGuestLib.dll from the VMware Tools vmStatsProvider\\win32 folder. This may mean a malicious DLL was planted there for sideloading.",
+      "what_it_detects": "Image load events where Image ends with \\Windows\\System32\\wbem\\WmiApSrv.exe and ImageLoaded contains both \\VMware\\VMware Tools\\vmStatsProvider\\win32 and \\vmGuestLib.dll, while Signed is not 'true'.",
+      "why_it_matters": "WmiApSrv runs as SYSTEM and looks for vmGuestLib.dll in this path. A planted DLL gets SYSTEM code execution and persistence inside a trusted Windows process (DLL search order hijacking, T1574.001).",
+      "triage_steps": [
+        "Confirm the alert fields: Image path, ImageLoaded full path, Signed, Signature and SignatureStatus, and the DLL hashes.",
+        "Check whether VMware Tools is installed and whether the host is really a VMware guest; the folder on a physical host is suspicious by itself.",
+        "Look up the DLL hash in internal and public reputation sources and compare it with the vmGuestLib.dll shipped in the installed VMware Tools version.",
+        "Review file creation events for the vmStatsProvider\\win32 folder: which process and user wrote the DLL and when.",
+        "Pivot on the same host +/- 15 minutes: WmiApSrv child processes, network connections, new services and registry changes.",
+        "Search other endpoints for the same hash or an unsigned vmGuestLib.dll in that path, and review earlier alerts for this host."
+      ],
+      "false_positives": [
+        "A legitimate vmGuestLib.dll already present that is reported as unsigned because of a broken or missing signature check.",
+        "Older or custom VMware Tools builds where signature data is not populated in the image load event."
+      ],
+      "response_steps": [
+        "Collect the DLL, its hash and the file creation timeline before changing anything.",
+        "If the DLL is not the genuine VMware file, isolate the host and stop the WMI Performance Adapter service.",
+        "Remove the planted DLL and any related persistence found during triage; reinstall or repair VMware Tools if needed.",
+        "Reset credentials used on the host, hunt for the hash across the fleet and reconnect the host after monitoring confirms it is clean."
+      ],
+      "severity_rationale": "Medium fits because an unsigned DLL in a SYSTEM service strongly suggests sideloading, but signature reporting gaps and VMware Tools variants can cause benign hits."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "WmiApSrv.exe loads an unsigned vmGuestLib.dll from the VMware Tools vmStatsProvider\\win32 folder.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\WmiApSrv.exe",
+          "ImageLoaded": "C:\\Program Files\\VMware\\VMware Tools\\vmStatsProvider\\win32\\vmGuestLib.dll",
+          "Signed": "false",
+          "SignatureStatus": "Unavailable",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same load but the DLL is signed, so the filter excludes it.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\wbem\\WmiApSrv.exe",
+          "ImageLoaded": "C:\\Program Files\\VMware\\VMware Tools\\vmStatsProvider\\win32\\vmGuestLib.dll",
+          "Signed": "true",
+          "Signature": "VMware, Inc.",
+          "SignatureStatus": "Valid",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Unsigned vmGuestLib.dll loaded by a different process (vmtoolsd.exe), so the Image condition does not match.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\VMware\\VMware Tools\\vmtoolsd.exe",
+          "ImageLoaded": "C:\\Program Files\\VMware\\VMware Tools\\vmStatsProvider\\win32\\vmGuestLib.dll",
+          "Signed": "false",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

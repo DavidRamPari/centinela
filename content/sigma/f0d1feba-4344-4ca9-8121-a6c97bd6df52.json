@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "f0d1feba-4344-4ca9-8121-a6c97bd6df52",
+    "title": "Credential Dumping Tools Service Execution - Security",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), Teymur Kheirkhabarov, Daniil Yugoslavskiy, oscd.community",
+    "path": "windows/builtin/security/win_security_mal_creddumper.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_mal_creddumper.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001",
+      "T1003.002",
+      "T1003.004",
+      "T1003.005",
+      "T1003.006",
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio en un equipo Windows (EID 4697 de Security) y su ServiceFileName contiene el nombre de una herramienta conocida de volcado de credenciales. Esto suele indicar un intento de extraer hashes o secretos del equipo.",
+      "what_it_detects": "Evento 4697 de Security (se instaló un servicio en el sistema) cuyo ServiceFileName contiene cachedump, dumpsvc, fgexec, gsecdump, mimidrv, pwdump o servpw. Estas cadenas corresponden a herramientas como variantes de pwdump, gsecdump, cachedump y el driver de Mimikatz (mimidrv). Para registrarlo hay que habilitar la subcategoría de auditoría 'Security System Extension'.",
+      "why_it_matters": "Estas herramientas leen la memoria de LSASS, la SAM, los secretos LSA o las credenciales de dominio en caché (T1003). Suelen ejecutarse como un servicio temporal, a veces instalado de forma remota (T1569.002). Con credenciales privilegiadas robadas, un atacante puede moverse lateralmente y escalar privilegios en todo el dominio.",
+      "triage_steps": [
+        "Revise ServiceFileName, ServiceName, ServiceType y ServiceStartType en el evento 4697. Anote qué cadena de herramienta coincidió y la ruta completa del binario.",
+        "Identifique SubjectUserName y SubjectLogonId. Busque el inicio de sesión correspondiente (4624), con su tipo y la IP de origen; el tipo 3 sugiere instalación remota del servicio.",
+        "En el mismo equipo, revise eventos de ±15 minutos: creación de procesos, 7045, 4688, 4672 y accesos a lsass.exe o a los hives SAM/SECURITY.",
+        "Obtenga el binario del servicio, calcule su hash y compárelo con fuentes de reputación y con alertas previas.",
+        "Busque en el entorno el mismo ServiceName, hash, IP de origen o usuario para encontrar otros equipos afectados.",
+        "Pregunte al dueño de la cuenta o revise los registros de cambios para confirmar si había una recuperación de contraseñas o un pentest autorizado."
+      ],
+      "false_positives": [
+        "Un administrador usa una herramienta de volcado de credenciales para una recuperación de contraseñas autorizada.",
+        "Una prueba de penetración o ejercicio de red team autorizado, documentado y programado."
+      ],
+      "response_steps": [
+        "Si la actividad no está autorizada, aísle el equipo y preserve la memoria volátil y el binario del servicio antes de eliminarlo.",
+        "Deshabilite la cuenta que instaló el servicio e investigue su equipo de origen.",
+        "Restablezca las credenciales en caché o con sesión iniciada en el equipo, incluidas las cuentas de servicio y de administración. Si se expusieron credenciales de dominio, restablezca krbtgt dos veces.",
+        "Detenga y elimine el servicio y el binario maliciosos, y busque movimiento lateral con las cuentas expuestas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos nombres de servicio corresponden a herramientas conocidas de robo de credenciales, su uso legítimo es raro y el impacto es el compromiso de credenciales."
+    },
+    "en": {
+      "summary": "A service was installed on a Windows host (Security EID 4697) and its ServiceFileName contains the name of a known credential dumping tool. This usually means someone is trying to extract password hashes or secrets from that host.",
+      "what_it_detects": "Security event 4697 (a service was installed in the system) where ServiceFileName contains cachedump, dumpsvc, fgexec, gsecdump, mimidrv, pwdump or servpw. These strings belong to tools such as pwdump variants, gsecdump, cachedump and the Mimikatz driver (mimidrv). Logging requires the 'Security System Extension' audit subcategory.",
+      "why_it_matters": "These tools read LSASS memory, the SAM, LSA secrets or cached domain credentials (T1003). They often run as a temporary service, sometimes installed remotely (T1569.002). If the stolen credentials are privileged, an attacker can move laterally and escalate across the domain.",
+      "triage_steps": [
+        "Read ServiceFileName, ServiceName, ServiceType and ServiceStartType in the 4697 event. Note which tool string matched and the full binary path.",
+        "Identify SubjectUserName and SubjectLogonId. Find the matching logon (4624) and its logon type and source IP; type 3 suggests remote service installation.",
+        "On the same host, review events from ±15 minutes: process creation, 7045, 4688, 4672 and access to lsass.exe or the SAM/SECURITY hives.",
+        "Collect the service binary, hash it and check it against reputation sources and earlier alerts.",
+        "Search the environment for the same ServiceName, binary hash, source IP or user to find other affected hosts.",
+        "Ask the account owner, or check change records, to confirm whether an approved password recovery or pentest was running."
+      ],
+      "false_positives": [
+        "An administrator uses a credential dumping tool for authorized password recovery.",
+        "An authorized penetration test or red team exercise that has been documented and scheduled."
+      ],
+      "response_steps": [
+        "If the activity is not authorized, isolate the host and preserve volatile memory and the service binary before removal.",
+        "Disable the account that installed the service and investigate its source host.",
+        "Reset credentials that were cached or logged on to the host, including service and admin accounts. Reset krbtgt twice if domain credentials were exposed.",
+        "Stop and delete the malicious service and binary, then hunt for lateral movement using the exposed accounts."
+      ],
+      "severity_rationale": "High fits because these service names map to known credential theft tools, so legitimate use is rare and the impact is credential compromise."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "pwdump service binary installed remotely from an admin share",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A12",
+          "ServiceName": "PwDumpSvc",
+          "ServiceFileName": "C:\\Windows\\Temp\\pwdump7.exe -s",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "Mimikatz driver mimidrv.sys installed as a kernel service",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "SRV-FS01.andes.example.com",
+          "SubjectUserName": "admin.tmp",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5B21C0",
+          "ServiceName": "mimidrv",
+          "ServiceFileName": "C:\\Users\\Public\\mimidrv.sys",
+          "ServiceType": "0x1",
+          "ServiceStartType": "3",
+          "ServiceAccount": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Windows Defender service installation, no tool string in ServiceFileName",
+        "event": {
+          "EventID": 4697,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7",
+          "ServiceName": "WinDefend",
+          "ServiceFileName": "\"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\MsMpEng.exe\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "pwdump binary but logged as System event 7045, not Security EID 4697",
+        "event": {
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "PwDumpSvc",
+          "ImagePath": "C:\\Windows\\Temp\\pwdump7.exe -s",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

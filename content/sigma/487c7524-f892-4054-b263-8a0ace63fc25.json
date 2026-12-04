@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "487c7524-f892-4054-b263-8a0ace63fc25",
+    "title": "Invoke-Obfuscation Via Stdin - System",
+    "level": "high",
+    "status": "test",
+    "author": "Nikita Nazarov, oscd.community",
+    "path": "windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_stdin_services.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_invoke_obfuscation_via_stdin_services.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un nuevo servicio de Windows (evento System 7045) cuyo ImagePath encadena comandos 'set' de cmd con '&&' y hace referencia a environment, invoke o input. Coincide con el lanzador por stdin de Invoke-Obfuscation, que envía PowerShell ofuscado a powershell.exe mediante un servicio.",
+      "what_it_detects": "Evento 7045 de Service Control Manager cuyo ImagePath contiene 'set' y '&&', y además al menos uno de 'environment', 'invoke' o 'input'. Este patrón aparece cuando el PowerShell ofuscado se guarda en variables de cmd y se pasa a PowerShell por stdin.",
+      "why_it_matters": "Los atacantes instalan servicios para ejecutar código como SYSTEM, ya sea para movimiento lateral (por ejemplo con herramientas tipo PsExec) o para persistencia. El PowerShell ofuscado (T1059.001, T1027) se usa para evadir las defensas y es raro en definiciones de servicios legítimas.",
+      "triage_steps": [
+        "Revisar completos los campos ImagePath, ServiceName, AccountName y StartType del evento 7045. Decodificar las variables y determinar qué hace el comando de PowerShell.",
+        "Verificar si el nombre del servicio es aleatorio o inusual y si la cuenta es LocalSystem.",
+        "Pivotear en el mismo host en +/- 15 minutos: inicios de sesión (4624 tipo 3), eventos 4697, creación de procesos cmd.exe y powershell.exe, y script blocks 4104.",
+        "Identificar el origen de la instalación, como la IP remota o el usuario de inicios de sesión de red, el uso de recursos compartidos administrativos (ADMIN$) o el tráfico remoto SCM/RPC.",
+        "Buscar conexiones salientes, archivos descargados o nuevas tareas programadas o servicios creados por el proceso de PowerShell.",
+        "Buscar el mismo patrón de ImagePath o nombre de servicio en otros hosts y revisar alertas previas de este host y esta cuenta."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. En casos raros, instaladores antiguos o scripts administrativos pueden armar el comando de un servicio con cadenas 'set' de cmd y variables de entorno. Confirmar con el responsable y con los registros de cambios."
+      ],
+      "response_steps": [
+        "Confirmar que el comando es malicioso decodificándolo y correlacionándolo con la actividad de procesos y de red.",
+        "Aislar el host y deshabilitar la cuenta usada para instalar el servicio si está comprometida.",
+        "Tras preservar la evidencia (logs, clave de registro del servicio y memoria si es posible), detener y eliminar el servicio y retirar los payloads o mecanismos de persistencia que haya dejado.",
+        "Restablecer las credenciales expuestas, buscar los mismos indicadores en todo el entorno y reincorporar el host solo cuando esté limpio."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque un lanzador de PowerShell ofuscado instalado como servicio indica con fuerza una ejecución maliciosa con privilegios SYSTEM y tiene pocas explicaciones legítimas."
+    },
+    "en": {
+      "summary": "A new Windows service was installed (System event 7045) whose ImagePath chains cmd 'set' commands with '&&' and references environment, invoke or input. This matches Invoke-Obfuscation's stdin launcher, which pipes obfuscated PowerShell into powershell.exe through a service.",
+      "what_it_detects": "Service Control Manager event 7045 where ImagePath contains both 'set' and '&&', plus at least one of 'environment', 'invoke' or 'input'. This pattern appears when obfuscated PowerShell is staged in cmd variables and passed to PowerShell on stdin.",
+      "why_it_matters": "Attackers install services to run code as SYSTEM, either for lateral movement (for example with PsExec-like tools) or for persistence. Obfuscated PowerShell (T1059.001, T1027) is used to evade defenses and is rarely seen in legitimate service definitions.",
+      "triage_steps": [
+        "Read the full ImagePath, ServiceName, AccountName and StartType from the 7045 event. Decode the variables and work out what the PowerShell command does.",
+        "Check whether the service name is random or unusual and whether the account is LocalSystem.",
+        "Pivot on the same host within +/- 15 minutes: logons (4624 type 3), 4697 events, process creation for cmd.exe and powershell.exe, and PowerShell 4104 script blocks.",
+        "Find the source of the installation, such as a remote IP or user from network logons, admin shares (ADMIN$) or remote SCM/RPC traffic.",
+        "Look for outbound connections, downloaded files or new scheduled tasks or services created by the PowerShell process.",
+        "Search for the same ImagePath pattern or service name on other hosts, and review earlier alerts for this host and account."
+      ],
+      "false_positives": [
+        "Unknown per the rule. Rarely, legacy installers or admin scripts may build a service command with cmd 'set' chains and environment variables. Confirm with the owner and change records."
+      ],
+      "response_steps": [
+        "Confirm the command is malicious by decoding it and correlating with process and network activity.",
+        "Isolate the host and disable the account used to install the service if it is compromised.",
+        "After preserving evidence (event logs, the service registry key, memory if possible), stop and delete the service and remove any dropped payloads or persistence.",
+        "Reset exposed credentials, hunt across the environment for the same indicators, and return the host to service only once it is clean."
+      ],
+      "severity_rationale": "High fits because an obfuscated PowerShell launcher installed as a service strongly indicates malicious execution with SYSTEM privileges and has few legitimate explanations."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with an Invoke-Obfuscation style stdin launcher that chains cmd set variables and pipes them to PowerShell",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "kXqTzpLm",
+          "ImagePath": "C:\\Windows\\System32\\cmd.exe /c \"set kx=Write-Output test&&set jz=$Input|Invoke-Expression&&echo %kx%|powershell -NoP -\"",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Variant that references environment variables to rebuild the command",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "ServiceName": "WinUpdHelper",
+          "ImagePath": "cmd /c \"set a=Write-Output hello&&powershell -NoP -c [Environment]::GetEnvironmentVariable('a','Process')\"",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate agent service that sets PATH with && but does not reference environment, invoke or input",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "BackupAgent",
+          "ImagePath": "cmd.exe /c set PATH=C:\\Tools&&C:\\Tools\\agent.exe --service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Normal service installation with a plain executable path",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Channel": "System",
+          "Computer": "SRV-APP-01.andes.example.com",
+          "ServiceName": "ExampleUpdater",
+          "ImagePath": "\"C:\\Program Files\\Example\\updater.exe\" /service",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

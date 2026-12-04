@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "8c521530-5169-495d-a199-0a3a881ad24e",
+    "title": "NTFS Alternate Data Stream",
+    "level": "high",
+    "status": "test",
+    "author": "Sami Ruohonen",
+    "path": "windows/powershell/powershell_script/posh_ps_ntfs_ads_access.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_ntfs_ads_access.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1059.001",
+      "T1564.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell usó Set-Content o Add-Content con el parámetro -Stream, lo que escribe datos en un flujo de datos alternativo (ADS) de NTFS. Los atacantes usan los ADS para ocultar payloads o datos dentro de archivos normales.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene 'set-content' o 'add-content' y también '-stream'. La coincidencia no distingue mayúsculas de minúsculas.",
+      "why_it_matters": "Los flujos alternativos no cambian el tamaño visible del archivo y los listados normales de directorios no los muestran. Por eso sirven para ocultar scripts, binarios o configuraciones (ATT&CK T1564.004, Hide Artifacts: NTFS File Attributes). Las escrituras se ejecutan con PowerShell (T1059.001).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Anote la ruta del archivo de destino, el nombre del stream y el contenido escrito. Decodifique cualquier contenido en base64 u otra codificación.",
+        "Identifique el usuario y el host. Si el bloque está dividido en varios eventos 4104, reconstruya el script completo con el ScriptBlock ID.",
+        "Busque el proceso padre de powershell.exe (Event ID 4688 o Sysmon 1) y su línea de comandos. Verifique si se ejecutó de forma interactiva, desde una tarea programada o desde Office.",
+        "Revise el stream en el host con Get-Item -Path <archivo> -Stream * y Get-Content -Stream <nombre>, y calcule el hash del contenido.",
+        "Busque lecturas o ejecuciones del stream: Get-Content -Stream, wmic, rundll32, mshta o cscript que hagan referencia a 'archivo:stream', en el mismo host dentro de +/- 15 minutos.",
+        "Revise alertas anteriores del mismo usuario y host, y busque conexiones de red o persistencia (claves Run, tareas programadas) en el mismo periodo."
+      ],
+      "false_positives": [
+        "Scripts administrativos o de despliegue que escriben streams Zone.Identifier para marcar o desbloquear archivos descargados.",
+        "Herramientas de respaldo, sincronización o seguridad, o sus pruebas, que etiquetan archivos con metadatos propios en ADS.",
+        "Ejercicios autorizados de red team o pruebas de Atomic Red Team para T1564.004."
+      ],
+      "response_steps": [
+        "Confirme si la actividad estaba autorizada. Consulte al usuario, al responsable del script o los registros de cambios.",
+        "Si es maliciosa, aísle el endpoint y preserve el archivo, sus streams y los logs de PowerShell antes de hacer cambios.",
+        "Elimine el stream malicioso solo después de recolectarlo como evidencia, y quite cualquier persistencia que lo use.",
+        "Restablezca las credenciales de la cuenta afectada si está comprometida y busque el mismo nombre de stream o hash en otros hosts."
+      ],
+      "severity_rationale": "Escribir en un ADS desde PowerShell es poco común en la operación normal y es una técnica de ocultamiento conocida, por lo que el nivel alto es adecuado."
+    },
+    "en": {
+      "summary": "A PowerShell script block used Set-Content or Add-Content with the -Stream parameter, which writes data into an NTFS alternate data stream (ADS). Attackers use ADS to hide payloads or data inside ordinary files.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains both 'set-content' or 'add-content' and '-stream'. Matching is case-insensitive.",
+      "why_it_matters": "Alternate data streams don't change a file's visible size, and normal directory listings don't show them. That makes them a good place to hide scripts, binaries or configuration (ATT&CK T1564.004, Hide Artifacts: NTFS File Attributes). The writes run through PowerShell (T1059.001).",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note the target file path, the stream name and the content written. Decode any base64 or other encoded content.",
+        "Identify the user and host. If the block is split across several 4104 events, rebuild the full script from the ScriptBlock ID.",
+        "Find the parent process of powershell.exe (Event ID 4688 or Sysmon 1) and its command line. Check whether it ran interactively, from a scheduled task or from Office.",
+        "Check the stream on the host with Get-Item -Path <file> -Stream * and Get-Content -Stream <name>, then hash the content.",
+        "Look for the stream being read or run: Get-Content -Stream, wmic, rundll32, mshta or cscript referencing 'file:stream', on the same host within +/- 15 minutes.",
+        "Look for earlier alerts on the same user and host, and for network connections or persistence (Run keys, scheduled tasks) around the same time."
+      ],
+      "false_positives": [
+        "Administrative or deployment scripts that write Zone.Identifier streams to mark or unblock downloaded files.",
+        "Backup, sync or security tools and their tests that tag files with custom ADS metadata.",
+        "Authorized red team or Atomic Red Team T1564.004 test runs."
+      ],
+      "response_steps": [
+        "Confirm whether the activity was authorized by checking with the user, the script owner or change records.",
+        "If it is malicious, isolate the endpoint and preserve the file, its streams and the PowerShell logs before you change anything.",
+        "Remove the malicious stream only after you collect it as evidence, and remove any persistence that references it.",
+        "Reset credentials for the affected account if it is compromised, then scan other hosts for the same stream name or hash."
+      ],
+      "severity_rationale": "Writing to an ADS from PowerShell is rare in normal operations and is a known hiding technique, so a high level is appropriate."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Set-Content writes a base64 payload into a hidden stream of a text file",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Set-Content -Path C:\\Users\\jperez\\AppData\\Local\\Temp\\notes.txt -Stream payload -Value $encodedData",
+          "ScriptBlockId": "3f2a9c1e-7b44-4d2a-9e51-0c8d1a2b3c4d",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\update.ps1"
+        }
+      },
+      {
+        "description": "Add-Content appends data into an alternate stream, written in mixed case",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0187.andes.example.com",
+          "ScriptBlockText": "Add-Content -Path 'C:\\ProgramData\\readme.log' -STREAM 'cfg' -Value 'http://update.example.org/a'",
+          "ScriptBlockId": "8b1d0e44-2c6f-4a7e-bb10-5e9f7a6c2d11",
+          "Path": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Set-Content writes a normal file without any stream parameter",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Set-Content -Path C:\\Reports\\daily.txt -Value $report",
+          "ScriptBlockId": "a1b2c3d4-0000-4e5f-8a9b-112233445566",
+          "Path": "C:\\Scripts\\report.ps1"
+        }
+      },
+      {
+        "description": "Get-Content reads a Zone.Identifier stream; no content-writing cmdlet is used",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0201.andes.example.com",
+          "ScriptBlockText": "Get-Content -Path C:\\Users\\mrojas\\Downloads\\setup.exe -Stream Zone.Identifier",
+          "ScriptBlockId": "c0ffee00-1111-4222-8333-444455556666",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "bb76d96b-821c-47cf-944b-7ce377864492",
+    "title": "Suspicious NTLM Authentication on the Printer Spooler Service",
+    "level": "high",
+    "status": "test",
+    "author": "Elastic (idea), Tobias Michalski (Nextron Systems)",
+    "path": "windows/process_creation/proc_creation_win_rundll32_ntlmrelay.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_creation/proc_creation_win_rundll32_ntlmrelay.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1212"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "rundll32.exe ejecutó davclnt.dll,DavSetCookie con una URL HTTP que apunta a una named pipe (spoolss, srvsvc o /print/pipe/). Suele indicar que se forzó a un servicio a autenticarse por WebDAV/HTTP para retransmitir sus credenciales NTLM.",
+      "what_it_detects": "Creación del proceso rundll32.exe (identificado por Image o OriginalFileName) cuyo CommandLine contiene 'C:\\windows\\system32\\davclnt.dll,DavSetCookie', 'http' y además 'spoolss', 'srvsvc' o '/print/pipe/'. El servicio WebClient genera este comando al abrir rutas UNC con puerto HTTP o sufijo @. Si apunta a la pipe del spooler de impresión, indica coerción de autenticación.",
+      "why_it_matters": "Al forzar al Print Spooler a autenticarse por HTTP, la autenticación NTLM de la cuenta de equipo llega a un listener que controla el atacante. Este puede retransmitirla (relay) a LDAP u otros servicios para escalar privilegios o moverse lateralmente. Corresponde a ATT&CK T1212 (explotación para acceso a credenciales) y facilita la escalada de privilegios.",
+      "triage_steps": [
+        "Revise el CommandLine completo. Identifique el host y el puerto de la URL HTTP y verifique si es localhost, el propio equipo o un sistema interno o externo inesperado.",
+        "Analice ParentImage y la línea de comandos del padre. Normalmente es svchost.exe (WebClient); identifique qué proceso o usuario provocó el acceso WebDAV.",
+        "En el mismo host, ±15 minutos, busque herramientas de coerción o relay (SpoolSample, PrinterBug, PetitPotam, KrbRelayUp, ntlmrelayx) y listeners nuevos en puertos no estándar.",
+        "Verifique si el servicio WebClient se inició recientemente y quién lo inició, ya que los atacantes suelen activarlo a propósito.",
+        "En los controladores de dominio, busque autenticaciones de la cuenta de equipo desde orígenes inusuales, cambios LDAP en msDS-AllowedToActOnBehalfOfOtherIdentity o msDS-KeyCredentialLink y cuentas de equipo nuevas.",
+        "Revise alertas previas del mismo host y usuario, y si el mismo destino HTTP aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Los usos legítimos de DavSetCookie hacia SharePoint o recursos WebDAV no incluyen spoolss, srvsvc ni /print/pipe/.",
+        "Pruebas de penetración o ejercicios de red team autorizados que evalúan la coerción del spooler o el relay NTLM."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema y el equipo de seguridad que no había una prueba autorizada. Conserve el árbol de procesos y la línea de comandos como evidencia.",
+        "Si se confirma actividad maliciosa, aísle el endpoint y bloquee en la red el destino HTTP usado para el relay.",
+        "Revierta los cambios confirmados en AD (atributos RBCD, shadow credentials, cuentas de equipo ilegítimas). Si corresponde, restablezca la contraseña de la cuenta de equipo afectada.",
+        "Donde no sean necesarios, deshabilite los servicios Print Spooler y WebClient, y exija LDAP signing, channel binding y SMB signing."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque esta línea de comandos casi no tiene uso legítimo y señala directamente un intento de relay NTLM que puede otorgar privilegios de SYSTEM o de dominio."
+    },
+    "en": {
+      "summary": "rundll32.exe called davclnt.dll,DavSetCookie on an HTTP URL that points to a named pipe (spoolss, srvsvc or /print/pipe/). This usually means a service was forced to authenticate over WebDAV/HTTP so its NTLM credentials could be relayed.",
+      "what_it_detects": "Process creation of rundll32.exe, matched by Image or OriginalFileName, where CommandLine contains 'C:\\windows\\system32\\davclnt.dll,DavSetCookie', 'http' and one of 'spoolss', 'srvsvc' or '/print/pipe/'. The WebClient service starts this command when a UNC path with an HTTP port or @ suffix is opened. A target such as the printer spooler pipe points to authentication coercion.",
+      "why_it_matters": "Forcing the Print Spooler to authenticate over HTTP sends the machine account's NTLM authentication to a listener the attacker controls. The attacker can relay it to LDAP or other services to escalate privileges or move laterally. This matches ATT&CK T1212 (Exploitation for Credential Access) and supports privilege escalation.",
+      "triage_steps": [
+        "Read the full CommandLine. Note the host and port in the HTTP URL and check whether it is localhost, the host itself or an unexpected internal or external system.",
+        "Check ParentImage and the parent command line. WebClient-spawned rundll32 normally runs under svchost.exe; find the process or user that triggered the WebDAV access.",
+        "On the same host within +/- 15 minutes, look for coercion or relay tools (SpoolSample, PrinterBug, PetitPotam, KrbRelayUp, ntlmrelayx) and for new listeners on non-standard ports.",
+        "Check whether the WebClient service was started recently and by whom. Attackers often start it on purpose.",
+        "Search domain controller logs for machine-account authentications from unusual sources, LDAP changes to msDS-AllowedToActOnBehalfOfOtherIdentity or msDS-KeyCredentialLink, and new computer accounts.",
+        "Look for earlier alerts on the same host and user, and for the same HTTP target across other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Legitimate DavSetCookie calls to SharePoint or WebDAV shares should not reference spoolss, srvsvc or /print/pipe/.",
+        "Authorized penetration tests or red team exercises that test spooler coercion or NTLM relay."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and the security team that no authorized test was running. Keep the process tree and command line as evidence.",
+        "If the activity is malicious, isolate the endpoint and block the HTTP relay target at the network level.",
+        "Undo any AD changes you confirm, such as RBCD attributes, shadow credentials or rogue computer accounts. Reset the affected machine account password if needed.",
+        "Where they are not required, disable the Print Spooler and WebClient services, and enforce LDAP signing, channel binding and SMB signing."
+      ],
+      "severity_rationale": "High fits because this command line has almost no legitimate use and is a direct sign of NTLM relay attempts that can lead to SYSTEM or domain privileges."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "WebClient-spawned rundll32 DavSetCookie targeting the spoolss pipe over HTTP after printer spooler coercion",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "OriginalFileName": "RUNDLL32.EXE",
+          "CommandLine": "C:\\Windows\\system32\\rundll32.exe C:\\Windows\\system32\\davclnt.dll,DavSetCookie localhost@8080 http://localhost:8080/print/pipe/spoolss",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "ParentCommandLine": "C:\\Windows\\system32\\svchost.exe -k LocalService -p -s WebClient",
+          "User": "NT AUTHORITY\\LOCAL SERVICE"
+        }
+      },
+      {
+        "description": "Renamed rundll32 identified by OriginalFileName, DavSetCookie to a remote host on the srvsvc pipe",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Users\\Public\\rd.exe",
+          "OriginalFileName": "RUNDLL32.EXE",
+          "CommandLine": "rd.exe C:\\windows\\system32\\davclnt.dll,DavSetCookie 192.0.2.45@80 http://192.0.2.45/pipe/srvsvc",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\LOCAL SERVICE"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate DavSetCookie for a SharePoint WebDAV document library; no spoolss, srvsvc or /print/pipe/ in the command line",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "OriginalFileName": "RUNDLL32.EXE",
+          "CommandLine": "C:\\Windows\\system32\\rundll32.exe C:\\Windows\\system32\\davclnt.dll,DavSetCookie sharepoint.example.com@SSL https://sharepoint.example.com/sites/finanzas/Documentos",
+          "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\LOCAL SERVICE"
+        }
+      },
+      {
+        "description": "rundll32 loading printui.dll for printer management; mentions print but not davclnt.dll,DavSetCookie",
+        "event": {
+          "EventID": 1,
+          "Computer": "WS-0310.andes.example.com",
+          "Image": "C:\\Windows\\System32\\rundll32.exe",
+          "OriginalFileName": "RUNDLL32.EXE",
+          "CommandLine": "rundll32.exe printui.dll,PrintUIEntry /in /n \\\\print-01.example.com\\spoolss-HP-Piso2",
+          "ParentImage": "C:\\Windows\\explorer.exe",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

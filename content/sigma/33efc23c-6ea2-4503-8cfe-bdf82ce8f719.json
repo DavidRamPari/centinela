@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "33efc23c-6ea2-4503-8cfe-bdf82ce8f719",
+    "title": "Lsass Full Dump Request Via DumpType Registry Settings",
+    "level": "high",
+    "status": "test",
+    "author": "@pbssubhash",
+    "path": "windows/registry/registry_set/registry_set_lsass_usermode_dumping.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_lsass_usermode_dumping.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso configuró el valor DumpType de LocalDumps de Windows Error Reporting (WER) en 2 (volcado completo), de forma global o para lsass.exe. Esto puede preparar un volcado completo de la memoria de LSASS mediante WER para robar credenciales.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene ...\\Windows Error Reporting\\LocalDumps\\DumpType o ...\\LocalDumps\\lsass.exe\\DumpType y Details es DWORD (0x00000002).",
+      "why_it_matters": "Un volcado completo de LSASS contiene credenciales como hashes NTLM y tickets Kerberos (T1003.001, memoria de LSASS). Técnicas como LSASS Shtinkering abusan de WER para generar el volcado sin acceder directamente a LSASS.",
+      "triage_steps": [
+        "Revise TargetObject: una clave específica para lsass.exe es mucho más sospechosa que la clave global de LocalDumps.",
+        "Identifique el Image y el usuario que escribió el valor; reg.exe, powershell.exe o un binario desconocido en una ruta escribible por usuarios es una alerta.",
+        "Analice el árbol de procesos padre e hijos del proceso que escribió el valor y su CommandLine.",
+        "Busque otros valores en la misma clave (DumpFolder, DumpCount) configurados en +/- 15 minutos y anote la carpeta de volcado.",
+        "Busque en el host archivos .dmp nuevos, actividad de WerFault.exe dirigida a lsass.exe y eventos de fallo de LSASS.",
+        "Verifique si herramientas de despliegue o depuración cambiaron la clave y revise alertas previas del mismo host o usuario."
+      ],
+      "false_positives": [
+        "Aplicaciones o proveedores legítimos que configuran volcados completos de sus propios procesos mediante la clave global de LocalDumps.",
+        "Administradores o ingenieros de soporte que diagnostican fallos con un cambio aprobado.",
+        "Herramientas de gestión de configuración (GPO, Intune, SCCM) que despliegan una política de volcados de WER."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el cambio fue autorizado; si no, trátelo como robo de credenciales en curso.",
+        "Aísle el host y recolecte los archivos .dmp, el contenido de la carpeta de volcado y el binario que escribió el valor.",
+        "Tras preservar la evidencia, restaure o elimine el valor DumpType y las subclaves de LocalDumps no autorizadas.",
+        "Si pudo existir un volcado de LSASS, restablezca las contraseñas de las cuentas que iniciaron sesión en el host y busque movimiento lateral."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque configurar volcados completos, sobre todo para lsass.exe, es un paso previo directo al robo de credenciales y rara vez es legítimo."
+    },
+    "en": {
+      "summary": "A process set the Windows Error Reporting (WER) LocalDumps DumpType value to 2 (full dump), either globally or for lsass.exe. This can prepare a full LSASS memory dump through WER for credential theft.",
+      "what_it_detects": "Registry set events where TargetObject contains ...\\Windows Error Reporting\\LocalDumps\\DumpType or ...\\LocalDumps\\lsass.exe\\DumpType and Details equals DWORD (0x00000002).",
+      "why_it_matters": "A full LSASS dump contains credential material such as NTLM hashes and Kerberos tickets (T1003.001, LSASS Memory). Techniques like LSASS Shtinkering abuse WER to write this dump while avoiding direct LSASS access.",
+      "triage_steps": [
+        "Check TargetObject: an lsass.exe-specific key is far more suspicious than the global LocalDumps key.",
+        "Identify the Image and user that wrote the value; reg.exe, powershell.exe or an unknown binary from a user-writable path is a red flag.",
+        "Review the parent and child process tree of the writing process and its CommandLine.",
+        "Look for sibling values under the same key (DumpFolder, DumpCount) set within +/- 15 minutes, and note the dump folder.",
+        "Search the host for new .dmp files, WerFault.exe or werfault activity targeting lsass.exe, and LSASS crash events.",
+        "Check whether software deployment or debugging tools changed the key, and look for earlier alerts on the same host or user."
+      ],
+      "false_positives": [
+        "Legitimate applications or vendors configuring full crash dumps for their own processes through the global LocalDumps key.",
+        "Administrators or support engineers troubleshooting crashes with approved change records.",
+        "Configuration management (GPO, Intune, SCCM) deploying a WER dump policy."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the change was authorized; if not, treat it as credential theft in progress.",
+        "Isolate the host and collect any .dmp files, the dump folder contents and the writing binary for analysis.",
+        "Restore or remove the DumpType value and delete unauthorized LocalDumps subkeys after preserving evidence.",
+        "If an LSASS dump may exist, reset passwords of accounts that logged on to the host and review for lateral movement."
+      ],
+      "severity_rationale": "High fits because a full-dump setting, especially for lsass.exe, is a direct precursor to credential dumping and is rarely configured legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets a full dump for lsass.exe under WER LocalDumps (Sysmon event 13).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\lsass.exe\\DumpType",
+          "Details": "DWORD (0x00000002)"
+        }
+      },
+      {
+        "description": "Unknown binary sets the global LocalDumps DumpType to full dump.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS01.andes.example.com",
+          "Image": "C:\\Users\\Public\\wertool.exe",
+          "User": "ANDES\\svc_backup",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\DumpType",
+          "Details": "DWORD (0x00000002)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Mini dump (value 1) configured for lsass.exe; Details does not match full dump.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\admin.soporte",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\lsass.exe\\DumpType",
+          "Details": "DWORD (0x00000001)"
+        }
+      },
+      {
+        "description": "Full dump configured for a line-of-business application, not lsass.exe nor the global key.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "APP-07.andes.example.com",
+          "Image": "C:\\Program Files\\Contoso\\Setup\\installer.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\contosoapp.exe\\DumpType",
+          "Details": "DWORD (0x00000002)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

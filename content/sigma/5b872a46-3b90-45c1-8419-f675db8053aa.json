@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "5b872a46-3b90-45c1-8419-f675db8053aa",
+    "title": "UAC Bypass via Sdclt",
+    "level": "high",
+    "status": "test",
+    "author": "Omer Yampel, Christian Burkard (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_uac_bypass_sdclt.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_uac_bypass_sdclt.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor de registro que sirve para secuestrar sdclt.exe y evadir el UAC. Un proceso podría estar intentando ejecutar código con privilegios elevados sin mostrar el aviso de UAC.",
+      "what_it_detects": "Escrituras en el registro donde TargetObject termina en Software\\Classes\\exefile\\shell\\runas\\command\\isolatedCommand, o en Software\\Classes\\Folder\\shell\\open\\command\\SymbolicLinkValue con un Details que apunta a una ruta del hive del usuario (-1xxx\\Software\\Classes\\). Ambos patrones corresponden a evasiones de UAC conocidas con sdclt.exe, entre ellas el método 53 de UACMe.",
+      "why_it_matters": "sdclt.exe se autoeleva y lee las claves de clases de HKCU de cada usuario. Quien controle esas claves puede ejecutar cualquier comando con integridad alta sin aviso de UAC (T1548.002, evasión del control de cuentas de usuario). Suele ocurrir después del acceso inicial.",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el comando o el destino del enlace simbólico que se escribió y el SID de usuario en la ruta de la clave.",
+        "Identifique el proceso que escribió el valor (Image, ProcessId) y su proceso padre; reg.exe, PowerShell o un binario sin firma en carpetas de usuario son sospechosos.",
+        "Busque en la creación de procesos del mismo host, +/- 15 minutos, si se ejecutó sdclt.exe y qué procesos hijos con integridad alta lanzó.",
+        "Compruebe si existe el ejecutable o script referenciado; obtenga su hash y verifique su firma y su reputación.",
+        "Busque otras escrituras bajo Software\\Classes del mismo usuario, por ejemplo Launcher.SystemSettings o el valor predeterminado de Folder\\shell\\open\\command.",
+        "Revise alertas e inicios de sesión anteriores del mismo usuario y host para encontrar el acceso inicial o actividad posterior."
+      ],
+      "false_positives": [
+        "No se conoce software legítimo que use estos valores; el campo falsepositives de la regla indica Unknown.",
+        "Ejercicios de red team o pruebas de penetración autorizadas que usen UACMe o herramientas similares."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o el responsable del activo si había pruebas autorizadas; si no las había, trátelo como un compromiso.",
+        "Aísle el endpoint si sdclt.exe lanzó un proceso hijo elevado inesperado.",
+        "Una vez preservada la evidencia, elimine los valores de registro maliciosos y el payload, y finalice los procesos relacionados.",
+        "Restablezca las credenciales del usuario afectado y busque las mismas claves en otros equipos. Cuando sea posible, use cuentas estándar y configure el UAC en Notificar siempre."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estas claves no tienen un uso legítimo conocido, y una coincidencia indica un intento activo de escalar privilegios en el equipo."
+    },
+    "en": {
+      "summary": "A registry value used to hijack sdclt.exe for a UAC bypass was written. A process may be trying to run code with elevated privileges without a UAC prompt.",
+      "what_it_detects": "Registry writes where TargetObject ends with Software\\Classes\\exefile\\shell\\runas\\command\\isolatedCommand, or with Software\\Classes\\Folder\\shell\\open\\command\\SymbolicLinkValue and Details points to a user hive path (-1xxx\\Software\\Classes\\). Both patterns are known sdclt.exe UAC bypasses, including UACMe method 53.",
+      "why_it_matters": "sdclt.exe auto-elevates and reads per-user HKCU class keys. An attacker who controls those keys can run any command with high integrity without a UAC prompt (T1548.002, Bypass User Account Control). This usually follows initial access.",
+      "triage_steps": [
+        "Read TargetObject and Details: note the command or symbolic link target written and the user SID in the key path.",
+        "Identify the writing process (Image, ProcessId) and its parent; reg.exe, PowerShell or an unsigned binary from a user folder is suspicious.",
+        "Search process creation on the host within +/- 15 minutes for sdclt.exe and any high-integrity child process it started.",
+        "Check whether the referenced executable or script exists; collect its hash and verify its signature and reputation.",
+        "Look for related writes under the same user's Software\\Classes keys, such as Launcher.SystemSettings or the default value of Folder\\shell\\open\\command.",
+        "Review earlier alerts and logons for the same user and host to find initial access or follow-on activity."
+      ],
+      "false_positives": [
+        "No known legitimate software uses these values; the rule's falsepositives field says Unknown.",
+        "Authorized red team or penetration tests that run UACMe or similar tools."
+      ],
+      "response_steps": [
+        "Confirm with the user or asset owner whether any authorized testing was taking place; otherwise treat it as a compromise.",
+        "Isolate the endpoint if sdclt.exe launched an unexpected elevated child process.",
+        "After you collect evidence, remove the malicious registry values and the payload, and kill the related processes.",
+        "Reset the affected user's credentials, then hunt for the same keys on other hosts. Where possible, run users as standard users and set UAC to Always notify."
+      ],
+      "severity_rationale": "High fits because these keys have no known benign use, and a match means someone is actively trying to escalate privileges on the host."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "isolatedCommand value set under the user's exefile runas key, pointing to a payload in Temp",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\exefile\\shell\\runas\\command\\isolatedCommand",
+          "Details": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Folder open command SymbolicLinkValue redirected to the user's own Classes hive (UACMe 53 style)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\loader.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\Folder\\shell\\open\\command\\SymbolicLinkValue",
+          "Details": "\\Registry\\User\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\Launcher.SystemSettings",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Folder open command SymbolicLinkValue that points to a machine-wide class path with no user RID, so the Details regex does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\explorer.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\Folder\\shell\\open\\command\\SymbolicLinkValue",
+          "Details": "\\Registry\\Machine\\Software\\Classes\\Folder",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Legitimate default value of the exefile open command, not isolatedCommand under runas",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\exefile\\shell\\open\\command\\(Default)",
+          "Details": "\"%1\" %*",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

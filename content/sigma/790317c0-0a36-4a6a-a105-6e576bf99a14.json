@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "790317c0-0a36-4a6a-a105-6e576bf99a14",
+    "title": "COM Object Hijacking Via Modification Of Default System CLSID Default Value",
+    "level": "high",
+    "status": "experimental",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_persistence_com_hijacking_builtin.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_persistence_com_hijacking_builtin.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1546.015"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó el valor predeterminado de InprocServer32 o LocalServer32 de un CLSID integrado de Windows para que apunte a una DLL o EXE en una ruta inusual o con permisos de escritura del usuario. Esto indica con alta probabilidad un secuestro de objeto COM para persistencia o escalamiento de privilegios.",
+      "what_it_detects": "Eventos registry_set donde TargetObject está bajo una clave \\CLSID\\ de una lista fija de CLSID del sistema, termina en \\InprocServer32\\(Default) o \\LocalServer32\\(Default), y Details contiene una ruta sospechosa como AppData\\Local, Downloads, Users\\Public, Windows\\Temp, spool\\drivers\\color, %temp% o carpetas Pictures/Contacts/Favorites del usuario.",
+      "why_it_matters": "El secuestro de COM (ATT&CK T1546.015) redirige una clase COM legítima hacia código del atacante. Explorer, tareas programadas u otros componentes del sistema cargan el payload sin ser notados, logrando ejecución persistente y a veces mayores privilegios.",
+      "triage_steps": [
+        "Revise TargetObject: anote el CLSID, si está en HKCU/HKU (override por usuario) o HKLM, y si cambió InprocServer32 o LocalServer32.",
+        "Revise Details: obtenga la ruta de la DLL/EXE referenciada. Recopile hash, firma, tamaño y fecha de creación, y consulte su reputación.",
+        "Identifique quién escribió el valor con Image y User. Revise el proceso padre y la línea de comandos, por ejemplo reg.exe, powershell.exe o un binario desconocido en Downloads.",
+        "Pivote en el mismo host +/- 15 minutos: creación del archivo del payload, descargas, ejecución de scripts y otros cambios bajo Software\\Classes.",
+        "Verifique qué procesos cargaron la DLL o iniciaron el EXE desde el cambio, usando eventos de carga de imágenes y creación de procesos.",
+        "Busque en otros endpoints la misma modificación del CLSID o el mismo hash, y revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "La regla considera los falsos positivos improbables; el software legítimo rara vez redirige estos CLSID integrados.",
+        "Un instalador o actualizador por usuario que registra su servidor COM en AppData\\Local; valide firma y proveedor.",
+        "Ejercicios autorizados de red team o pruebas de penetración."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa: payload sin firma o desconocido, proceso escritor sospechoso o ausencia de ticket de cambio.",
+        "Aísle el endpoint y preserve el archivo del payload, una exportación de la clave de registro y, si es posible, la memoria.",
+        "Tras documentarlo, restaure el valor original (o elimine el override en HKCU) y ponga el payload en cuarentena.",
+        "Termine los procesos que cargaron el payload, restablezca las credenciales del usuario y busque el hash y la clave en toda la flota."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque redirigir un CLSID integrado del sistema hacia una ruta escribible por el usuario casi no tiene uso legítimo y ofrece ejecución sigilosa y confiable."
+    },
+    "en": {
+      "summary": "A process set the default value of InprocServer32 or LocalServer32 for a built-in Windows CLSID so that it points to a DLL or EXE in a user-writable or unusual location. This strongly suggests COM object hijacking for persistence or privilege escalation.",
+      "what_it_detects": "Registry_set events where TargetObject is under a \\CLSID\\ key for one of a fixed list of system CLSIDs, ends with \\InprocServer32\\(Default) or \\LocalServer32\\(Default), and Details contains a suspicious path such as AppData\\Local, Downloads, Users\\Public, Windows\\Temp, spool\\drivers\\color, %temp% or user Pictures/Contacts/Favorites folders.",
+      "why_it_matters": "COM hijacking (ATT&CK T1546.015) redirects a legitimate COM class to attacker code. Explorer, scheduled tasks or other system components then load the payload, often silently, giving persistent execution and sometimes higher privileges.",
+      "triage_steps": [
+        "Read TargetObject: note the CLSID, whether it sits under HKCU/HKU (per-user override) or HKLM, and whether InprocServer32 or LocalServer32 was changed.",
+        "Read Details: get the referenced DLL/EXE path. Collect its hash, signature, size and creation time, and check reputation.",
+        "Identify the writer from Image and User. Review its parent process and command line, e.g. reg.exe, powershell.exe or an unknown binary in Downloads.",
+        "Pivot on the same host +/- 15 minutes: file creation of the payload path, downloads, script execution and other registry changes under Software\\Classes.",
+        "Check which processes have loaded the referenced DLL or started the EXE since the change, using image load and process creation events.",
+        "Search other endpoints for the same CLSID key modification or the same payload hash, and review earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Rule lists false positives as unlikely; legitimate software rarely redirects these built-in CLSIDs.",
+        "A per-user application installer or updater that registers its COM server under AppData\\Local, which should be validated by signature and vendor.",
+        "Authorized red-team or penetration-test persistence exercises."
+      ],
+      "response_steps": [
+        "Confirm malice: unsigned or unknown payload, suspicious writer process, or no change ticket.",
+        "Isolate the endpoint and preserve the payload file, registry key export and memory if possible.",
+        "Restore the original default value (or delete the HKCU override) after recording it, then quarantine the payload.",
+        "Kill processes that loaded the payload, reset the affected user's credentials and hunt fleet-wide for the hash and key."
+      ],
+      "severity_rationale": "High fits because altering a built-in system CLSID to point at a user-writable path has almost no legitimate use and gives reliable stealthy code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Per-user override of a built-in CLSID InprocServer32 pointing to a DLL in AppData\\Local\\Temp, written by a binary in Downloads.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Users\\jperez\\Downloads\\factura_2024.exe",
+          "ProcessId": 6412,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Classes\\CLSID\\{1f486a52-3cb1-48fd-8f50-b8dc300d9f9d}\\InprocServer32\\(Default)",
+          "Details": "C:\\Users\\jperez\\AppData\\Local\\Temp\\msupdate.dll"
+        }
+      },
+      {
+        "description": "HKLM CLSID InprocServer32 default value redirected to the spool drivers color folder via reg.exe.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "ProcessId": 3188,
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\CLSID\\{F82B4EF1-93A9-4DDE-8015-F7950A1A6E31}\\InprocServer32\\(Default)",
+          "Details": "C:\\Windows\\System32\\spool\\drivers\\color\\colorcpl.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same built-in CLSID set to its normal System32 DLL by the Windows servicing process; no suspicious location.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\WinSxS\\amd64_microsoft-windows-servicingstack\\TiWorker.exe",
+          "ProcessId": 2204,
+          "TargetObject": "HKLM\\SOFTWARE\\Classes\\CLSID\\{F82B4EF1-93A9-4DDE-8015-F7950A1A6E31}\\InprocServer32\\(Default)",
+          "Details": "%SystemRoot%\\System32\\shell32.dll"
+        }
+      },
+      {
+        "description": "Per-user application registering its own non-listed CLSID with a DLL under AppData\\Local; CLSID is not in the built-in list.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0187.andes.example.com",
+          "User": "ANDES\\mrojas",
+          "Image": "C:\\Users\\mrojas\\AppData\\Local\\ExampleSync\\Update\\ExampleSyncSetup.exe",
+          "ProcessId": 5120,
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1209\\Software\\Classes\\CLSID\\{9C1E3A55-7B2D-4F60-A1B8-2D4E6F708192}\\InprocServer32\\(Default)",
+          "Details": "C:\\Users\\mrojas\\AppData\\Local\\ExampleSync\\24.1.0\\SyncShellExt.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

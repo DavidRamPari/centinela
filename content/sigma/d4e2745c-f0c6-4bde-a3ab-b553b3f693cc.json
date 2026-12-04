@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "d4e2745c-f0c6-4bde-a3ab-b553b3f693cc",
+    "title": "Persistence Via Disk Cleanup Handler - Autorun",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_disk_cleanup_handler_autorun_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_disk_cleanup_handler_autorun_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó un handler del Liberador de espacio en disco (VolumeCaches) para habilitar Autorun o para apuntar CleanupString/PreCleanupString a un intérprete o a una ruta sospechosa. Esto puede ejecutar código cada vez que corre cleanmgr.",
+      "what_it_detects": "Eventos registry_set en los que TargetObject contiene \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\ y además ocurre una de estas dos cosas: el valor Autorun queda en DWORD 1, o CleanupString/PreCleanupString contiene cmd, powershell, rundll32, mshta, cscript, wscript, wsl, \\Users\\Public\\, \\Windows\\TEMP\\ o la carpeta Startup.",
+      "why_it_matters": "Es una técnica de persistencia poco vigilada (ATT&CK TA0003, Persistence). Cleanmgr ejecuta los comandos registrados, y con Autorun lo hace sin interfaz, por ejemplo con /autoclean o desde la tarea programada SilentCleanup.",
+      "triage_steps": [
+        "Revise TargetObject y Details: identifique el handler afectado y el comando o la ruta registrada en CleanupString o PreCleanupString.",
+        "Identifique el Image y el usuario que escribieron el valor. Lo esperable es un instalador firmado, no un script ni un binario ubicado en carpetas de usuario.",
+        "Para alertas de Autorun, consulte en la misma clave los valores CleanupString y PreCleanupString y determine qué se ejecutará.",
+        "Si el comando apunta a un archivo, obtenga su hash, firma, fecha de creación y reputación.",
+        "Pivote en el mismo host +/- 15 minutos: árbol del proceso escritor, creación de archivos, conexiones de red y otros cambios de registro.",
+        "Busque ejecuciones de cleanmgr.exe y procesos hijo inesperados, y revise alertas previas del mismo host y usuario."
+      ],
+      "false_positives": [
+        "Software de limpieza o de mantenimiento legítimo que registra su propio handler con un ejecutable instalado en Program Files.",
+        "Pruebas de equipos red team o de validación de detecciones que estén autorizadas."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o del software si el cambio estaba previsto.",
+        "Si es malicioso, aísle el endpoint y conserve como evidencia la clave de registro y los archivos referenciados.",
+        "Elimine el handler malicioso o restaure sus valores originales tras exportar la clave, y ponga en cuarentena el payload.",
+        "Busque la misma clave en otros equipos, restablezca las credenciales del usuario implicado y monitoree la ejecución de cleanmgr."
+      ],
+      "severity_rationale": "Medium es adecuado porque se trata de una ubicación de persistencia poco común y de alta señal, aunque hay instaladores legítimos que registran handlers y conviene validar el contexto."
+    },
+    "en": {
+      "summary": "A Disk Cleanup handler (VolumeCaches) was modified to enable Autorun or to point CleanupString/PreCleanupString at an interpreter or a suspicious path. This can run code whenever cleanmgr runs.",
+      "what_it_detects": "registry_set events where TargetObject contains \\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\ and either the Autorun value is set to DWORD 1, or CleanupString/PreCleanupString contains cmd, powershell, rundll32, mshta, cscript, wscript, wsl, \\Users\\Public\\, \\Windows\\TEMP\\ or the Startup folder.",
+      "why_it_matters": "This is a little-watched persistence method (ATT&CK TA0003, Persistence). Cleanmgr runs the registered commands. With Autorun set, it runs them without a GUI, for example under /autoclean or from the SilentCleanup scheduled task.",
+      "triage_steps": [
+        "Review TargetObject and Details to find the affected handler and the command or path registered in CleanupString or PreCleanupString.",
+        "Identify the Image and the user that wrote the value. A signed installer is expected, not a script or a binary in a user folder.",
+        "For Autorun alerts, read CleanupString and PreCleanupString under the same key to see what will run.",
+        "If the command references a file, collect its hash, signature, creation time and reputation.",
+        "Pivot on the same host within +/- 15 minutes: the writer's process tree, file creations, network connections and other registry changes.",
+        "Look for cleanmgr.exe runs and unexpected child processes, and check earlier alerts for the same host and user."
+      ],
+      "false_positives": [
+        "Legitimate cleanup or maintenance software that registers its own handler with an executable installed under Program Files.",
+        "Authorized red team exercises or detection validation tests."
+      ],
+      "response_steps": [
+        "Confirm with the system or software owner whether the change was expected.",
+        "If it is malicious, isolate the endpoint and preserve the registry key and the referenced files as evidence.",
+        "Export the key, then remove the malicious handler or restore its original values, and quarantine the payload.",
+        "Hunt for the same key on other hosts, reset the involved user's credentials and monitor cleanmgr execution."
+      ],
+      "severity_rationale": "Medium fits because this is an uncommon, high-signal persistence location, but legitimate installers can register handlers, so the context needs checking."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PreCleanupString of a custom handler set to a PowerShell command running a script from C:\\Users\\Public",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\UpdateCache\\PreCleanupString",
+          "Details": "powershell.exe -w hidden -f C:\\Users\\Public\\upd.ps1"
+        }
+      },
+      {
+        "description": "Autorun enabled on a handler",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\UpdateCache\\Autorun",
+          "Details": "DWORD (0x00000001)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Autorun disabled (DWORD 0) on a handler",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\UpdateCache\\Autorun",
+          "Details": "DWORD (0x00000000)"
+        }
+      },
+      {
+        "description": "Vendor handler whose CleanupString points to a benign Program Files executable",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Program Files\\ExampleVendor\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\ExampleVendor Cache\\CleanupString",
+          "Details": "\"C:\\Program Files\\ExampleVendor\\cachetool.exe\" /purge"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

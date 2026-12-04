@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "e61e8a88-59a9-451c-874e-70fcc9740d67",
+    "title": "New DNS ServerLevelPluginDll Installed",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_dns_server_level_plugin_dll.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_dns_server_level_plugin_dll.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se configuró el valor de registro ServerLevelPluginDll en los parámetros del servicio DNS. La próxima vez que se reinicie el servicio, el servidor DNS cargará la DLL indicada.",
+      "what_it_detects": "Eventos de escritura en el registro (por ejemplo, Sysmon Event ID 13) donde TargetObject termina en \\services\\DNS\\Parameters\\ServerLevelPluginDll. Suelen generarse con 'dnscmd /config /serverlevelplugindll' o con una edición directa del registro.",
+      "why_it_matters": "En un controlador de dominio, el servicio DNS se ejecuta como SYSTEM. Un miembro de DnsAdmins puede registrar cualquier DLL, incluso en una ruta UNC, y ejecutar código como SYSTEM en el DC después de un reinicio. Es un secuestro de DLL para persistencia y escalamiento de privilegios (T1574.001) mediante modificación del registro (T1112).",
+      "triage_steps": [
+        "Revise el valor en Details, que contiene la ruta de la DLL. Marque como sospechosas las rutas UNC, las carpetas en las que pueden escribir los usuarios y las DLL sin firma o desconocidas.",
+        "Identifique el Image y el User que escribieron el valor. Verifique si fue dnscmd.exe, reg.exe, powershell.exe o un proceso de registro remoto (svchost/RemoteRegistry).",
+        "Compruebe si ese usuario pertenece a DnsAdmins y si existe un ticket de cambio aprobado.",
+        "En el mismo host, busque dentro de +/- 15 minutos líneas de comando de dnscmd, sc stop/start del servicio DNS e inicios de sesión de la cuenta de origen.",
+        "Verifique si el servicio DNS se reinició y cargó la DLL: revise las cargas de imagen de Sysmon en dns.exe y los eventos 150 y 770 del registro DNS Server.",
+        "Si obtiene la DLL, calcule su hash y revise la firma, las exportaciones (DnsPluginInitialize/Query/Cleanup) y su reputación."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Puede tratarse de un plugin DNS legítimo y poco común instalado por un administrador con un cambio aprobado y documentado.",
+        "Pruebas de seguridad o ejercicios de red team autorizados previamente."
+      ],
+      "response_steps": [
+        "Confirme con los responsables de DNS y AD si el cambio fue intencional. Si no lo fue, trate el caso como un compromiso del controlador de dominio.",
+        "Preserve como evidencia la DLL y el valor de registro. Después, elimine ServerLevelPluginDll y reinicie el servicio DNS de forma controlada.",
+        "Deshabilite la cuenta involucrada o restablezca sus credenciales, revise la membresía de DnsAdmins y retire a los miembros innecesarios.",
+        "Busque otros cambios hechos por la misma cuenta en todos los DC, así como persistencia o robo de credenciales posteriores al cambio."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este valor permite ejecutar código como SYSTEM en servidores DNS, que con frecuencia son controladores de dominio, y su uso legítimo es muy poco común."
+    },
+    "en": {
+      "summary": "A registry value named ServerLevelPluginDll was set under the DNS service parameters. On the next DNS service restart, the DNS server will load the DLL it points to.",
+      "what_it_detects": "Registry set events (for example Sysmon Event ID 13) where TargetObject ends with \\services\\DNS\\Parameters\\ServerLevelPluginDll, typically written by 'dnscmd /config /serverlevelplugindll' or direct registry edits.",
+      "why_it_matters": "The DNS service on a domain controller runs as SYSTEM. A member of DnsAdmins can register an arbitrary DLL, even on a UNC path, and gain SYSTEM code execution on the DC after a restart. This is DLL hijacking for persistence and privilege escalation (T1574.001) through registry modification (T1112).",
+      "triage_steps": [
+        "Read the value in Details: the DLL path. Flag UNC paths, user-writable folders, and DLLs that are unsigned or unknown.",
+        "Identify the Image and User that wrote the value. Check whether it was dnscmd.exe, reg.exe, powershell.exe or a remote registry process (svchost/RemoteRegistry).",
+        "Check whether that user belongs to DnsAdmins and whether the change has an approved change ticket.",
+        "On the same host, look within +/- 15 minutes for dnscmd command lines, sc stop/start of DNS, and logons from the source account.",
+        "Check whether the DNS service restarted and loaded the DLL: Sysmon image loads in dns.exe, and DNS Server event logs 150 and 770.",
+        "If you have the DLL, get its hash and check its signature, exports (DnsPluginInitialize/Query/Cleanup) and reputation."
+      ],
+      "false_positives": [
+        "The rule lists none as known. A rare legitimate DNS plugin installed by an administrator, with documented change approval.",
+        "Security testing or red team exercises that were authorized in advance."
+      ],
+      "response_steps": [
+        "Confirm with the DNS and AD owners whether the change was intended. If not, treat it as a domain controller compromise.",
+        "Collect the DLL and the registry value as evidence, then delete ServerLevelPluginDll and restart DNS in a controlled way.",
+        "Disable or reset the account involved, review DnsAdmins membership, and remove unneeded members.",
+        "Hunt for other changes by the same account on every DC, and look for persistence or credential theft that came after the change."
+      ],
+      "severity_rationale": "High fits because this value leads to SYSTEM code execution on DNS servers, which are often domain controllers, and legitimate use is very rare."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "dnscmd writes ServerLevelPluginDll pointing to a DLL on a UNC path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\dnscmd.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\services\\DNS\\Parameters\\ServerLevelPluginDll",
+          "Details": "\\\\198.51.100.23\\share\\plugin.dll",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "reg.exe sets the value to a local DLL in a temp folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-02.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SYSTEM\\ControlSet001\\Services\\DNS\\Parameters\\ServerLevelPluginDll",
+          "Details": "C:\\Windows\\Temp\\dnsplug.dll",
+          "User": "ANDES\\mrodriguez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate DNS parameter change (Forwarders), not the plugin DLL value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DC-01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\dns.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\services\\DNS\\Parameters\\Forwarders",
+          "Details": "192.0.2.53",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "A similarly named value under a different service key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\services\\Dnscache\\Parameters\\ServerLevelPluginDllPath",
+          "Details": "C:\\Program Files\\Example\\x.dll",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

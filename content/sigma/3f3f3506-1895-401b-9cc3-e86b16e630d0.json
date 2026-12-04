@@ -1,0 +1,137 @@
+{
+  "rule": {
+    "id": "3f3f3506-1895-401b-9cc3-e86b16e630d0",
+    "title": "Potential Direct Syscall of NtOpenProcess",
+    "level": "medium",
+    "status": "test",
+    "author": "Christian Burkard (Nextron Systems), Tim Shelton (FP)",
+    "path": "windows/process_access/proc_access_win_susp_direct_ntopenprocess_call.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_susp_direct_ntopenprocess_call.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1106"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso abrió un handle a otro proceso y la pila en CallTrace comienza con UNKNOWN en lugar de ntdll.dll. Esto puede indicar una llamada directa (direct syscall) a NtOpenProcess desde memoria sin respaldo o inyectada.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) en los que CallTrace empieza con 'UNKNOWN', es decir, el primer frame está en memoria que no corresponde a un módulo cargado. Se excluyen los pares en que ambas imágenes están en Program Files, System32, SysWOW64 o WinSxS, los eventos de auditoría del kernel y aplicaciones benignas conocidas.",
+      "why_it_matters": "Los atacantes invocan APIs nativas directamente (ATT&CK T1106, Native API), a menudo con direct syscalls desde shellcode o BOFs de Cobalt Strike, para evadir los hooks de EDR en modo usuario. Lo hacen antes de volcar credenciales o inyectar procesos.",
+      "triage_steps": [
+        "Revise SourceImage, TargetImage y GrantedAccess. Dé prioridad alta si el objetivo es lsass.exe o si hay permisos como 0x1FFFFF, 0x1410 o 0x1010.",
+        "Verifique la ruta, la firma y el hash de SourceImage. Los binarios en AppData, Temp, Public o Downloads son sospechosos.",
+        "Analice el CallTrace completo. Si UNKNOWN es el único frame o no hay un frame de ntdll.dll antes, sugiere shellcode o carga reflectiva.",
+        "Pivote al proceso origen: proceso padre, CommandLine, usuario y sesión de logon en los eventos de creación de procesos.",
+        "En el mismo host, +/- 15 minutos, busque conexiones de red, escritura de archivos como dumps, hilos remotos (Sysmon 8) y servicios nuevos.",
+        "Busque alertas previas del mismo host, usuario y hash de SourceImage, y el mismo hash en otros endpoints."
+      ],
+      "false_positives": [
+        "Software legítimo con motores JIT o runtimes Electron/Chromium en perfiles de usuario que aún no están filtrados.",
+        "Productos de seguridad, anti-cheat o DRM que usan syscalls directas de forma intencional.",
+        "Instaladores y actualizadores que se ejecutan desde carpetas temporales."
+      ],
+      "response_steps": [
+        "Confirme si el binario origen es legítimo revisando su firma y la reputación del hash, y consultando al responsable del activo.",
+        "Si es malicioso, aísle el endpoint y capture la memoria del proceso origen antes de terminarlo.",
+        "Si el objetivo fue lsass.exe, asuma que las credenciales están comprometidas y restablezca las cuentas afectadas.",
+        "Elimine la persistencia y los payloads, y restaure el host a un estado confiable.",
+        "Si se confirma un falso positivo, agregue un filtro acotado que combine SourceImage y TargetImage."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque un CallTrace UNKNOWN es una señal fuerte de evasión, pero aplicaciones benignas en espacio de usuario también pueden generarlo."
+    },
+    "en": {
+      "summary": "A process opened a handle to another process, and the stack in CallTrace begins with UNKNOWN instead of ntdll.dll. This can mean NtOpenProcess was called through a direct syscall from unbacked or injected memory.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where CallTrace starts with 'UNKNOWN', meaning the first frame is in memory not backed by a loaded module. Pairs where both images are under Program Files, System32, SysWOW64 or WinSxS are excluded, as are kernel audit events and known benign apps.",
+      "why_it_matters": "Attackers call native APIs directly (ATT&CK T1106, Native API), often through direct syscalls in shellcode or Cobalt Strike BOFs, to skip user-mode EDR hooks. They do this before credential dumping or process injection.",
+      "triage_steps": [
+        "Review SourceImage, TargetImage and GrantedAccess. Treat an lsass.exe target or rights such as 0x1FFFFF, 0x1410 or 0x1010 as high priority.",
+        "Check the SourceImage path, signature and hash. Binaries in AppData, Temp, Public or Downloads are suspicious.",
+        "Read the full CallTrace. If UNKNOWN is the only frame, or no ntdll.dll frame comes before it, that points to shellcode or reflectively loaded code.",
+        "Pivot to the source process: parent, CommandLine, user and logon session from process creation events.",
+        "On the same host within +/- 15 minutes, look for network connections, file writes such as dump files, remote threads (Sysmon 8) and new services.",
+        "Search for earlier alerts for the same host, user and SourceImage hash, and for the same hash on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate software with JIT engines or Electron/Chromium runtimes in user profiles that are not yet filtered.",
+        "Security, anti-cheat or DRM products that make direct syscalls on purpose.",
+        "Installers and updaters running from temporary folders."
+      ],
+      "response_steps": [
+        "Confirm whether the source binary is legitimate by checking its signature, hash reputation and with the asset owner.",
+        "If it is malicious, isolate the endpoint and take a memory capture of the source process before you terminate it.",
+        "If the target was lsass.exe, assume credentials are compromised and reset the affected accounts.",
+        "Remove persistence and payloads, then restore the host from a known-good state.",
+        "For a confirmed false positive, add a narrow filter on SourceImage and TargetImage together."
+      ],
+      "severity_rationale": "Medium fits because UNKNOWN call traces are a strong evasion signal, but benign user-space applications can also produce them."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in AppData\\Local\\Temp opens lsass.exe and the call trace starts in unbacked memory",
+        "event": {
+          "EventID": 10,
+          "Provider_Name": "Microsoft-Windows-Sysmon",
+          "Computer": "WS-0142",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svcupd.exe",
+          "SourceProcessId": 6120,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "TargetProcessId": 712,
+          "GrantedAccess": "0x1410",
+          "CallTrace": "UNKNOWN(00000000005A1F24)",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Binary in C:\\Users\\Public opens explorer.exe with full access from a direct syscall stub",
+        "event": {
+          "EventID": 10,
+          "Provider_Name": "Microsoft-Windows-Sysmon",
+          "Computer": "WS-0207",
+          "SourceImage": "C:\\Users\\Public\\Libraries\\helper.exe",
+          "SourceProcessId": 4432,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "TargetProcessId": 3388,
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "UNKNOWN(000001D3A4B0C1F0)|UNKNOWN(000001D3A4B0A010)",
+          "SourceUser": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "UNKNOWN call trace, but both source and target are under Program Files and System32, so filter_main_generic excludes it",
+        "event": {
+          "EventID": 10,
+          "Provider_Name": "Microsoft-Windows-Sysmon",
+          "Computer": "WS-0142",
+          "SourceImage": "C:\\Program Files\\Contoso\\Agent\\agent.exe",
+          "TargetImage": "C:\\Windows\\System32\\svchost.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "UNKNOWN(00007FF8A1B2C3D4)"
+        }
+      },
+      {
+        "description": "Normal handle open through ntdll.dll and kernelbase, so the selection does not match",
+        "event": {
+          "EventID": 10,
+          "Provider_Name": "Microsoft-Windows-Sysmon",
+          "Computer": "WS-0142",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svcupd.exe",
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Users\\jperez\\AppData\\Local\\Temp\\svcupd.exe+1a2b"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

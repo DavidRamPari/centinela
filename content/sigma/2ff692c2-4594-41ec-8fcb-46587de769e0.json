@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "2ff692c2-4594-41ec-8fcb-46587de769e0",
+    "title": "CrashControl CrashDump Disabled",
+    "level": "medium",
+    "status": "test",
+    "author": "Tobias Michalski (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_crashdump_disabled.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_crashdump_disabled.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1564"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso estableció en DWORD 0 un valor bajo HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl, lo que suele deshabilitar los volcados de memoria por fallo de Windows. Según la referencia de la regla, HermeticWiper hizo esto antes de destruir datos.",
+      "what_it_detects": "Eventos de modificación de registro (por ejemplo, Sysmon Event ID 13) en los que TargetObject contiene SYSTEM\\CurrentControlSet\\Control\\CrashControl y Details es exactamente 'DWORD (0x00000000)'. La regla coincide con cualquier valor de esa clave puesto en 0, como CrashDumpEnabled, AutoReboot o LogEvent.",
+      "why_it_matters": "Deshabilitar los crash dumps evita que se escriba un volcado de memoria cuando el sistema falla, así que se pierde evidencia del malware. Corresponde a Modify Registry (T1112) y Hide Artifacts (T1564). Se ha usado en wipers justo antes de la actividad destructiva.",
+      "triage_steps": [
+        "Revise el nombre del valor al final de TargetObject. CrashDumpEnabled=0 es lo más relevante. AutoReboot=0 o LogEvent=0 suelen ser cambios de configuración.",
+        "Identifique Image, el proceso que escribió el valor, y su usuario. Verifique si es reg.exe, powershell.exe, un agente de GPO/MDM o un binario desconocido en una ruta temporal o con permisos de escritura del usuario.",
+        "Revise el proceso padre y la CommandLine completa. Obtenga el hash y el firmante de Image y consulte su reputación.",
+        "En el mismo host, dentro de +/- 15 minutos, busque creación de servicios, carga de drivers, modificaciones masivas de archivos, borrado de shadow copies u otras alteraciones del registro.",
+        "Busque el mismo cambio en otros hosts casi al mismo tiempo. Las campañas de wipers suelen propagarse por GPO, tareas programadas o ejecución remota.",
+        "Consulte la gestión de cambios y las alertas previas del host y del usuario para ver si un hardening o una tarea de imagen legítima explica el cambio."
+      ],
+      "false_positives": [
+        "Administradores o baselines de hardening que deshabilitan los crash dumps a propósito, por ejemplo para ahorrar disco o evitar dejar memoria sensible en disco.",
+        "Scripts de imagen base, VDI o despliegue que configuran valores de CrashControl durante la construcción.",
+        "Políticas de GPO o MDM que ponen AutoReboot o LogEvent en 0, que esta regla también detecta."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema o con los registros de cambios si el cambio estaba autorizado.",
+        "Si no estaba autorizado o Image es sospechoso, aísle el host y adquiera evidencia de memoria y disco antes de cualquier reinicio.",
+        "Busque actividad de wiper o destructiva y bloquee el hash del binario en toda la flota.",
+        "Restaure los valores previstos de CrashControl, como CrashDumpEnabled=7, y elimine la persistencia que encuentre.",
+        "Si el responsable es una herramienta legítima, documéntela y cree una exclusión acotada por Image y grupo de hosts."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque una configuración legítima también activa la regla, pero en contexto el cambio puede preceder a un ataque destructivo y merece una revisión pronta."
+    },
+    "en": {
+      "summary": "A process set a value under HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl to DWORD 0, which usually disables Windows crash dumps. HermeticWiper did this before destroying data, according to the rule's reference.",
+      "what_it_detects": "Registry set events (for example Sysmon Event ID 13) where TargetObject contains SYSTEM\\CurrentControlSet\\Control\\CrashControl and Details is exactly 'DWORD (0x00000000)'. The rule matches any value under that key set to 0, including CrashDumpEnabled, AutoReboot and LogEvent.",
+      "why_it_matters": "Disabling crash dumps stops a memory dump from being written when the system crashes, so evidence of malware is lost. This maps to Modify Registry (T1112) and Hide Artifacts (T1564). Wipers have used it right before destructive activity.",
+      "triage_steps": [
+        "Check the value name at the end of TargetObject. CrashDumpEnabled=0 is the main concern. AutoReboot=0 or LogEvent=0 are usually configuration changes.",
+        "Identify Image, the process that wrote the value, and its user. Check whether it is reg.exe, powershell.exe, a GPO/MDM agent or an unknown binary in a user-writable or temp path.",
+        "Review the parent process and full CommandLine. Get the hash and signer of Image and check its reputation.",
+        "On the same host within +/- 15 minutes, look for service creation, driver loads, mass file changes, shadow copy deletion or other registry tampering.",
+        "Search for the same change on other hosts at about the same time. Wiper campaigns often spread through GPO, scheduled tasks or remote execution.",
+        "Check change management and earlier alerts for this host and user to see whether a legitimate hardening or imaging task explains the change."
+      ],
+      "false_positives": [
+        "Administrators or hardening baselines that disable crash dumps on purpose, for example to save disk space or keep sensitive memory off disk.",
+        "Golden image, VDI or deployment scripts that set CrashControl values during build.",
+        "GPO or MDM policies that set AutoReboot or LogEvent to 0, which this rule also matches."
+      ],
+      "response_steps": [
+        "Confirm with the system owner or change records whether the change was authorized.",
+        "If it was not authorized or Image is suspicious, isolate the host and acquire memory and disk evidence before any reboot.",
+        "Look for wiper or destructive activity and block the binary hash across the fleet.",
+        "Restore the intended CrashControl values, such as CrashDumpEnabled=7, and remove any persistence that was found.",
+        "If a legitimate tool is responsible, document it and add a narrow exclusion by Image and host group."
+      ],
+      "severity_rationale": "Medium fits because legitimate configuration also triggers the rule, but in context the change can come right before a destructive attack and deserves prompt review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unknown binary in a temp folder disables CrashDumpEnabled (wiper-like behavior)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\CrashControl\\CrashDumpEnabled",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\jperez",
+          "ProcessId": 4120
+        }
+      },
+      {
+        "description": "reg.exe sets CrashControl AutoReboot to 0",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl\\AutoReboot",
+          "Details": "DWORD (0x00000000)",
+          "User": "ANDES\\adm.rgomez",
+          "ProcessId": 2284
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "CrashDumpEnabled set to 7 (automatic memory dump), not 0",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\SystemPropertiesAdvanced.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\CrashControl\\CrashDumpEnabled",
+          "Details": "DWORD (0x00000007)",
+          "User": "ANDES\\adm.rgomez",
+          "ProcessId": 5012
+        }
+      },
+      {
+        "description": "DWORD 0 written to a different key outside CrashControl",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\ClearPageFileAtShutdown",
+          "Details": "DWORD (0x00000000)",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 1180
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

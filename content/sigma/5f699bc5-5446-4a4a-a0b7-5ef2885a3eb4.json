@@ -1,0 +1,144 @@
+{
+  "rule": {
+    "id": "5f699bc5-5446-4a4a-a0b7-5ef2885a3eb4",
+    "title": "RDP Over Reverse SSH Tunnel",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden",
+    "path": "windows/network_connection/net_connection_win_rdp_reverse_tunnel.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/network_connection/net_connection_win_rdp_reverse_tunnel.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.001",
+      "T1572"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "svchost.exe, que aloja Servicios de Escritorio remoto, intercambió tráfico desde el puerto local 3389 con una dirección de loopback. Los clientes RDP no suelen conectarse por loopback, así que esto suele indicar que un túnel, como un túnel SSH inverso, reenvía RDP a este host.",
+      "what_it_detects": "Un evento de conexión de red de Windows donde Image termina en \\svchost.exe, Initiated es true, SourcePort es 3389 y DestinationIp está en 127.0.0.0/8 o ::1. Este patrón aparece cuando un proceso local de tunneling reenvía una sesión RDP externa al servicio RDP local.",
+      "why_it_matters": "Los atacantes usan tunneling de protocolos (T1572), por ejemplo ssh -R, plink o herramientas similares, para llegar a RDP (T1021.001) desde fuera por canales de salida permitidos. Así evaden las reglas de firewall y el monitoreo de red y obtienen acceso interactivo para el movimiento lateral.",
+      "triage_steps": [
+        "Registre el host, la hora, DestinationIp y DestinationPort. El puerto de destino es el puerto efímero del proceso local que mantiene el túnel.",
+        "Identifique el proceso dueño de ese puerto de loopback en los eventos de red de Sysmon o en la salida de netstat: Image, CommandLine, ParentImage, usuario y hash.",
+        "En +/- 15 minutos, busque creaciones de procesos en el host de ssh.exe, plink.exe, putty.exe, chisel, ngrok o binarios renombrados con argumentos de reenvío -R o -L.",
+        "Busque conexiones salientes de ese proceso hacia IP externas, a menudo por los puertos 22, 443 u 80. Anote la IP y el dominio remotos.",
+        "Revise los eventos 4624 de Security con tipo de logon 10 y los eventos 21/25 de TerminalServices-LocalSessionManager con origen 127.0.0.1 o ::1 para identificar la cuenta que inició sesión.",
+        "Revise alertas e inicios de sesión previos del mismo usuario, host e IP remota. Verifique si la herramienta de túnel se descargó hace poco o se configuró con persistencia."
+      ],
+      "false_positives": [
+        "La regla indica falsos positivos desconocidos. Una causa posible es un administrador que usa un túnel SSH aprobado para llegar a RDP en un jump host.",
+        "Productos de soporte o acceso remoto que tunelizan RDP a través de un agente local en loopback.",
+        "Un administrador que prueba RDP localmente con un cliente apuntado a una dirección 127.x."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el túnel y la sesión RDP estaban autorizados.",
+        "Si no estaban autorizados, aísle el host y, después de recolectar la evidencia volátil, termine el proceso de túnel y la sesión RDP.",
+        "Bloquee el endpoint externo del túnel en el perímetro y busque conexiones hacia él en el resto del entorno.",
+        "Deshabilite o restablezca las credenciales de la cuenta que inició sesión. Luego elimine los binarios de túnel y cualquier persistencia, como servicios, tareas o claves Run.",
+        "Determine el alcance de cualquier movimiento lateral desde el host y luego restablezca la exposición normal de RDP y el monitoreo."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un RDP con origen en loopback rara vez tiene una causa legítima e indica con fuerza acceso interactivo tunelizado que evade los controles de red."
+    },
+    "en": {
+      "summary": "svchost.exe hosting Remote Desktop Services exchanged traffic from local port 3389 with a loopback address. RDP clients do not normally connect over loopback, so this usually means a tunnel such as a reverse SSH tunnel is forwarding RDP to this host.",
+      "what_it_detects": "A Windows network connection event where Image ends with \\svchost.exe, Initiated is true, SourcePort is 3389 and DestinationIp is in 127.0.0.0/8 or ::1. This pattern appears when a local tunneling process forwards an external RDP session to the local RDP service.",
+      "why_it_matters": "Attackers use protocol tunneling (T1572), for example ssh -R, plink or similar tools, to reach RDP (T1021.001) from outside through egress-allowed channels. This bypasses firewall rules and network monitoring and gives interactive access for lateral movement.",
+      "triage_steps": [
+        "Note the host, timestamp, DestinationIp and DestinationPort. The destination port is the ephemeral port of the local process that holds the tunnel.",
+        "Find the process that owns that loopback port in Sysmon network events or netstat output, and identify its Image, CommandLine, ParentImage, user and hash.",
+        "Within +/- 15 minutes, search process creation on the host for ssh.exe, plink.exe, putty.exe, chisel, ngrok or renamed binaries with -R or -L forwarding arguments.",
+        "Look for outbound connections from that process to external IPs, often on ports 22, 443 or 80. Record the remote IP and domain.",
+        "Review Security 4624 logon type 10 and TerminalServices-LocalSessionManager 21/25 events with source address 127.0.0.1 or ::1 to identify the account that logged on.",
+        "Check earlier alerts and logons for the same user, host and remote IP. Check whether the tunnel tool was newly dropped or set up for persistence."
+      ],
+      "false_positives": [
+        "The rule lists unknown false positives. One possible cause is an administrator using an approved SSH tunnel to reach RDP on a jump host.",
+        "Remote support or access products that tunnel RDP through a local agent on loopback.",
+        "An administrator testing RDP locally with a client pointed at a 127.x address."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the tunnel and the RDP session were authorized.",
+        "If they were not authorized, isolate the host, then terminate the tunneling process and the RDP session after collecting volatile evidence.",
+        "Block the external tunnel endpoint at the perimeter and search the rest of the environment for connections to it.",
+        "Disable or reset the credentials of the account that logged on. Then remove the tunnel binaries and any persistence such as services, tasks or Run keys.",
+        "Scope any lateral movement from the host, then restore normal RDP exposure and monitoring."
+      ],
+      "severity_rationale": "High fits because loopback-sourced RDP rarely has a legitimate cause and strongly suggests tunneled interactive access that bypasses network controls."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An RDP service svchost sends traffic from port 3389 to a local plink reverse tunnel on 127.0.0.1.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "127.0.0.1",
+          "SourcePort": 3389,
+          "DestinationIp": "127.0.0.1",
+          "DestinationPort": 50122
+        }
+      },
+      {
+        "description": "The same pattern over IPv6 loopback ::1.",
+        "event": {
+          "EventID": 3,
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "::1",
+          "SourcePort": 3389,
+          "DestinationIp": "::1",
+          "DestinationPort": 49871
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A normal RDP session: svchost on port 3389 talks to a remote client on the LAN, not to a loopback address.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "192.0.2.15",
+          "SourcePort": 3389,
+          "DestinationIp": "192.0.2.40",
+          "DestinationPort": 51544
+        }
+      },
+      {
+        "description": "svchost makes a loopback connection, but not from source port 3389.",
+        "event": {
+          "EventID": 3,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "Protocol": "tcp",
+          "Initiated": "true",
+          "SourceIp": "127.0.0.1",
+          "SourcePort": 49702,
+          "DestinationIp": "127.0.0.1",
+          "DestinationPort": 5357
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

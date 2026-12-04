@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "02d1d718-dd13-41af-989d-ea85c7fab93f",
+    "title": "Rare Remote Thread Creation By Uncommon Source Image",
+    "level": "high",
+    "status": "test",
+    "author": "Perez Diego (@darkquassar), oscd.community",
+    "path": "windows/create_remote_thread/create_remote_thread_win_susp_relevant_source_image.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_susp_relevant_source_image.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que pocas veces crea hilos remotos (un intérprete de scripts, LOLBin, aplicación de Office, worker web o utilidad del sistema) creó un hilo dentro de otro proceso. Es un indicio habitual de inyección de procesos.",
+      "what_it_detects": "Evento 8 de Sysmon (CreateRemoteThread) en el que SourceImage termina en uno de unos 40 binarios poco comunes, como mshta.exe, msbuild.exe, wscript.exe, regsvr32.exe, w3wp.exe, winword.exe o monitoringhost.exe. Se excluyen pares legítimos conocidos, por ejemplo userinit.exe hacia explorer.exe y Office hacia System.",
+      "why_it_matters": "Inyectar código en otro proceso (ATT&CK T1055) permite al atacante ocultarse dentro de procesos confiables, evadir defensas y a veces obtener los privilegios del proceso destino. Los hosts que cargan .NET, como msbuild.exe o monitoringhost.exe, se usan con frecuencia en herramientas que operan en memoria.",
+      "triage_steps": [
+        "Revise SourceImage, TargetImage, StartAddress, StartModule y StartFunction. Si StartModule está vacío o la dirección no corresponde a un módulo cargado, apunta a shellcode inyectado.",
+        "Verifique que SourceImage esté en su ruta esperada y firmado. Una copia en una carpeta de usuario o temporal es muy sospechosa.",
+        "Obtenga el CommandLine y el ParentImage del proceso origen en los eventos de creación de procesos (Sysmon 1/4688). Busque un padre de Office o del navegador, o argumentos de script codificados o remotos.",
+        "Revise qué hizo después el proceso destino en el mismo host en +/- 15 minutos: conexiones de red, procesos hijos, acceso a LSASS, escritura de archivos.",
+        "Pivotee por SourceUser y TargetUser para ver si el destino se ejecuta con más privilegios que el origen.",
+        "Busque alertas previas del mismo host o usuario, y el mismo par SourceImage-TargetImage en otros equipos."
+      ],
+      "false_positives": [
+        "Software legítimo que inyecta en sus propios procesos auxiliares, como complementos de Office, herramientas de accesibilidad o agentes de monitoreo de TI. Construya una línea base antes de alertar.",
+        "Equipos de desarrollo o de compilación donde msbuild.exe o python.exe usan depuración o instrumentación que crea hilos en otros procesos.",
+        "Productos de seguridad o EDR que instalan hooks en procesos mediante alguno de los binarios listados."
+      ],
+      "response_steps": [
+        "Antes de actuar, confirme que la actividad es maliciosa revisando la línea de comandos del origen, su firma y el comportamiento del destino.",
+        "Si se confirma, aísle el endpoint con el EDR y capture la memoria de los procesos origen y destino.",
+        "Finalice los procesos inyectados y luego elimine la persistencia y los payloads encontrados. Bloquee sus hashes.",
+        "Restablezca las credenciales del usuario afectado si el destino tenía acceso a credenciales; después reinstale o restaure el equipo y manténgalo en monitoreo."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque estos binarios rara vez crean hilos remotos de forma legítima y la inyección suele indicar que ya hay código ejecutándose en el equipo, aunque igual se necesita una línea base."
+    },
+    "en": {
+      "summary": "A process that rarely creates remote threads (a script host, LOLBin, Office app, web worker or system utility) started a thread inside another process. This is a common sign of process injection.",
+      "what_it_detects": "Sysmon Event ID 8 (CreateRemoteThread) where SourceImage ends with one of about 40 uncommon binaries, such as mshta.exe, msbuild.exe, wscript.exe, regsvr32.exe, w3wp.exe, winword.exe or monitoringhost.exe. Known benign pairs are excluded, for example userinit.exe to explorer.exe and Office to System.",
+      "why_it_matters": "Injecting code into another process (ATT&CK T1055) lets an attacker hide inside trusted processes, evade defenses and sometimes gain the target's privileges. Hosts that load .NET, such as msbuild.exe or monitoringhost.exe, are often used by in-memory tooling.",
+      "triage_steps": [
+        "Read SourceImage, TargetImage, StartAddress, StartModule and StartFunction. An empty StartModule or an address outside any loaded module points to injected shellcode.",
+        "Check that SourceImage is in its expected path and signed. A copy in a user or temp folder is highly suspicious.",
+        "Get the source process's CommandLine and ParentImage from process creation events (Sysmon 1/4688). Look for an Office or browser parent, or encoded or remote script arguments.",
+        "Check what the target process did next on the same host within +/- 15 minutes: network connections, child processes, LSASS access, file writes.",
+        "Pivot on SourceUser and TargetUser to see whether the target runs with higher privileges than the source.",
+        "Look for earlier alerts on the same host or user, and for the same SourceImage-to-TargetImage pair on other hosts."
+      ],
+      "false_positives": [
+        "Legitimate software that injects into its own helpers, such as Office add-ins, accessibility tools or IT monitoring agents. Build a baseline before alerting.",
+        "Developer or build systems where msbuild.exe or python.exe use debugging or instrumentation that creates threads in other processes.",
+        "Security or EDR products that hook processes through one of the listed binaries."
+      ],
+      "response_steps": [
+        "Confirm the activity is malicious by checking the source's command line, its signature and the target's behavior before acting.",
+        "If confirmed, isolate the endpoint with the EDR and capture memory of the source and target processes.",
+        "Terminate the injected processes, then remove the persistence and payloads you found. Block their hashes.",
+        "Reset the affected user's credentials if the target had access to credentials, then reimage or restore the host and keep monitoring it."
+      ],
+      "severity_rationale": "High fits because these binaries rarely create remote threads legitimately, and injection usually means code is already running on the host, though a baseline is still needed."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "mshta.exe creates a remote thread in explorer.exe; the start address is not in any loaded module",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\mshta.exe",
+          "SourceProcessId": 4312,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "TargetProcessId": 2216,
+          "StartAddress": "0x0000000004A10000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\jperez",
+          "TargetUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "msbuild.exe from the .NET Framework folder creates a remote thread in notepad.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0233.andes.example.com",
+          "SourceImage": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\MSBuild.exe",
+          "SourceProcessId": 6020,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "TargetProcessId": 7144,
+          "StartAddress": "0x000001F2C3B00000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\mrodriguez",
+          "TargetUser": "ANDES\\mrodriguez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "userinit.exe creates a thread in explorer.exe at logon; excluded by filter_main_userinit",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\userinit.exe",
+          "SourceProcessId": 1880,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "TargetProcessId": 2216,
+          "StartAddress": "0x00007FFB1A2C1230",
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "CtrlRoutine",
+          "SourceUser": "ANDES\\jperez",
+          "TargetUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "WINWORD.EXE creates a thread in an Office helper under Program Files; excluded by filter_main_winword",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0187.andes.example.com",
+          "SourceImage": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+          "SourceProcessId": 5520,
+          "TargetImage": "C:\\Program Files\\Microsoft Office\\root\\vfs\\ProgramFilesCommonX64\\Microsoft Shared\\Office16\\AI\\ai.exe",
+          "TargetProcessId": 5688,
+          "StartAddress": "0x00007FFB1A2C1230",
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "CtrlRoutine",
+          "SourceUser": "ANDES\\lgomez",
+          "TargetUser": "ANDES\\lgomez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

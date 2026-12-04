@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "749c9f5e-b353-4b90-a9c1-05243357ca4b",
+    "title": "Potential Privilege Escalation via Local Kerberos Relay over LDAP",
+    "level": "high",
+    "status": "test",
+    "author": "Elastic, @SBousseaden",
+    "path": "windows/builtin/security/account_management/win_security_susp_privesc_kerberos_relay_over_ldap.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/account_management/win_security_susp_privesc_kerberos_relay_over_ldap.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1548"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se registró un inicio de sesión de red (tipo 3) con Kerberos desde 127.0.0.1, con puerto de origen distinto de cero, hacia el Administrador local integrado (RID 500). Este patrón coincide con la escalada local mediante relay de Kerberos sobre LDAP (estilo KrbRelayUp).",
+      "what_it_detects": "Evento 4624 del registro Security con LogonType 3, AuthenticationPackageName Kerberos, IpAddress 127.0.0.1 y TargetUserSid que empieza con S-1-5-21- y termina en -500. Se excluyen los eventos con IpPort 0.",
+      "why_it_matters": "Un usuario de dominio sin privilegios puede retransmitir una autenticación Kerberos local hacia LDAP y abusar de la delegación restringida basada en recursos (RBCD). Así obtiene un ticket como Administrador en el propio equipo y, desde ahí, SYSTEM. Corresponde al abuso de mecanismos de elevación (T1548) junto con acceso a credenciales.",
+      "triage_steps": [
+        "Confirme los campos del 4624: LogonType 3, Kerberos, IpAddress 127.0.0.1, IpPort distinto de cero y TargetUserSid terminado en -500. Anote TargetLogonId y LogonProcessName.",
+        "Con el TargetLogonId, revise la actividad en el mismo host dentro de +/- 15 minutos: 4672 (privilegios especiales), 4688 (creación de procesos) y 7045/4697 (instalación de servicios).",
+        "Busque servicios o procesos nuevos ejecutados como SYSTEM justo después del inicio de sesión; por ejemplo, cmd.exe lanzado por services.exe.",
+        "En los controladores de dominio, revise cambios en el atributo msDS-AllowedToActOnBehalfOfOtherIdentity del objeto equipo (evento 5136) y la creación de cuentas de máquina (evento 4741).",
+        "Identifique qué usuario interactivo tenía sesión en el host y qué binarios ejecutó, por ejemplo ejecutables desconocidos en rutas escribibles por el usuario.",
+        "Busque alertas previas para el mismo host y el mismo usuario, y el mismo patrón en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Podrían producirlo servicios locales o herramientas de administración que se autentican por Kerberos contra el propio equipo con la cuenta RID 500. Valídelos contra una línea base antes de ajustar la regla."
+      ],
+      "response_steps": [
+        "Si confirma que la actividad es maliciosa, aísle el endpoint y preserve los logs de Security y una imagen de memoria.",
+        "Elimine las entradas RBCD no autorizadas del objeto equipo y las cuentas de máquina creadas por el atacante.",
+        "Elimine los servicios maliciosos, restablezca la contraseña del Administrador local (por ejemplo, con LAPS) y deshabilite o restablezca la cuenta del usuario involucrado.",
+        "Exija firma LDAP y channel binding, y configure ms-DS-MachineAccountQuota en 0 para impedir relays similares."
+      ],
+      "severity_rationale": "La severidad alta es adecuada porque este patrón de inicio de sesión rara vez es legítimo e indica una escalada local a SYSTEM."
+    },
+    "en": {
+      "summary": "A network logon (type 3) using Kerberos came from 127.0.0.1 with a non-zero source port and targeted the built-in local Administrator (RID 500). This pattern matches local Kerberos relay over LDAP (KrbRelayUp-style) privilege escalation.",
+      "what_it_detects": "Security event 4624 with LogonType 3, AuthenticationPackageName Kerberos, IpAddress 127.0.0.1 and a TargetUserSid that starts with S-1-5-21- and ends with -500. Events with IpPort 0 are excluded.",
+      "why_it_matters": "A low-privileged domain user can relay a local Kerberos authentication to LDAP and abuse resource-based constrained delegation. That gives them a service ticket as Administrator to the local host and, from there, SYSTEM. This is abuse of elevation control (T1548) combined with credential access.",
+      "triage_steps": [
+        "Confirm the 4624 fields: LogonType 3, Kerberos, IpAddress 127.0.0.1, non-zero IpPort and TargetUserSid ending in -500. Note TargetLogonId and LogonProcessName.",
+        "Using TargetLogonId, check activity on the same host within +/- 15 minutes: 4672 special privileges, 4688 process creation and 7045/4697 service installs.",
+        "Look for new services or processes started as SYSTEM right after the logon. Examples are service control manager abuse and cmd.exe spawned by services.exe.",
+        "On domain controllers, check for changes to the computer object's msDS-AllowedToActOnBehalfOfOtherIdentity attribute (5136) and for new machine accounts (4741).",
+        "Find which interactive user was logged on to the host and which binaries ran in that session, for example unknown executables in user-writable paths.",
+        "Search for earlier alerts for the same host and user, and for the same pattern on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Possible causes are local services or admin tools that authenticate to the local host over Kerberos as the RID-500 account. Validate them against a baseline before tuning."
+      ],
+      "response_steps": [
+        "If the activity is confirmed malicious, isolate the endpoint and preserve the Security logs and a memory image.",
+        "Remove unauthorized RBCD entries from the computer object and delete machine accounts created by the attacker.",
+        "Remove any malicious services, reset the local Administrator password (for example through LAPS) and disable or reset the user account involved.",
+        "Enforce LDAP signing and channel binding, and set ms-DS-MachineAccountQuota to 0 to block similar relays."
+      ],
+      "severity_rationale": "High fits because this logon pattern rarely occurs legitimately and indicates local escalation to SYSTEM."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Kerberos network logon from localhost with a non-zero source port as the built-in local Administrator (RID 500).",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 3,
+          "AuthenticationPackageName": "Kerberos",
+          "LogonProcessName": "Kerberos",
+          "IpAddress": "127.0.0.1",
+          "IpPort": "58231",
+          "TargetUserSid": "S-1-5-21-1111111111-2222222222-3333333333-500",
+          "TargetUserName": "Administrator",
+          "TargetDomainName": "ANDES",
+          "TargetLogonId": "0x8a3f21"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The same localhost Kerberos logon as the RID-500 account, but IpPort is 0, so the filter excludes it.",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "LogonType": 3,
+          "AuthenticationPackageName": "Kerberos",
+          "LogonProcessName": "Kerberos",
+          "IpAddress": "127.0.0.1",
+          "IpPort": "0",
+          "TargetUserSid": "S-1-5-21-1111111111-2222222222-3333333333-500",
+          "TargetUserName": "Administrator",
+          "TargetDomainName": "ANDES"
+        }
+      },
+      {
+        "description": "A normal Kerberos network logon from a remote IP by a regular domain user (the SID does not end in -500).",
+        "event": {
+          "EventID": 4624,
+          "Channel": "Security",
+          "Computer": "FS-01.andes.example.com",
+          "LogonType": 3,
+          "AuthenticationPackageName": "Kerberos",
+          "LogonProcessName": "Kerberos",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50112",
+          "TargetUserSid": "S-1-5-21-1111111111-2222222222-3333333333-1187",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

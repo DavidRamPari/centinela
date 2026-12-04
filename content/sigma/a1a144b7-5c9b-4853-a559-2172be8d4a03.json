@@ -1,0 +1,145 @@
+{
+  "rule": {
+    "id": "a1a144b7-5c9b-4853-a559-2172be8d4a03",
+    "title": "Remote Thread Creation In Uncommon Target Image",
+    "level": "medium",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/create_remote_thread/create_remote_thread_win_susp_uncommon_target_image.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_susp_uncommon_target_image.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1055.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un hilo remoto dentro de un proceso que rara vez lo recibe, como notepad.exe, calc.exe, mspaint.exe, ping.exe, sethc.exe o spoolsv.exe. Suele indicar inyección de código en un proceso de apariencia benigna.",
+      "what_it_detects": "Eventos create_remote_thread (Sysmon EID 8) cuyo TargetImage termina en un binario poco común como destino. Se excluyen orígenes benignos conocidos: csrss.exe, explorer/OpenWith hacia notepad, AtBroker hacia sethc, VMware Tools, el servicio de impresión de Xerox y artefactos de Aurora.",
+      "why_it_matters": "Los atacantes inyectan shellcode en procesos inofensivos (T1055.003, inyección mediante hilos) para ejecutarlo bajo un nombre confiable, evadir defensas y heredar privilegios, sobre todo si el destino es spoolsv.exe (SYSTEM).",
+      "triage_steps": [
+        "Registre SourceImage, TargetImage, StartAddress, StartModule, StartFunction, los PID de origen y destino y el host.",
+        "Revise SourceImage: ruta, firma, reputación del hash y si es habitual en el equipo. Un binario sin firma o en una ruta escribible por el usuario es muy sospechoso.",
+        "Revise el proceso padre y la línea de comandos del origen en los eventos de creación de procesos de +/- 15 minutos.",
+        "Compruebe si StartModule está vacío o si StartFunction es atípica. Un hilo que inicia en memoria sin respaldo sugiere shellcode.",
+        "Busque en el proceso destino conexiones salientes, procesos hijos o escritura de archivos posteriores al hilo.",
+        "Haga pivote por el mismo host y usuario: alertas previas, ejecución de Office o scripts y otras inyecciones.",
+        "Si el destino es spoolsv.exe, verifique si hubo instalaciones de drivers o software de impresión del fabricante."
+      ],
+      "false_positives": [
+        "Herramientas de accesibilidad, automatización o asistencia remota que se enganchan a notepad o sethc.",
+        "Software o drivers de impresoras que inyectan en spoolsv.exe y que los filtros no cubren.",
+        "Herramientas de virtualización, EDR o depuración/AppCompat que crean hilos remotos."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo si el software de origen está aprobado y compárelo con otros hosts.",
+        "Si es malicioso, aísle el endpoint y capture la memoria de los procesos de origen y destino antes de terminarlos.",
+        "Bloquee el hash del origen y busque el mismo SourceImage o hash en toda la flota.",
+        "Elimine la persistencia y los payloads. Restablezca las credenciales del usuario si el proceso corrió en su contexto.",
+        "Si se confirma que es benigno, agregue un filtro acotado por SourceImage, TargetImage y StartFunction."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la inyección en estos destinos es rara y sospechosa, pero herramientas legítimas no filtradas también la generan, así que hay que validar el contexto antes de escalar."
+    },
+    "en": {
+      "summary": "A process created a remote thread inside a process that rarely receives one, such as notepad.exe, calc.exe, mspaint.exe, ping.exe, sethc.exe or spoolsv.exe. This often means code injection into a benign-looking host process.",
+      "what_it_detects": "Sysmon Event ID 10-style create_remote_thread events (Sysmon EID 8) where TargetImage ends with an uncommon target binary. Known benign sources are filtered out: csrss.exe, explorer/OpenWith to notepad, AtBroker to sethc, VMware Tools, the Xerox print service and Aurora artifacts.",
+      "why_it_matters": "Attackers inject shellcode into harmless processes (T1055.003, thread execution hijacking/remote thread injection) so it runs under a trusted name, evades defenses and can inherit privileges, especially when the target is spoolsv.exe (SYSTEM).",
+      "triage_steps": [
+        "Record SourceImage, TargetImage, StartAddress, StartModule, StartFunction, the source and target process IDs and the host.",
+        "Check SourceImage: its path, signer, hash reputation and whether it normally runs on this host. Unsigned binaries or binaries in user-writable paths are highly suspicious.",
+        "Check the source's parent process and command line in process creation events within +/- 15 minutes.",
+        "Check whether StartModule is empty or StartFunction is unusual. A thread that starts in unbacked memory strongly suggests shellcode.",
+        "Check the target process for outbound network connections, child processes or file writes after the thread was created.",
+        "Pivot to the same host and user for earlier alerts, Office or script launches, and other injection events.",
+        "If target is spoolsv.exe, check for print-driver installs or vendor print software that explains it."
+      ],
+      "false_positives": [
+        "Accessibility, automation or remote-assistance tools that hook notepad or sethc.",
+        "Printer vendor software or drivers injecting into spoolsv.exe that the filters do not cover.",
+        "Virtualization guest tools, EDR or debugging/AppCompat tools injecting threads."
+      ],
+      "response_steps": [
+        "Verify with the system owner whether the source software is approved, and compare it with other hosts.",
+        "If it is malicious, isolate the endpoint and capture a memory image of the source and target processes before you kill them.",
+        "Block the source hash, and look across the fleet for the same SourceImage and hash.",
+        "Remove persistence and payloads. Reset the user's credentials if the process ran in their context.",
+        "If the activity is confirmed benign, add a narrow filter on SourceImage plus TargetImage plus StartFunction."
+      ],
+      "severity_rationale": "Medium fits because injection into these targets is rare and suspicious, but unfiltered legitimate tools still trigger it, so you must check context before escalating."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in the user's AppData injects a remote thread into notepad.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "SourceProcessId": 4412,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "TargetProcessId": 6120,
+          "StartAddress": "0x000001F2A3B40000",
+          "StartModule": "",
+          "StartFunction": "",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell creates a remote thread in spoolsv.exe",
+        "event": {
+          "EventID": 8,
+          "Computer": "SRV-PRN-01.andes.example.com",
+          "SourceImage": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "SourceProcessId": 3304,
+          "TargetImage": "C:\\Windows\\System32\\spoolsv.exe",
+          "TargetProcessId": 2210,
+          "StartAddress": "0x00007FF6C1200000",
+          "StartModule": "",
+          "StartFunction": "",
+          "User": "ANDES\\svc_backup"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "VMware Tools creates a thread in notepad.exe via GetCommandLineW (optional filter excludes it)",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Program Files\\VMware\\VMware Tools\\vmtoolsd.exe",
+          "SourceProcessId": 2876,
+          "TargetImage": "C:\\Windows\\System32\\notepad.exe",
+          "TargetProcessId": 6120,
+          "StartAddress": "0x00007FFB8A1C2F30",
+          "StartModule": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "StartFunction": "GetCommandLineW",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Remote thread into a common target (explorer.exe) that is not on the list",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\updater.exe",
+          "SourceProcessId": 4412,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "TargetProcessId": 5010,
+          "StartAddress": "0x000001F2A3B40000",
+          "StartModule": "",
+          "StartFunction": "",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

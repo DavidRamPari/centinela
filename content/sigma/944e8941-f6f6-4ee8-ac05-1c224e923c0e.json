@@ -1,0 +1,115 @@
+{
+  "rule": {
+    "id": "944e8941-f6f6-4ee8-ac05-1c224e923c0e",
+    "title": "Add Port Monitor Persistence in Registry",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_add_port_monitor.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_add_port_monitor.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1547.010"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor con ruta de DLL bajo la clave Print Monitors del registro. Esto puede registrar un port monitor malicioso que spoolsv.exe carga como SYSTEM al arrancar.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject contiene \\Control\\Print\\Monitors\\ y Details termina en .dll. Se excluyen entradas conocidas de CutePDF Writer (spoolsv.exe como NT AUTHORITY) y de impresoras VNC.",
+      "why_it_matters": "ATT&CK T1547.010 (Port Monitors): el servicio de cola de impresión carga cada DLL de monitor registrada al iniciar, con privilegios SYSTEM. El atacante obtiene persistencia que sobrevive reinicios y se ejecuta con privilegios elevados.",
+      "triage_steps": [
+        "Revise TargetObject y Details para identificar el nombre del monitor y la ruta de la DLL. Son sospechosos los nombres raros, las rutas escribibles por usuarios o las rutas completas fuera de System32.",
+        "Revise Image y User: reg.exe, powershell.exe o un proceso desconocido son más sospechosos que spoolsv.exe ejecutando un instalador de impresora firmado.",
+        "Ubique la DLL en el equipo y obtenga su hash, firmante, fecha de compilación y fecha de creación. Consulte el hash en threat intel.",
+        "Analice los procesos padre e hijo de Image en el mismo equipo en +/- 15 minutos, incluida la CommandLine completa (por ejemplo, reg add ... /v Driver).",
+        "Busque eventos de creación de la DLL en System32 y, después del cambio, cargas de imagen o conexiones de red de spoolsv.exe.",
+        "Revise alertas previas del mismo equipo y usuario, y confirme con TI si se instaló software de impresión."
+      ],
+      "false_positives": [
+        "Software legítimo de impresión, de generación de PDF o de acceso remoto que instala su propio port monitor, como variantes de CutePDF o impresoras VNC que no cubren los filtros.",
+        "Actualizaciones de controladores de impresión distribuidas con herramientas de despliegue de software."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo y con los registros de cambios si el monitor y la DLL son esperados.",
+        "Si es malicioso, aísle el endpoint y preserve la DLL y la clave de registro para su análisis.",
+        "Elimine la clave del monitor y la DLL, reinicie el servicio Print Spooler y verifique que la DLL ya no se cargue.",
+        "Investigue cómo obtuvo privilegios de administrador el atacante, restablezca las credenciales afectadas y busque otros mecanismos de persistencia."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque el cambio da persistencia con privilegios SYSTEM, pero el software de impresión legítimo también escribe estas claves, así que hay que revisar el contexto."
+    },
+    "en": {
+      "summary": "A registry value under the Print Monitors key was set to a DLL path. This can register a malicious port monitor that spoolsv.exe loads as SYSTEM at boot.",
+      "what_it_detects": "Registry set events where TargetObject contains \\Control\\Print\\Monitors\\ and Details ends with .dll. Known CutePDF Writer (spoolsv.exe as NT AUTHORITY) and VNC printer monitor entries are excluded.",
+      "why_it_matters": "ATT&CK T1547.010 (Port Monitors): the print spooler loads every registered monitor DLL at startup with SYSTEM privileges. An attacker gets persistence that survives reboots and runs with high privileges.",
+      "triage_steps": [
+        "Read TargetObject and Details: note the monitor name and DLL path. Odd names, user-writable paths or full paths outside System32 are suspicious.",
+        "Check Image and User: reg.exe, powershell.exe or an unknown process is more suspicious than spoolsv.exe running a signed printer installer.",
+        "Find the DLL on the host. Collect its hash, signer, compile time and creation time. Check the hash against threat intel.",
+        "Look at the parent and child processes of Image on the same host within +/- 15 minutes, including the full CommandLine (for example reg add ... /v Driver).",
+        "Look for file creation events for the DLL in System32 and for spoolsv.exe image loads or network connections after the change.",
+        "Check for earlier alerts for the same host and user, and confirm with IT whether printer software was installed."
+      ],
+      "false_positives": [
+        "Legitimate printer, PDF writer or remote-access software installing its own port monitor, such as CutePDF variants or VNC printers not covered by the filters.",
+        "Print driver updates pushed by software deployment tools."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and change records whether the monitor and DLL are expected.",
+        "If malicious, isolate the endpoint and preserve the DLL and registry key for analysis.",
+        "Remove the monitor registry key and the DLL, then restart the Print Spooler service and confirm the DLL no longer loads.",
+        "Investigate how the attacker got admin rights, reset the affected credentials and scan for other persistence."
+      ],
+      "severity_rationale": "Medium fits because the change gives SYSTEM-level persistence, but legitimate printer software also writes these keys, so the context has to be checked."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe registers a new port monitor named AtomicRedTeam that points to a DLL",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Print\\Monitors\\AtomicRedTeam\\Driver",
+          "Details": "C:\\Path\\AtomicRedTeam.dll",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate CutePDF Writer monitor set by spoolsv.exe as SYSTEM, which filter_optional_cutepdf excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\spoolsv.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Print\\Monitors\\CutePDF Writer Monitor v4.0\\Driver",
+          "Details": "cpwmon64_v40.dll",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Value under the Monitors key that does not end with .dll",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\spoolsv.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Control\\Print\\Monitors\\Standard TCP/IP Port\\Ports\\IP_192.0.2.25\\HostName",
+          "Details": "printer01.example.com",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

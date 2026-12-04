@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "a861d835-af37-4930-bcd6-5b178bfb54df",
+    "title": "Suspicious Kerberos Ticket Request via PowerShell Script - ScriptBlock",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_request_kerberos_ticket.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_request_kerberos_ticket.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell usó la clase .NET System.IdentityModel.Tokens.KerberosRequestorSecurityToken para solicitar tickets de servicio Kerberos (TGS). Es un paso común de Kerberoasting y debe revisarse con prioridad.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene 'System.IdentityModel.Tokens.KerberosRequestorSecurityToken'. Al crear ese objeto, Windows solicita un TGS para un SPN y lo guarda en caché en LSA.",
+      "why_it_matters": "Kerberoasting (ATT&CK T1558.003) consiste en solicitar tickets de servicio cifrados con el hash de la contraseña de una cuenta de servicio para crackearlos offline. Si esa contraseña es débil, el atacante puede tomar control de cuentas privilegiadas.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Identifique los SPN solicitados y si el script recorre muchas cuentas o viene de herramientas como Invoke-Kerberoast.",
+        "Identifique el host, el usuario y el proceso de PowerShell (ScriptBlockId, Path). Determine si se ejecutó de forma interactiva, desde un archivo o con un comando codificado.",
+        "En los controladores de dominio, busque eventos 4769 del mismo host y usuario en +/- 15 minutos. Revise si hay muchos SPN y cifrado RC4 (0x17).",
+        "Revise los procesos padre e hijo de powershell.exe y busque si después se usaron herramientas para extraer tickets, como klist, Rubeus o mimikatz.",
+        "Confirme si el usuario suele desarrollar o diagnosticar Kerberos y revise alertas previas para el mismo host o usuario."
+      ],
+      "false_positives": [
+        "Scripts legítimos para desarrollar o diagnosticar autenticación Kerberos",
+        "Administradores que prueban la configuración de SPN o la autenticación de servicios",
+        "Pruebas de penetración autorizadas o ejecuciones de Atomic Red Team"
+      ],
+      "response_steps": [
+        "Confirme con el usuario o con el responsable del sistema si la actividad estaba autorizada.",
+        "Si no estaba autorizada, aísle el endpoint y preserve el script y los logs de PowerShell como evidencia.",
+        "Cambie la contraseña de las cuentas de servicio cuyos SPN fueron solicitados. Use contraseñas largas y aleatorias o gMSA, y habilite solo cifrado AES.",
+        "Investigue cómo se comprometió la cuenta del usuario, restablezca sus credenciales y vigile inicios de sesión anómalos de las cuentas de servicio afectadas."
+      ],
+      "severity_rationale": "El nivel high es adecuado porque el uso legítimo de esta clase es poco frecuente y corresponde directamente a Kerberoasting, que puede exponer credenciales de servicio privilegiadas."
+    },
+    "en": {
+      "summary": "A PowerShell script block referenced the .NET class System.IdentityModel.Tokens.KerberosRequestorSecurityToken, which requests Kerberos service tickets (TGS) from PowerShell. This is a common Kerberoasting step and needs prompt review.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains 'System.IdentityModel.Tokens.KerberosRequestorSecurityToken'. Creating this object makes Windows request a TGS for an SPN and cache it in LSA.",
+      "why_it_matters": "Kerberoasting (ATT&CK T1558.003) asks for service tickets encrypted with a service account's password hash, then cracks them offline. Weak service account passwords can let an attacker take over privileged accounts.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Note which SPNs are requested and whether the script loops over many accounts or comes from a known tool like Invoke-Kerberoast.",
+        "Find the host, the user and the PowerShell process (ScriptBlockId, Path). Check if the script was run interactively, from a file or from an encoded command.",
+        "On domain controllers, search Event ID 4769 from the same source host and user within +/- 15 minutes. Look for many SPNs and RC4 (0x17) ticket encryption.",
+        "Look at the parent and child processes of powershell.exe and check for ticket extraction tools such as klist, Rubeus or mimikatz afterward.",
+        "Check whether the user normally does development or Kerberos troubleshooting, and look for earlier alerts for this host or user."
+      ],
+      "false_positives": [
+        "Legitimate scripts written to develop or troubleshoot Kerberos authentication",
+        "Administrators testing SPN configuration or service authentication",
+        "Authorized penetration tests or Atomic Red Team runs"
+      ],
+      "response_steps": [
+        "Confirm with the user or the system owner whether the activity was authorized.",
+        "If it was not authorized, isolate the endpoint and secure the PowerShell script and logs for evidence.",
+        "Rotate the passwords of every service account whose SPN was requested. Use long, random passwords or gMSA, and switch to AES-only encryption.",
+        "Investigate how the user account was compromised, reset its credentials and watch the affected service accounts for unusual logons."
+      ],
+      "severity_rationale": "High fits because legitimate use of this class is rare and it maps directly to Kerberoasting, which can expose privileged service credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Atomic-style single TGS request for an SPN via KerberosRequestorSecurityToken",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Add-Type -AssemblyName System.IdentityModel; New-Object System.IdentityModel.Tokens.KerberosRequestorSecurityToken -ArgumentList 'MSSQLSvc/sql01.andes.example.com:1433'",
+          "ScriptBlockId": "3f2a9c1e-7b4d-4e21-9a0b-5c6d7e8f9a01",
+          "Path": "",
+          "UserID": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "Loop requesting tickets for multiple SPNs from a script file",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0217.andes.example.com",
+          "ScriptBlockText": "foreach ($spn in $spns) { $t = New-Object -TypeName system.identitymodel.tokens.kerberosrequestorsecuritytoken -ArgumentList $spn }",
+          "ScriptBlockId": "8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+          "Path": "C:\\Users\\mgomez\\AppData\\Local\\Temp\\enum.ps1",
+          "UserID": "ANDES\\mgomez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Kerberos troubleshooting with klist, no IdentityModel token class",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "klist get HTTP/intranet.andes.example.com; Get-ADUser -Filter * -Properties ServicePrincipalName",
+          "ScriptBlockId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "Path": "",
+          "UserID": "ANDES\\admin.rlopez"
+        }
+      },
+      {
+        "description": "Script loads System.IdentityModel but uses a different token class",
+        "event": {
+          "EventID": 4104,
+          "Computer": "APP-07.andes.example.com",
+          "ScriptBlockText": "Add-Type -AssemblyName System.IdentityModel; $tok = New-Object System.IdentityModel.Tokens.UserNameSecurityToken('svc_app','placeholder')",
+          "ScriptBlockId": "9f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
+          "Path": "C:\\Scripts\\auth-test.ps1",
+          "UserID": "ANDES\\svc_app"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

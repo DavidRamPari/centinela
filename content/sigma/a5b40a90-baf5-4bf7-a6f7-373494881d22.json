@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "a5b40a90-baf5-4bf7-a6f7-373494881d22",
+    "title": "ETW Logging/Processing Option Disabled On IIS Server",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113, Nasreddine Bencherchali",
+    "path": "windows/builtin/iis-configuration/win_iis_logging_etw_disabled.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/iis-configuration/win_iis_logging_etw_disabled.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1505.004",
+      "T1685.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó la configuración de IIS para quitar ETW del destino de logging W3C (logTargetW3C). A partir de ese momento, el servidor deja de enviar eventos de solicitudes HTTP a ETW, que es la fuente que usan muchos sensores EDR y colectores.",
+      "what_it_detects": "Eventos 29 del log Microsoft-IIS-Configuration/Operational en los que el campo Configuration termina en @logTargetW3C, OldValue contiene ETW y NewValue ya no lo contiene. Por ejemplo, un cambio de 'File,ETW' a 'File'.",
+      "why_it_matters": "Un atacante que instala un web shell o un módulo IIS malicioso (T1505.004, IIS Components) puede desactivar el logging por ETW para que su tráfico no quede registrado. Esto es una forma de deshabilitar la telemetría defensiva (T1685.001).",
+      "triage_steps": [
+        "Revise Configuration, OldValue, NewValue, ConfigPath y EffectiveLocation para saber qué sitio o qué siteDefaults cambiaron y cuál era el valor anterior.",
+        "Identifique el PID del evento y busque el proceso correspondiente (appcmd.exe, powershell.exe, w3wp.exe, inetmgr) junto con su usuario y su proceso padre.",
+        "Confirme si existe un ticket o una ventana de cambio aprobada para este servidor y este administrador.",
+        "En el mismo host, revise otros eventos 29 dentro de +/- 15 minutos: módulos agregados en globalModules o modules, logging deshabilitado o cambios en handlers.",
+        "Busque DLL nuevas o modificadas en %windir%\\System32\\inetsrv y en las rutas de módulos, y archivos .aspx o .ashx recientes en el webroot.",
+        "Revise si hay procesos hijo sospechosos de w3wp.exe (cmd.exe, powershell.exe) y alertas anteriores para el mismo host o el mismo usuario."
+      ],
+      "false_positives": [
+        "Un administrador que ajusta el logging de IIS de forma legítima, por ejemplo para reducir la carga o porque cambió de herramienta de monitoreo.",
+        "Plantillas de configuración, DSC o scripts de despliegue que fijan logTargetW3C solo en File."
+      ],
+      "response_steps": [
+        "Valide el cambio con el dueño del servidor antes de tomar cualquier acción.",
+        "Si no está autorizado, restablezca logTargetW3C a File,ETW con appcmd y preserve applicationHost.config y los logs como evidencia.",
+        "Si encuentra módulos o web shells, aísle el servidor, retire los componentes maliciosos después de verificarlos y rote las credenciales expuestas.",
+        "Monitoree que no se vuelva a cambiar la configuración y documente los hallazgos."
+      ],
+      "severity_rationale": "La severidad es media porque el cambio puede ser administrativo legítimo, pero reduce la visibilidad y suele acompañar la persistencia en IIS."
+    },
+    "en": {
+      "summary": "IIS configuration was changed to remove ETW from the W3C logging target (logTargetW3C). From that point, the server stops emitting HTTP request events to ETW, a source many EDR sensors and collectors rely on.",
+      "what_it_detects": "Microsoft-IIS-Configuration/Operational event 29 where Configuration ends with @logTargetW3C, OldValue contains ETW, and NewValue no longer does. For example, a change from 'File,ETW' to 'File'.",
+      "why_it_matters": "An attacker who installs a web shell or a malicious IIS module (T1505.004, IIS Components) may disable ETW logging to hide their traffic. This is a way of disabling defensive telemetry (T1685.001).",
+      "triage_steps": [
+        "Read Configuration, OldValue, NewValue, ConfigPath and EffectiveLocation to see which site or siteDefaults changed and what the previous value was.",
+        "Map the event's PID to the process that made the change (appcmd.exe, powershell.exe, w3wp.exe, inetmgr), along with its user and parent process.",
+        "Check whether an approved change ticket or maintenance window exists for this server and this admin.",
+        "On the same host, review other event 29 entries within +/- 15 minutes: added globalModules or modules, logging disabled, or handler changes.",
+        "Look for new or modified DLLs in %windir%\\System32\\inetsrv and module paths, and for recent .aspx or .ashx files in the webroot.",
+        "Check for suspicious child processes of w3wp.exe (cmd.exe, powershell.exe) and for earlier alerts on the same host or user."
+      ],
+      "false_positives": [
+        "An administrator legitimately tuning IIS logging, for example to reduce load or after switching monitoring tools.",
+        "Configuration baselines, DSC or deployment scripts that set logTargetW3C to File only."
+      ],
+      "response_steps": [
+        "Confirm the change with the server owner before taking any action.",
+        "If the change is unauthorized, restore logTargetW3C to File,ETW with appcmd, and preserve applicationHost.config and the logs as evidence.",
+        "If you find modules or web shells, isolate the server, remove the verified malicious components and rotate any exposed credentials.",
+        "Monitor for the configuration being changed again and document your findings."
+      ],
+      "severity_rationale": "The severity is medium because the change may be legitimate admin work, but it reduces visibility and often accompanies IIS persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "ETW removed from site defaults logTargetW3C (File,ETW to File)",
+        "event": {
+          "EventID": 29,
+          "Channel": "Microsoft-IIS-Configuration/Operational",
+          "Computer": "WEB-IIS-01.andes.example.com",
+          "PID": 4312,
+          "ConfigPath": "MACHINE/WEBROOT/APPHOST",
+          "EffectiveLocation": "",
+          "Configuration": "/system.applicationHost/sites/siteDefaults/logFile/@logTargetW3C",
+          "OldValue": "File,ETW",
+          "NewValue": "File"
+        }
+      },
+      {
+        "description": "ETW-only target on a specific site changed to File",
+        "event": {
+          "EventID": 29,
+          "Channel": "Microsoft-IIS-Configuration/Operational",
+          "Computer": "WEB-IIS-02.andes.example.com",
+          "PID": 7720,
+          "ConfigPath": "MACHINE/WEBROOT/APPHOST",
+          "EffectiveLocation": "",
+          "Configuration": "/system.applicationHost/sites/site[@name='Default Web Site']/logFile/@logTargetW3C",
+          "OldValue": "ETW",
+          "NewValue": "File"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin adds file logging while keeping ETW (excluded by filter)",
+        "event": {
+          "EventID": 29,
+          "Channel": "Microsoft-IIS-Configuration/Operational",
+          "Computer": "WEB-IIS-01.andes.example.com",
+          "PID": 5120,
+          "ConfigPath": "MACHINE/WEBROOT/APPHOST",
+          "EffectiveLocation": "",
+          "Configuration": "/system.applicationHost/sites/siteDefaults/logFile/@logTargetW3C",
+          "OldValue": "ETW",
+          "NewValue": "File,ETW"
+        }
+      },
+      {
+        "description": "Unrelated logFile attribute change (log directory)",
+        "event": {
+          "EventID": 29,
+          "Channel": "Microsoft-IIS-Configuration/Operational",
+          "Computer": "WEB-IIS-01.andes.example.com",
+          "PID": 5120,
+          "ConfigPath": "MACHINE/WEBROOT/APPHOST",
+          "EffectiveLocation": "",
+          "Configuration": "/system.applicationHost/sites/siteDefaults/logFile/@directory",
+          "OldValue": "%SystemDrive%\\inetpub\\logs\\LogFiles",
+          "NewValue": "D:\\IISLogs"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

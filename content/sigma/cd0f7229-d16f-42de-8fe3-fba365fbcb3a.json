@@ -1,0 +1,136 @@
+{
+  "rule": {
+    "id": "cd0f7229-d16f-42de-8fe3-fba365fbcb3a",
+    "title": "Invoke-Obfuscation Via Use Rundll32 - Security",
+    "level": "high",
+    "status": "test",
+    "author": "Nikita Nazarov, oscd.community",
+    "path": "windows/builtin/security/win_security_invoke_obfuscation_via_use_rundll32_services_security.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_invoke_obfuscation_via_use_rundll32_services_security.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un servicio (EID 4697) cuya ruta encadena comandos con '&&' y ejecuta PowerShell mediante rundll32 shell32.dll,ShellExec_RunDLL. Corresponde al patrón del lanzador RUNDLL de Invoke-Obfuscation y suele indicar código ofuscado ejecutándose como servicio.",
+      "what_it_detects": "Evento de seguridad 4697 donde ServiceFileName contiene '&&', 'rundll32', 'shell32.dll' y 'shellexec_rundll', además de al menos uno de 'value', 'invoke', 'comspec' o 'iex'.",
+      "why_it_matters": "Los atacantes ocultan PowerShell (T1059.001) tras lanzadores ofuscados (T1027) y lo ejecutan como servicio, a menudo como SYSTEM, para ejecución, movimiento lateral o persistencia. Los instaladores legítimos casi nunca construyen así la ruta de un servicio.",
+      "triage_steps": [
+        "Revise el ServiceFileName completo. Decodifique o reconstruya el comando a partir de variables de entorno, instrucciones 'set' o la entrada de 'iex'/'Invoke-Expression' para obtener el payload final.",
+        "Revise ServiceName, ServiceAccount y SubjectUserName/SubjectDomainName. Determine quién instaló el servicio y si esa cuenta suele hacerlo en este host.",
+        "Busque inicios de sesión (4624, tipo 3) en el mismo host en +/- 15 minutos. Una IP de origen remota sugiere movimiento lateral al estilo PsExec.",
+        "Busque el EID 7045 en el registro System y la cadena de procesos services.exe > cmd.exe > rundll32.exe > powershell.exe en el host.",
+        "Revise los logs de script block de PowerShell (4104) y las conexiones de red de powershell.exe para identificar descargas o destinos de C2.",
+        "Busque el mismo patrón de ServiceFileName o el mismo ServiceName en otros hosts, y alertas previas del mismo usuario u origen."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Pueden deberse a pruebas autorizadas de red team o pentesting que usen Invoke-Obfuscation.",
+        "En raras ocasiones, un script de despliegue interno que instala un servicio temporal con un lanzador rundll32 encadenado. Confírmelo con el responsable."
+      ],
+      "response_steps": [
+        "Confirme que es malicioso con el payload decodificado y con quién instaló el servicio. Verifique si existe una prueba aprobada antes de actuar.",
+        "Aísle el host y deshabilite la cuenta que instaló el servicio. Restablezca sus credenciales si fue comprometida.",
+        "Detenga y elimine el servicio después de preservar la evidencia: la clave de registro del servicio, la memoria y los logs relacionados.",
+        "Bloquee los IOC extraídos (dominios, IP, hashes), búsquelos en todo el entorno y restaure el host a un estado confiable."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque un lanzador de PowerShell ofuscado instalado como servicio es un indicio fuerte de ejecución maliciosa, a menudo con privilegios de SYSTEM, y tiene muy pocas explicaciones benignas."
+    },
+    "en": {
+      "summary": "A new service was installed (EID 4697) whose binary path chains commands with '&&' and starts PowerShell through rundll32 shell32.dll,ShellExec_RunDLL. This matches the Invoke-Obfuscation RUNDLL launcher pattern and usually means obfuscated code is running as a service.",
+      "what_it_detects": "Security event 4697 where ServiceFileName contains '&&', 'rundll32', 'shell32.dll' and 'shellexec_rundll', plus at least one of 'value', 'invoke', 'comspec' or 'iex'.",
+      "why_it_matters": "Attackers hide PowerShell (T1059.001) behind obfuscated launchers (T1027) and run it as a service, often as SYSTEM, for execution, lateral movement or persistence. Legitimate installers almost never build service paths like this.",
+      "triage_steps": [
+        "Read the full ServiceFileName. Decode or rebuild the command from environment variables, 'set' statements, or the 'iex'/'Invoke-Expression' input to get the final PowerShell payload.",
+        "Check ServiceName, ServiceAccount and SubjectUserName/SubjectDomainName. Find out who installed the service and whether that account is expected to do so on this host.",
+        "Look for logons (4624, logon type 3) to the same host within +/- 15 minutes. A remote source IP suggests PsExec-style lateral movement.",
+        "Look for EID 7045 in the System log and for process creation of services.exe > cmd.exe > rundll32.exe > powershell.exe on the host.",
+        "Review PowerShell 4104 script block logs and network connections from powershell.exe to find downloads or C2 destinations.",
+        "Search for the same ServiceFileName pattern or ServiceName on other hosts, and for earlier alerts on the same user or source."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Possible causes are authorized red team or penetration tests that use Invoke-Obfuscation.",
+        "Rarely, a homegrown admin deployment script that installs a temporary service with a chained rundll32 launcher. Confirm with the owner."
+      ],
+      "response_steps": [
+        "Confirm maliciousness from the decoded payload and from who installed the service. Check for an approved test before acting.",
+        "Isolate the host and disable the account that installed the service. Reset its credentials if it was compromised.",
+        "Stop and remove the service after collecting evidence: the service registry key, memory and the related logs.",
+        "Block the IOCs you extracted (domains, IPs, hashes), hunt for them across the environment, and restore the host to a known-good state."
+      ],
+      "severity_rationale": "High fits because an obfuscated PowerShell launcher installed as a service is a strong sign of malicious execution, often with SYSTEM privileges, and has very few benign explanations."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Service installed with an Invoke-Obfuscation RUNDLL launcher: cmd sets a variable, then rundll32 shell32.dll,ShellExec_RunDLL runs PowerShell, which pipes the variable to iex.",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "WinUpdSvc",
+          "ServiceFileName": "C:\\Windows\\System32\\cmd.exe /c set \"x=Write-Output centinela-test\" && rundll32.exe shell32.dll,ShellExec_RunDLL powershell -NoProfile \"$env:x | iex\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "Obfuscated variant that reads the variable through Get-Item ... .Value and runs it with Invoke-Expression.",
+        "event": {
+          "EventID": 4697,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SubjectUserName": "svc_deploy",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "tmpsvc42",
+          "ServiceFileName": "cmd /c set p=Write-Output centinela-test&& RUNDLL32 SHELL32.DLL,SHELLEXEC_RUNDLL powershell -c \"Invoke-Expression (Get-Item env:p).Value\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate updater service that uses rundll32 shell32.dll,ShellExec_RunDLL but has no '&&' chaining and no value, invoke, comspec or iex keyword.",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "SYSTEM",
+          "SubjectDomainName": "NT AUTHORITY",
+          "ServiceName": "ExampleUpdater",
+          "ServiceFileName": "C:\\Windows\\System32\\rundll32.exe shell32.dll,ShellExec_RunDLL \"C:\\Program Files\\Example\\updater.exe\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service whose path chains commands with '&&' and calls PowerShell with iex, but does not use rundll32 or shell32.dll.",
+        "event": {
+          "EventID": 4697,
+          "Computer": "SRV-APP02.andes.example.com",
+          "SubjectUserName": "admin.lgomez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "AppMaint",
+          "ServiceFileName": "cmd /c cd C:\\Tools && powershell -c \"Get-Content .\\maint.ps1 | iex\"",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

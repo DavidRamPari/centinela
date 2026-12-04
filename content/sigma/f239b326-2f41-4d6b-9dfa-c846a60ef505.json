@@ -1,0 +1,151 @@
+{
+  "rule": {
+    "id": "f239b326-2f41-4d6b-9dfa-c846a60ef505",
+    "title": "Password Dumper Remote Thread in LSASS",
+    "level": "high",
+    "status": "stable",
+    "author": "Thomas Patzke",
+    "path": "windows/create_remote_thread/create_remote_thread_win_susp_password_dumper_lsass.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/create_remote_thread/create_remote_thread_win_susp_password_dumper_lsass.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó un hilo remoto en lsass.exe cuya dirección de inicio no pertenece a ningún módulo cargado (StartModule vacío). Este patrón corresponde a herramientas de volcado de credenciales que inyectan código en LSASS.",
+      "what_it_detects": "Evento 8 de Sysmon (CreateRemoteThread) donde TargetImage termina en \\lsass.exe y StartModule está vacío, es decir, el hilo inicia en memoria no respaldada por un archivo, como shellcode inyectado.",
+      "why_it_matters": "LSASS guarda las credenciales de los usuarios con sesión iniciada. Inyectarse en él permite obtener hashes, tickets Kerberos o contraseñas en claro para movimiento lateral (ATT&CK T1003.001, memoria de LSASS). La regla menciona Windows Credential Editor (WCE, S0005), que usa esta técnica.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId y SourceUser: ruta, firma, hash y si el binario es esperado en este equipo.",
+        "Revise StartAddress y StartFunction; una dirección de inicio sin módulo en LSASS rara vez es legítima fuera de productos de seguridad.",
+        "Analice el árbol del proceso origen: ParentImage, CommandLine y sesión de logon, con eventos de creación de procesos (Sysmon 1 / 4688).",
+        "Pivotee en el mismo host +/- 15 minutos: accesos a lsass (Sysmon 10), archivos de volcado nuevos, instalación de servicios y conexiones de red.",
+        "Busque el hash y SourceImage en inteligencia de amenazas y en otros endpoints.",
+        "Determine qué cuentas iniciaron sesión recientemente en el equipo, ya que sus credenciales pueden estar expuestas.",
+        "Busque alertas previas del mismo host y SourceUser, y logons posteriores desde este host hacia otros sistemas."
+      ],
+      "false_positives": [
+        "Antivirus o agentes EDR que inyectan hilos en LSASS para monitoreo; confirme firma y ruta de instalación.",
+        "Otras herramientas firmadas de seguridad, DLP o proveedores de credenciales con comportamiento similar tras una actualización; valide con el fabricante y ajuste por SourceImage exacto."
+      ],
+      "response_steps": [
+        "Verificar: confirme que el binario origen no es un producto de seguridad aprobado y firmado antes de escalar.",
+        "Contener: aísle el endpoint mediante el EDR y suspenda o termine el proceso origen, idealmente tras capturar memoria.",
+        "Restablezca contraseñas de las cuentas con sesión en el equipo, priorizando las privilegiadas, y purgue tickets Kerberos (krbtgt dos veces si hubo administradores de dominio expuestos).",
+        "Erradicar: elimine la herramienta y su persistencia, y busque el mismo hash y comportamiento en otros equipos.",
+        "Recuperar: reinstale el equipo si se confirma el compromiso y habilite protección LSA (RunAsPPL) o Credential Guard."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los hilos remotos sin módulo en LSASS indican fuertemente robo de credenciales y pocas herramientas legítimas, salvo antivirus, los generan."
+    },
+    "en": {
+      "summary": "A process created a remote thread in lsass.exe whose start address is not backed by any loaded module (empty StartModule). This pattern fits credential dumpers that inject code into LSASS to read passwords and hashes.",
+      "what_it_detects": "Sysmon Event ID 8 (CreateRemoteThread) where TargetImage ends with \\lsass.exe and StartModule is empty, meaning the thread starts in unbacked memory such as injected shellcode.",
+      "why_it_matters": "LSASS holds credentials for logged-on users. Injecting into it lets an attacker dump hashes, Kerberos tickets or cleartext passwords for lateral movement (ATT&CK T1003.001, LSASS Memory). The rule references Windows Credential Editor (WCE, S0005), which uses this technique.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId and SourceUser: path, signer, hash and whether the binary is expected on this host.",
+        "Check StartAddress and StartFunction; an unbacked start address in LSASS is rarely legitimate outside security products.",
+        "Review the source process tree: ParentImage, CommandLine and logon session, using process creation events (Sysmon 1 / 4688).",
+        "Pivot on the same host +/- 15 minutes: process access to lsass (Sysmon 10), new files such as dumps, service installs and network connections.",
+        "Look up the hash and SourceImage in threat intelligence and across other endpoints for the same binary.",
+        "Check which accounts logged on to the host recently, because their credentials may be exposed.",
+        "Search for earlier alerts for the same host and SourceUser, and for logons from this host to other systems afterwards."
+      ],
+      "false_positives": [
+        "Antivirus or EDR agents that inject threads into LSASS for monitoring; confirm signer and installation path.",
+        "Other signed security, DLP or credential-provider tools behaving similarly after an update; validate with the vendor and tune by exact SourceImage."
+      ],
+      "response_steps": [
+        "Verify: confirm the source binary is not an approved, signed security product before escalating.",
+        "Contain: isolate the endpoint through EDR and suspend or kill the source process after collecting a memory image if possible.",
+        "Reset passwords for accounts logged on to the host, prioritizing privileged ones, and purge Kerberos tickets (reset krbtgt twice if domain admins were exposed).",
+        "Eradicate: remove the tool and its persistence, then hunt for the same hash and behavior on other hosts.",
+        "Recover: reimage if compromise is confirmed, and enable LSA protection (RunAsPPL) or Credential Guard."
+      ],
+      "severity_rationale": "High fits because unbacked remote threads in LSASS strongly indicate credential theft, and few legitimate tools other than antivirus produce them."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned tool in a user temp folder creates a remote thread in lsass.exe starting in unbacked memory.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6412,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\wce.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "NewThreadId": 5120,
+          "StartAddress": "0x000001A2B3C40000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\jperez",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Renamed binary in ProgramData injects into LSASS with empty StartModule (path in mixed case).",
+        "event": {
+          "EventID": 8,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SourceProcessId": 3388,
+          "SourceImage": "C:\\ProgramData\\svc\\updater.exe",
+          "TargetProcessId": 644,
+          "TargetImage": "C:\\Windows\\system32\\LSASS.EXE",
+          "NewThreadId": 7744,
+          "StartAddress": "0x00007FF600120000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\adm_rgomez",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Remote thread into lsass.exe that starts in a module on disk (ntdll.dll), so StartModule is not empty.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 1204,
+          "SourceImage": "C:\\Windows\\System32\\csrss.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "NewThreadId": 4410,
+          "StartAddress": "0x00007FFB1A2C3E40",
+          "StartModule": "C:\\Windows\\System32\\ntdll.dll",
+          "StartFunction": "RtlUserThreadStart",
+          "SourceUser": "NT AUTHORITY\\SYSTEM",
+          "TargetUser": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Unbacked remote thread but the target is explorer.exe, not lsass.exe.",
+        "event": {
+          "EventID": 8,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6412,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Temp\\helper.exe",
+          "TargetProcessId": 4020,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "NewThreadId": 6001,
+          "StartAddress": "0x000001A2B3C40000",
+          "StartModule": "",
+          "StartFunction": "",
+          "SourceUser": "ANDES\\jperez",
+          "TargetUser": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

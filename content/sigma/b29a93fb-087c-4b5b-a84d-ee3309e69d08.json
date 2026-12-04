@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "b29a93fb-087c-4b5b-a84d-ee3309e69d08",
+    "title": "Manipulation of User Computer or Group Security Principals Across AD",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_directoryservices_accountmanagement.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_directoryservices_accountmanagement.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1136.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell hizo referencia al namespace .NET System.DirectoryServices.AccountManagement, que permite crear, modificar o eliminar usuarios, equipos y grupos en Active Directory. Puede tratarse de la creación de una cuenta de dominio para mantener acceso o de un script administrativo habitual.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene la cadena System.DirectoryServices.AccountManagement, por ejemplo mediante Add-Type o [System.DirectoryServices.AccountManagement.UserPrincipal].",
+      "why_it_matters": "Un atacante puede usar esta API para crear cuentas de dominio o agregarlas a grupos privilegiados sin el módulo ActiveDirectory. Así obtiene acceso persistente en todo el dominio (ATT&CK T1136.002, Create Account: Domain Account).",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y reconstruya los scripts divididos en varias partes con ScriptBlockId. Busque UserPrincipal, GroupPrincipal, ComputerPrincipal, SetPassword, Save() y Members.Add.",
+        "Identifique el usuario y el host que ejecutaron el script. Verifique si el usuario es un administrador de AD esperado y si el host es una estación o un servidor de administración.",
+        "Revise en los controladores de dominio los eventos 4720 (usuario creado), 4728/4732/4756 (miembro agregado a un grupo) y 4741 (equipo creado) en un rango de +/- 15 minutos.",
+        "Revise la creación de procesos en el host: el proceso padre de PowerShell, la línea de comandos y si el script se ejecutó desde una ruta temporal, de descargas o con permisos de escritura para el usuario.",
+        "Busque alertas previas para el mismo usuario o host, en especial de robo de credenciales, PowerShell codificado o movimiento lateral.",
+        "Confirme con el responsable de la cuenta o con gestión de cambios si la actividad estaba planificada."
+      ],
+      "false_positives": [
+        "Scripts administrativos legítimos que crean, deshabilitan o auditan usuarios y grupos.",
+        "Automatización de gestión de identidades o de altas de personal que se ejecuta con cuentas de servicio.",
+        "Herramientas de mesa de ayuda o reportes programados que consultan la membresía de grupos mediante AccountManagement."
+      ],
+      "response_steps": [
+        "Si la actividad no estaba autorizada, preserve la evidencia y luego deshabilite las cuentas creadas y retire las membresías de grupo inesperadas.",
+        "Restablezca las credenciales de la cuenta que ejecutó el script y revise sus inicios de sesión recientes.",
+        "Aísle el host de origen si encuentra otros indicios de compromiso y recolecte el script y los logs de PowerShell.",
+        "Busque y elimine mecanismos de persistencia, como tareas programadas o servicios. Documente los scripts aprobados para ajustar la regla."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque esta API se usa con frecuencia en tareas administrativas legítimas, pero su uso no autorizado permite obtener persistencia en todo el dominio."
+    },
+    "en": {
+      "summary": "A PowerShell script block referenced the .NET System.DirectoryServices.AccountManagement namespace, which can create, modify or delete users, computers and groups in Active Directory. This may be someone creating a domain account to keep access, or it may be ordinary admin scripting.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains the string System.DirectoryServices.AccountManagement, for example via Add-Type or [System.DirectoryServices.AccountManagement.UserPrincipal].",
+      "why_it_matters": "Attackers can use this API to create domain accounts or add accounts to privileged groups without the ActiveDirectory module. This gives them persistent access across the domain (ATT&CK T1136.002, Create Account: Domain Account).",
+      "triage_steps": [
+        "Read the full ScriptBlockText and rebuild multi-part scripts using ScriptBlockId. Look for UserPrincipal, GroupPrincipal, ComputerPrincipal, SetPassword, Save() and Members.Add calls.",
+        "Identify the executing user and host. Check whether the user is an expected AD administrator and the host is an admin workstation or management server.",
+        "Check domain controller logs for 4720 (user created), 4728/4732/4756 (group member added) and 4741 (computer created) within +/- 15 minutes.",
+        "Pivot to process creation on the host: check the PowerShell parent process, the command line and whether the script ran from a temp, download or user-writable path.",
+        "Look for earlier alerts for the same user or host, especially credential access, encoded PowerShell or lateral movement.",
+        "Confirm with the account owner or change management whether the activity was planned."
+      ],
+      "false_positives": [
+        "Legitimate administrative scripts that provision, disable or audit users and groups.",
+        "Identity management or onboarding automation running under service accounts.",
+        "Helpdesk tools or scheduled reports that query group membership through AccountManagement."
+      ],
+      "response_steps": [
+        "If the activity was not authorized, disable any newly created accounts and remove unexpected group memberships once the evidence is preserved.",
+        "Reset credentials for the account that ran the script and review its recent logons.",
+        "Isolate the source host if you find other signs of compromise, and collect the script and PowerShell logs.",
+        "Find and remove persistence such as scheduled tasks or services, then document approved scripts so they can be tuned out."
+      ],
+      "severity_rationale": "Medium fits because this API is often used for legitimate administration, but unauthorized use directly enables persistence across the domain."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Script creates a new domain user with the AccountManagement API (Atomic Red Team style).",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "6f1c2a3e-1b2c-4d5e-8f90-123456789abc",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\setup.ps1",
+          "ScriptBlockText": "Add-Type -AssemblyName System.DirectoryServices.AccountManagement; $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('Domain'); $u = New-Object System.DirectoryServices.AccountManagement.UserPrincipal($ctx); $u.SamAccountName = 'svc-backup2'; $u.SetPassword('Placeholder!123'); $u.Enabled = $true; $u.Save()"
+        }
+      },
+      {
+        "description": "Script adds a user to Domain Admins through GroupPrincipal; the namespace is written in lowercase.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockId": "0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d",
+          "Path": "",
+          "ScriptBlockText": "$ctx = [system.directoryservices.accountmanagement.PrincipalContext]::new('Domain'); $g = [system.directoryservices.accountmanagement.GroupPrincipal]::FindByIdentity($ctx,'Domain Admins'); $g.Members.Add($ctx,'SamAccountName','svc-backup2'); $g.Save()"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin creates a user with the ActiveDirectory module; the AccountManagement namespace is not referenced.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "ADM-01.andes.example.com",
+          "ScriptBlockId": "11112222-3333-4444-5555-666677778888",
+          "Path": "C:\\Scripts\\onboard.ps1",
+          "ScriptBlockText": "Import-Module ActiveDirectory; New-ADUser -Name 'Maria Lopez' -SamAccountName mlopez -Path 'OU=Users,DC=andes,DC=example,DC=com' -Enabled $true"
+        }
+      },
+      {
+        "description": "Script uses the related System.DirectoryServices namespace (DirectorySearcher) but not AccountManagement.",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "99998888-7777-6666-5555-444433332222",
+          "Path": "",
+          "ScriptBlockText": "$s = New-Object System.DirectoryServices.DirectorySearcher; $s.Filter = '(samAccountName=jperez)'; $s.FindOne()"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

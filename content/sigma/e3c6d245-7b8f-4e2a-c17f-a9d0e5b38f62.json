@@ -1,0 +1,151 @@
+{
+  "rule": {
+    "id": "e3c6d245-7b8f-4e2a-c17f-a9d0e5b38f62",
+    "title": "Potentially Suspicious Explicit Credential Local Logon",
+    "level": "medium",
+    "status": "experimental",
+    "author": "Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/builtin/security/win_security_explicit_credential_local_logon.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_explicit_credential_local_logon.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1134",
+      "T1134.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso fuera de las carpetas de Windows y Program Files usó credenciales explícitas de otra cuenta para iniciar sesión en el equipo local (evento 4648 hacia localhost). Puede indicar el uso de credenciales robadas para ejecutar código como un usuario local con más privilegios.",
+      "what_it_detects": "Evento de seguridad 4648 donde TargetServerName, TargetInfo o IpAddress apuntan a localhost (127.0.0.1 o ::1), SubjectUserName es distinto de TargetUserName, el sujeto no es una cuenta de equipo ($) y ProcessName no está bajo C:\\Windows\\System32, SysWOW64, WinSxS ni Program Files.",
+      "why_it_matters": "Proporcionar localmente las credenciales de otra cuenta permite obtener su token y actuar con sus privilegios (ATT&CK T1134 Access Token Manipulation, T1134.003 Make and Impersonate Token). Una ruta de proceso inusual sugiere una herramienta descargada, no una utilidad del sistema.",
+      "triage_steps": [
+        "Revise SubjectUserName, TargetUserName y ProcessName. Determine si la cuenta destino es administrador, de servicio u otra cuenta privilegiada.",
+        "Analice la ruta de ProcessName: perfil de usuario, Temp, Downloads, ProgramData o carpetas públicas son más sospechosas. Obtenga hash y firmante y consulte su reputación.",
+        "Pivote a la creación del proceso (Sysmon 1 o 4688) por ProcessId en el mismo host +/- 15 minutos: proceso padre, línea de comandos y procesos hijos.",
+        "Busque el evento 4624 (tipo de logon 2, 9 u 11) de TargetUserName inmediatamente después, el 4672 de privilegios especiales y procesos nuevos con ese usuario.",
+        "Verifique si SubjectUserName suele usar las credenciales de TargetUserName y si la sesión era interactiva o remota.",
+        "Revise alertas previas del host y de ambos usuarios: volcado de credenciales, logons fallidos (4625) o descargas sospechosas."
+      ],
+      "false_positives": [
+        "Funciones tipo RunAs en aplicaciones instaladas por el usuario fuera de Program Files, como herramientas administrativas portables.",
+        "Scripts administrativos o de despliegue con credenciales explícitas desde rutas no estándar, como C:\\Scripts o el perfil del usuario.",
+        "Personal de mesa de ayuda que se eleva con una cuenta administrativa separada mediante una utilidad portable."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y con el dueño de TargetUserName si el logon era esperado; conserve el binario y los eventos relacionados.",
+        "Si no está autorizado, aísle el host y deshabilite o restablezca la contraseña de TargetUserName, y de SubjectUserName si está comprometida.",
+        "Tras recolectar evidencia, elimine el binario malicioso y la persistencia; busque el mismo hash o ruta en otros endpoints.",
+        "Determine cómo se obtuvieron las credenciales, rote los secretos expuestos y restablezca el acceso normal cuando el host esté limpio."
+      ],
+      "severity_rationale": "Media es adecuada porque un logon local con credenciales explícitas desde rutas no estándar es un indicio creíble de escalamiento, aunque herramientas portables y scripts también lo generan."
+    },
+    "en": {
+      "summary": "A process outside the Windows and Program Files folders used explicit credentials for a different account to log on to the local machine (Event 4648 targeting localhost). This may be someone using stolen credentials to run code as a more privileged local user.",
+      "what_it_detects": "Security Event ID 4648 where TargetServerName, TargetInfo or IpAddress points to localhost (127.0.0.1 or ::1), SubjectUserName differs from TargetUserName, the subject is not a computer account ($), and ProcessName is not under C:\\Windows\\System32, SysWOW64, WinSxS or Program Files.",
+      "why_it_matters": "Supplying another account's credentials locally lets an attacker get that account's token and run with its privileges (ATT&CK T1134 Access Token Manipulation, T1134.003 Make and Impersonate Token). An unusual process path suggests a dropped tool, not a built-in utility.",
+      "triage_steps": [
+        "Read SubjectUserName, TargetUserName and ProcessName. Note whether the target is an administrator, service or other privileged account.",
+        "Check the ProcessName path: user profile, Temp, Downloads, ProgramData or public folders are more suspicious. Get the file hash and signer and check reputation.",
+        "Pivot to process creation (Sysmon 1 or 4688) for ProcessId on the same host +/- 15 minutes: parent process, command line, child processes.",
+        "Look for Event 4624 (logon type 2, 9 or 11) for TargetUserName right after, plus 4672 special privileges and new processes running as the target user.",
+        "Ask whether SubjectUserName normally uses TargetUserName's credentials and whether the session was interactive or remote.",
+        "Review earlier alerts for the host and both users: credential dumping, failed logons (4625) or suspicious downloads."
+      ],
+      "false_positives": [
+        "RunAs-style features in user-installed applications outside Program Files, such as portable admin tools.",
+        "Administrative or deployment scripts using explicit credentials from non-standard paths like C:\\Scripts or a user profile.",
+        "Help desk staff elevating with a separate admin account through a portable utility."
+      ],
+      "response_steps": [
+        "Confirm with the user and the owner of TargetUserName whether the logon was expected; keep the binary and the related events.",
+        "If not authorized, isolate the host and disable or reset the password of TargetUserName, and of SubjectUserName if it is compromised.",
+        "Remove the malicious binary and any persistence after collecting evidence; hunt for the same hash or path on other endpoints.",
+        "Find how the credentials were obtained, rotate exposed secrets and restore normal access once the host is clean."
+      ],
+      "severity_rationale": "Medium fits because local explicit-credential logons from non-standard paths are a credible privilege escalation sign, but portable tools and admin scripts also cause them."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unsigned binary in the user's Temp folder logs on locally as a different admin account",
+        "event": {
+          "EventID": 4648,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "TargetUserName": "adm_local",
+          "TargetDomainName": "WS-0142",
+          "TargetServerName": "localhost",
+          "TargetInfo": "localhost",
+          "IpAddress": "::1",
+          "IpPort": "0",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Users\\jperez\\AppData\\Local\\Temp\\svchelper.exe"
+        }
+      },
+      {
+        "description": "Tool in ProgramData uses explicit credentials, matched via IpAddress 127.0.0.1",
+        "event": {
+          "EventID": 4648,
+          "Computer": "WS-0207.andes.example.com",
+          "SubjectUserName": "mrojas",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "Administrator",
+          "TargetDomainName": "WS-0207",
+          "TargetServerName": "WS-0207",
+          "TargetInfo": "WS-0207",
+          "IpAddress": "127.0.0.1",
+          "IpPort": "0",
+          "ProcessId": "0x2210",
+          "ProcessName": "C:\\ProgramData\\Updater\\upd.exe"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Built-in runas.exe from System32 is excluded by the system process filter",
+        "event": {
+          "EventID": 4648,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "adm_local",
+          "TargetDomainName": "WS-0142",
+          "TargetServerName": "localhost",
+          "TargetInfo": "localhost",
+          "IpAddress": "::1",
+          "IpPort": "0",
+          "ProcessId": "0x0f10",
+          "ProcessName": "C:\\Windows\\System32\\runas.exe"
+        }
+      },
+      {
+        "description": "Same user as subject and target, excluded by the fieldref filter",
+        "event": {
+          "EventID": 4648,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "TargetUserName": "jperez",
+          "TargetDomainName": "ANDES",
+          "TargetServerName": "localhost",
+          "TargetInfo": "localhost",
+          "IpAddress": "127.0.0.1",
+          "IpPort": "0",
+          "ProcessId": "0x1a2c",
+          "ProcessName": "C:\\Users\\jperez\\Tools\\portable-admin.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

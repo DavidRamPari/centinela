@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "95afc12e-3cbb-40c3-9340-84a032e596a3",
+    "title": "Service Registry Permissions Weakness Check",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_get_acl_service.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_get_acl_service.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.011"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script de PowerShell usó Get-Acl para leer los permisos de claves de servicio en HKLM\\SYSTEM\\CurrentControlSet\\Services. Puede ser reconocimiento para encontrar servicios con permisos débiles en el registro antes de secuestrarlos.",
+      "what_it_detects": "Eventos 4104 de Script Block Logging cuyo ScriptBlockText contiene tanto 'get-acl' como la ruta del proveedor 'REGISTRY::HKLM\\SYSTEM\\CurrentControlSet\\Services\\'.",
+      "why_it_matters": "Si un usuario sin privilegios puede modificar la clave de un servicio, puede cambiar ImagePath o agregar Parameters para ejecutar su payload como SYSTEM al iniciar el servicio (T1574.011, Services Registry Permissions Weakness). Esto da escalamiento de privilegios y persistencia.",
+      "triage_steps": [
+        "Lee el ScriptBlockText completo: ¿consulta todos los servicios (Services\\*) o uno específico? ¿Filtra por FullControl, SetValue o grupos como Users o Everyone?",
+        "Identifica al usuario y el host. Valida si es un administrador o una cuenta de servicio de inventario conocida.",
+        "Reconstruye el script con el ScriptBlockId y revisa el campo Path para ver si viene de un archivo .ps1 y dónde está ubicado.",
+        "Busca el proceso de PowerShell (4688/Sysmon 1) y su ParentImage; desconfía de Office, navegadores, wscript o shells remotos.",
+        "En el mismo host, en un rango de +/- 15 minutos, busca cambios en el registro de Services (Sysmon 13, ImagePath), creación o reinicio de servicios (7045, sc.exe) y otras herramientas de enumeración.",
+        "Revisa las alertas previas del mismo usuario y host, por ejemplo de PowerUp, WinPEAS o acceso inicial."
+      ],
+      "false_positives": [
+        "Scripts administrativos legítimos que auditan permisos de servicios o el hardening.",
+        "Herramientas de cumplimiento, inventario o escaneo de vulnerabilidades que ejecutan PowerShell.",
+        "Ejercicios de red team o pruebas de Atomic Red Team autorizadas."
+      ],
+      "response_steps": [
+        "Confirma con el dueño del host o del usuario si la actividad estaba autorizada y planificada.",
+        "Si no lo estaba, revisa los ImagePath de los servicios y compáralos con una línea base; busca binarios en rutas que el usuario pueda escribir.",
+        "Si hay modificaciones maliciosas, aísla el endpoint, preserva evidencia y deshabilita o restablece la credencial afectada.",
+        "Restaura los valores originales del registro y corrige las ACL débiles de las claves de servicio detectadas.",
+        "Documenta los scripts legítimos y crea exclusiones acotadas por ruta del script y cuenta."
+      ],
+      "severity_rationale": "Es medium porque leer ACL es reconocimiento sin cambios, aunque frecuentemente precede al secuestro de servicios para escalar privilegios."
+    },
+    "en": {
+      "summary": "A PowerShell script used Get-Acl to read permissions on service keys under HKLM\\SYSTEM\\CurrentControlSet\\Services. This may be reconnaissance for services with weak registry permissions that can be hijacked.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains both 'get-acl' and the provider path 'REGISTRY::HKLM\\SYSTEM\\CurrentControlSet\\Services\\'.",
+      "why_it_matters": "If a low-privileged user can modify a service key, they can change ImagePath or Parameters so their payload runs as SYSTEM when the service starts (T1574.011, Services Registry Permissions Weakness). This leads to privilege escalation and persistence.",
+      "triage_steps": [
+        "Read the full ScriptBlockText: does it enumerate all services (Services\\*) or one service? Does it filter for FullControl, SetValue or groups such as Users or Everyone?",
+        "Identify the user and host. Check whether this is an admin or a known inventory service account.",
+        "Rebuild the script using ScriptBlockId and check the Path field for the source .ps1 file and its location.",
+        "Find the PowerShell process (4688/Sysmon 1) and its ParentImage; be wary of Office, browsers, wscript or remote shells.",
+        "On the same host within +/- 15 minutes, look for Services registry writes (Sysmon 13, ImagePath), service creation or restarts (7045, sc.exe) and other enumeration tools.",
+        "Review earlier alerts for the same user and host, such as PowerUp, WinPEAS or initial access activity."
+      ],
+      "false_positives": [
+        "Legitimate administrative scripts auditing service permissions or hardening.",
+        "Compliance, inventory or vulnerability scanning tools that run PowerShell.",
+        "Authorized red team exercises or Atomic Red Team tests."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or user whether the activity was authorized and planned.",
+        "If not, review service ImagePath values against a baseline; look for binaries in user-writable paths.",
+        "If malicious changes exist, isolate the endpoint, preserve evidence and disable or reset the affected credentials.",
+        "Restore original registry values and fix weak ACLs on the identified service keys.",
+        "Document legitimate scripts and add narrow exclusions by script path and account."
+      ],
+      "severity_rationale": "Medium fits because reading ACLs is non-modifying reconnaissance, yet it commonly precedes service hijacking for privilege escalation."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Enumeration of ACLs on all service registry keys via the REGISTRY:: provider",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "get-acl REGISTRY::HKLM\\SYSTEM\\CurrentControlSet\\Services\\* | FL",
+          "ScriptBlockId": "3f1c2a9e-7b44-4d1a-9c2e-1a2b3c4d5e6f",
+          "Path": "",
+          "UserID": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "ACL check of a single service key from a script file",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockText": "$acl = Get-Acl -Path 'REGISTRY::HKLM\\SYSTEM\\CurrentControlSet\\Services\\UpdaterSvc\\'; $acl.Access | Where-Object { $_.IdentityReference -match 'Users' }",
+          "ScriptBlockId": "8a7d6c5b-4e3f-4a2b-8c1d-0f9e8d7c6b5a",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\chk.ps1",
+          "UserID": "ANDES\\jperez"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Get-Acl on service keys using the HKLM: PSDrive, not the REGISTRY:: provider path",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockText": "Get-Acl -Path HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Spooler | Format-List",
+          "ScriptBlockId": "b1c2d3e4-f5a6-4b7c-8d9e-0a1b2c3d4e5f",
+          "Path": "C:\\Scripts\\Audit-Spooler.ps1",
+          "UserID": "ANDES\\admin.mrojas"
+        }
+      },
+      {
+        "description": "Reading a service key value without Get-Acl",
+        "event": {
+          "EventID": 4104,
+          "Computer": "SRV-APP-07.andes.example.com",
+          "ScriptBlockText": "Get-ItemProperty -Path 'REGISTRY::HKLM\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\' -Name ImagePath",
+          "ScriptBlockId": "c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f",
+          "Path": "",
+          "UserID": "ANDES\\svc.inventario"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

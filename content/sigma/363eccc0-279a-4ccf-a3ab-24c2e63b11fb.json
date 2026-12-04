@@ -1,0 +1,121 @@
+{
+  "rule": {
+    "id": "363eccc0-279a-4ccf-a3ab-24c2e63b11fb",
+    "title": "Powershell Create Scheduled Task",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_cmdlet_scheduled_task.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_cmdlet_scheduled_task.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1053.005"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell usó cmdlets de ScheduledTasks o Invoke-CimMethod sobre la clase CIM PS_ScheduledTask para crear o registrar una tarea programada. Puede ser automatización administrativa o un intento de persistencia o ejecución.",
+      "what_it_detects": "Eventos de Script Block Logging (4104) cuyo ScriptBlockText contiene New-ScheduledTask*/Register-ScheduledTask, o Invoke-CimMethod con -ClassName PS_ScheduledTask en Root\\Microsoft\\Windows\\TaskScheduler. La regla excluye el código autogenerado del módulo ScheduledTasks (cmdletization).",
+      "why_it_matters": "Los atacantes usan tareas programadas (ATT&CK T1053.005) para ejecutar payloads, sobrevivir a reinicios y correr código como SYSTEM u otra cuenta. Así logran persistencia, ejecución y una posible escalada de privilegios.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y reconstruya los bloques divididos con ScriptBlockId. Anote el nombre de la tarea, Execute/Argument de la acción, el trigger y el principal (UserId, RunLevel Highest).",
+        "Revise qué ejecuta la acción. Son sospechosos PowerShell codificado, cmd, mshta, rundll32 o binarios en %TEMP%, AppData o ProgramData.",
+        "Identifique el proceso padre de PowerShell (4688/Sysmon 1) en el mismo host, +/- 15 minutos. Si el padre es Office, un navegador o WMI, escale.",
+        "Confirme que la tarea existe con Get-ScheduledTask o en C:\\Windows\\System32\\Tasks. Revise los eventos 4698 y TaskScheduler 106/200 para el registro y las ejecuciones.",
+        "Verifique si el usuario y el host suelen ejecutar este tipo de automatización. Compare con sus herramientas de despliegue y con alertas previas de la misma entidad.",
+        "Busque conexiones de red o archivos creados por el payload de la tarea."
+      ],
+      "false_positives": [
+        "Administradores o herramientas de despliegue (SCCM, Intune, scripts de GPO) que crean tareas de mantenimiento.",
+        "Instaladores y actualizadores de software que registran tareas mediante PowerShell.",
+        "Pruebas de red team o de Atomic Red Team para T1053.005."
+      ],
+      "response_steps": [
+        "Confirme con el responsable o con los registros de cambios si la tarea es legítima antes de modificar nada.",
+        "Si es maliciosa, aísle el host y exporte como evidencia el XML de la tarea y el payload antes de deshabilitarla.",
+        "Deshabilite y luego elimine la tarea, borre el payload y restablezca las credenciales usadas en el principal.",
+        "Busque el mismo nombre de tarea o la misma acción en otros endpoints; luego restaure el host y vigile si se repite."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque crear tareas con PowerShell es una señal fuerte de persistencia, pero también es común en la administración legítima, así que el contexto decide."
+    },
+    "en": {
+      "summary": "A PowerShell script block used ScheduledTasks cmdlets or Invoke-CimMethod against the PS_ScheduledTask CIM class to build or register a scheduled task. This may be admin automation or an attempt at persistence or execution.",
+      "what_it_detects": "Script Block Logging events (4104) whose ScriptBlockText contains New-ScheduledTask*/Register-ScheduledTask, or Invoke-CimMethod with -ClassName PS_ScheduledTask in Root\\Microsoft\\Windows\\TaskScheduler. The rule excludes the auto-generated ScheduledTasks module code (cmdletization).",
+      "why_it_matters": "Attackers use scheduled tasks (ATT&CK T1053.005) to run payloads, survive reboots and run code as SYSTEM or another account. That gives them persistence, execution and possible privilege escalation.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and rebuild split blocks using ScriptBlockId. Note the task name, the action's Execute/Argument values, the trigger and the principal (UserId, RunLevel Highest).",
+        "Look at what the action runs. Encoded PowerShell, cmd, mshta, rundll32, or binaries in %TEMP%, AppData or ProgramData are suspicious.",
+        "Find the parent of the PowerShell process (4688/Sysmon 1) on the same host within +/- 15 minutes. Office, browser or WMI parents call for escalation.",
+        "Confirm the task exists with Get-ScheduledTask or under C:\\Windows\\System32\\Tasks. Check events 4698 and TaskScheduler 106/200 for registration and runs.",
+        "Check whether the user and host normally run this kind of automation. Compare with your software deployment tools and earlier alerts for the same entity.",
+        "Look for network connections or file drops that the task's payload made."
+      ],
+      "false_positives": [
+        "Administrators or deployment tools (SCCM, Intune, GPO scripts) creating maintenance tasks.",
+        "Software installers and updaters that register tasks through PowerShell.",
+        "Red-team or Atomic Red Team T1053.005 tests."
+      ],
+      "response_steps": [
+        "Confirm with the owner or change records whether the task is legitimate before you change anything.",
+        "If it is malicious, isolate the host and export the task XML and payload as evidence before disabling the task.",
+        "Disable and then remove the task, delete the payload, and reset credentials embedded in the principal.",
+        "Hunt for the same task name or action across other endpoints, then restore the host and monitor it for recurrence."
+      ],
+      "severity_rationale": "Medium fits because scheduled-task creation through PowerShell is a strong persistence signal but also common in legitimate administration, so context decides."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Cmdlet-based task running encoded PowerShell from AppData at logon as SYSTEM",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "6f1c2a9e-1b3d-4c5e-9a7f-0d2e4b6c8a10",
+          "ScriptBlockText": "$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-w hidden -enc SQBFAFgA'; $t = New-ScheduledTaskTrigger -AtLogOn; Register-ScheduledTask -TaskName 'OneDriveSync' -Action $a -Trigger $t -User 'SYSTEM' -RunLevel Highest",
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\s.ps1"
+        }
+      },
+      {
+        "description": "Invoke-CimMethod against PS_ScheduledTask class",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d",
+          "ScriptBlockText": "Invoke-CimMethod -ClassName PS_ScheduledTask -NameSpace 'Root\\Microsoft\\Windows\\TaskScheduler' -MethodName 'RegisterByXml' -Arguments @{ Force = $true; Xml = $xml; TaskName = 'Updater' }",
+          "Path": ""
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Auto-generated ScheduledTasks module cmdletization code excluded by the filter",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "11112222-3333-4444-5555-666677778888",
+          "ScriptBlockText": "function Register-ScheduledTask { param($__cmdletization_methodParameter) [Microsoft.Management.Infrastructure.CimInstance]$x = $null } Microsoft.PowerShell.Core\\Export-ModuleMember -Function Register-ScheduledTask",
+          "Path": "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules\\ScheduledTasks\\ScheduledTasks.cdxml"
+        }
+      },
+      {
+        "description": "Only reading existing tasks, no creation cmdlets",
+        "event": {
+          "EventID": 4104,
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "99998888-7777-6666-5555-444433332222",
+          "ScriptBlockText": "Get-ScheduledTask -TaskPath '\\Microsoft\\Windows\\Defrag\\' | Get-ScheduledTaskInfo",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

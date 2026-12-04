@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "cdfa73b6-3c9d-4bb8-97f8-ddbd8921f5c5",
+    "title": "Potential Unconstrained Delegation Discovery Via Get-ADComputer - ScriptBlock",
+    "level": "medium",
+    "status": "experimental",
+    "author": "frack113",
+    "path": "windows/powershell/powershell_script/posh_ps_potential_unconstrained_delegation_discovery.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_potential_unconstrained_delegation_discovery.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1018",
+      "T1558",
+      "T1589.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell consultó atributos de delegación en Active Directory, normalmente con Get-ADComputer, para listar cuentas con delegación sin restricciones, restringida o basada en recursos.",
+      "what_it_detects": "Eventos 4104 de Script Block Logging en los que ScriptBlockText contiene -Properties seguido de TrustedForDelegation, TrustedToAuthForDelegation, msDS-AllowedToDelegateTo o PrincipalsAllowedToDelegateToAccount, o un filtro LDAP sobre el flag 524288 (TRUSTED_FOR_DELEGATION) de userAccountControl.",
+      "why_it_matters": "Los atacantes enumeran la delegación para encontrar equipos que guardan en caché los TGT de Kerberos de los usuarios. Si comprometen uno, pueden robar o falsificar tickets (T1558) y moverse lateralmente. Es descubrimiento de sistemas remotos (T1018) previo al acceso a credenciales.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y reconstruya los bloques fragmentados por ScriptBlockId. Identifique el cmdlet, el filtro, las propiedades solicitadas y cualquier exportación a archivo.",
+        "Identifique el usuario y el host (Computer). Verifique si el usuario administra AD o infraestructura y si suele trabajar desde ese host.",
+        "Revise el proceso padre de powershell.exe en el host en +/- 15 minutos. Busque comandos codificados, evasión de AMSI o módulos descargados como PowerView.",
+        "Busque otro reconocimiento de AD del mismo usuario y host: consultas de SPN con Get-ADUser, BloodHound/SharpHound, nltest o un volumen alto de LDAP.",
+        "Busque abuso posterior de Kerberos: eventos 4769 hacia los hosts con delegación, cadenas de Rubeus o Mimikatz e inicios de sesión nuevos en los equipos descubiertos.",
+        "Revise alertas previas del usuario y del host, y si un ticket de cambio o una auditoría justifica la consulta."
+      ],
+      "false_positives": [
+        "Administradores que usan el módulo ActiveDirectory para auditar o depurar la configuración de delegación.",
+        "Scripts de evaluación de seguridad, health checks de AD o herramientas de cumplimiento ejecutados por personal autorizado.",
+        "Trabajos de cambio que configuran delegación restringida o basada en recursos para servicios."
+      ],
+      "response_steps": [
+        "Confirme con el usuario o su jefe si la consulta estaba autorizada. Si está documentada, cierre la alerta como benigna.",
+        "Si no estaba autorizada, aísle el host y restablezca o deshabilite las credenciales de la cuenta. Conserve los logs de PowerShell y la memoria.",
+        "Revise los hosts con delegación que encontró la consulta en busca de compromiso y de tickets privilegiados en caché.",
+        "Reduzca la exposición: elimine la delegación sin restricciones cuando sea posible y agregue las cuentas privilegiadas a Protected Users o márquelas como sensibles."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque la consulta es común en la administración legítima de AD, pero también es un paso previo habitual al abuso de la delegación de Kerberos, así que el contexto decide."
+    },
+    "en": {
+      "summary": "A PowerShell script block queried Active Directory for delegation attributes, usually with Get-ADComputer, to list accounts configured for unconstrained, constrained or resource-based delegation.",
+      "what_it_detects": "Script Block Logging (event 4104) where ScriptBlockText contains -Properties followed by TrustedForDelegation, TrustedToAuthForDelegation, msDS-AllowedToDelegateTo or PrincipalsAllowedToDelegateToAccount, or an LDAP filter for the userAccountControl flag 524288 (TRUSTED_FOR_DELEGATION).",
+      "why_it_matters": "Attackers enumerate delegation to find hosts that cache users' Kerberos TGTs. Compromising such a host lets them steal or forge tickets (T1558) and move laterally. This is remote system discovery (T1018) carried out before credential access.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and rebuild multi-part blocks by ScriptBlockId. Note the cmdlet, the filter, the properties requested and any export to a file.",
+        "Identify the user and host (Computer). Check whether the user is an AD or infrastructure administrator and whether they normally work from that host.",
+        "Review the parent process of powershell.exe on the host within +/- 15 minutes. Look for encoded commands, AMSI bypasses or downloaded modules such as PowerView.",
+        "On the same host and user, look for other AD reconnaissance: Get-ADUser SPN queries, BloodHound/SharpHound, nltest or LDAP-heavy activity.",
+        "Look for follow-on Kerberos abuse: 4769 ticket requests to delegation hosts, Rubeus or Mimikatz strings, and new logons to the hosts that were discovered.",
+        "Check earlier alerts for this user and host, and whether a change ticket or audit task explains the query."
+      ],
+      "false_positives": [
+        "Administrators running the ActiveDirectory module to audit or clean up delegation settings.",
+        "Security assessment scripts, AD health checks or compliance tools (for example PingCastle-style audits) run by authorized staff.",
+        "Change work that configures constrained or resource-based delegation for services."
+      ],
+      "response_steps": [
+        "Confirm with the user or their manager whether the query was authorized. Close the alert as benign if it is documented.",
+        "If unauthorized, isolate the host and reset or disable the account's credentials. Preserve PowerShell logs and memory.",
+        "Review the delegation-enabled hosts found by the query for signs of compromise and cached privileged tickets.",
+        "Reduce exposure: remove unconstrained delegation where possible and add privileged accounts to Protected Users or mark them sensitive."
+      ],
+      "severity_rationale": "Medium fits because the query is common in legitimate AD administration, but it is also a standard step before Kerberos delegation abuse, so context decides."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Get-ADComputer listing computers trusted for unconstrained delegation",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "5d2f8a1c-3b7e-4c1a-9f0e-2a6b8c4d1e01",
+          "ScriptBlockText": "Get-ADComputer -Filter {TrustedForDelegation -eq $true -and PrimaryGroupID -eq 515} -Properties TrustedForDelegation,ServicePrincipalName,Description",
+          "Path": ""
+        }
+      },
+      {
+        "description": "LDAP filter on userAccountControl bit 524288",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0187.andes.example.com",
+          "ScriptBlockId": "9a1e7c3b-0f4d-4e2a-8b6c-7d5e3f2a1b02",
+          "ScriptBlockText": "Get-ADComputer -LDAPFilter \"(userAccountControl:1.2.840.113556.1.4.803:=524288)\" | Select-Object Name,DNSHostName",
+          "Path": "C:\\Users\\jperez\\Documents\\recon.ps1"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Routine inventory query with Get-ADComputer and no delegation attributes",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "ADM-SRV-01.andes.example.com",
+          "ScriptBlockId": "1c4b2e7a-6d3f-4a9b-b0e1-8f2c5d7a9e03",
+          "ScriptBlockText": "Get-ADComputer -Filter * -Properties OperatingSystem,LastLogonDate | Export-Csv C:\\Reports\\inventory.csv -NoTypeInformation",
+          "Path": "C:\\Scripts\\inventory.ps1"
+        }
+      },
+      {
+        "description": "LDAP filter for disabled accounts (flag 2), not the delegation flag",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "ADM-SRV-01.andes.example.com",
+          "ScriptBlockId": "7e3a9c1d-2b5f-4d8e-a6c0-4f1b3e5d7a04",
+          "ScriptBlockText": "Get-ADComputer -LDAPFilter \"(userAccountControl:1.2.840.113556.1.4.803:=2)\" | Select-Object Name",
+          "Path": ""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "e3fdf743-f05b-4051-990a-b66919be1743",
+    "title": "Change User Account Associated with the FAX Service",
+    "level": "high",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_fax_change_service_user.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_fax_change_service_user.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso cambió la cuenta con la que se ejecuta el servicio de Fax de Windows a una distinta de la predeterminada, NetworkService. Esto puede servir para que el servicio de Fax ejecute código del atacante con más privilegios, como LocalSystem.",
+      "what_it_detects": "Escrituras en el registro sobre HKLM\\System\\CurrentControlSet\\Services\\Fax\\ObjectName donde Details no contiene NetworkService, por ejemplo LocalSystem o una cuenta de usuario específica.",
+      "why_it_matters": "Si un atacante modifica en el registro la cuenta de inicio de sesión de un servicio (T1112, Modify Registry), convierte un servicio poco usado en un lanzador con nivel SYSTEM. Puede usarlo para persistencia, escalamiento de privilegios o movimiento lateral remoto, sobre todo si también cambia ImagePath.",
+      "triage_steps": [
+        "Revise Details para conocer el nuevo valor de ObjectName. LocalSystem o una cuenta local o de dominio inesperada es muy sospechosa.",
+        "Identifique el Image y el User que hicieron la escritura. Anote si fue sc.exe, reg.exe, PowerShell o un proceso remoto, como svchost atendiendo el registro remoto.",
+        "Busque en el mismo host, +/- 15 minutos, otras escrituras bajo Services\\Fax, en especial ImagePath, Start, Parameters o ServiceDll.",
+        "Verifique si después se inició o reinició el servicio Fax (eventos 7036/7045 de System, 4697 de Security) y qué binario ejecutó.",
+        "Revise los procesos padre e hijo del proceso que escribió y los inicios de sesión de red (4624 tipo 3) desde orígenes remotos justo antes del cambio.",
+        "Busque alertas previas y el mismo cambio en otros hosts, lo que indicaría movimiento lateral."
+      ],
+      "false_positives": [
+        "La regla indica Unknown. Una instalación administrativa o de software de fax poco común que reconfigure la cuenta del servicio, si está documentada en un ticket de cambio.",
+        "Scripts de hardening o de gestión de configuración que definen cuentas de servicio, si están validados contra una línea base."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si el cambio estaba autorizado. Si no lo estaba, trátelo como un posible compromiso.",
+        "Contenga: aísle el endpoint si el servicio Fax ejecutó un binario no estándar o si el proceso que escribió es malicioso.",
+        "Restaure ObjectName a NT AUTHORITY\\NetworkService y el ImagePath original. Después detenga o deshabilite Fax si no se necesita.",
+        "Recolecte y analice el binario que ejecutó el servicio y busque su hash en toda la flota.",
+        "Restablezca las credenciales usadas en el cambio remoto y revise las vías de acceso administrativo."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque la cuenta del servicio Fax casi nunca cambia legítimamente, y ejecutarlo como LocalSystem da al atacante ejecución de código con nivel SYSTEM."
+    },
+    "en": {
+      "summary": "A process changed the account the Windows Fax service runs as to something other than its default, NetworkService. This can be used to make the Fax service run attacker code with higher privileges, such as LocalSystem.",
+      "what_it_detects": "Registry writes to HKLM\\System\\CurrentControlSet\\Services\\Fax\\ObjectName where Details does not contain NetworkService, for example LocalSystem or a named user account.",
+      "why_it_matters": "Changing a service's logon account by editing the registry (T1112, Modify Registry) lets an attacker turn a rarely used service into a SYSTEM-level launcher. They can use it for persistence, privilege escalation or remote lateral movement, especially if ImagePath is also changed.",
+      "triage_steps": [
+        "Read Details to see the new ObjectName value. LocalSystem or an unexpected domain/local account is highly suspicious.",
+        "Identify the writing Image and User. Note whether it was services.exe/sc.exe, reg.exe, PowerShell or a remote process such as svchost acting for remote registry.",
+        "Pivot on the same host +/- 15 minutes for other writes under Services\\Fax, especially ImagePath, Start, Parameters or ServiceDll.",
+        "Check whether the Fax service was started or restarted afterwards (System event 7036/7045, Security 4697) and which binary it ran.",
+        "Review the process creation history for the parent and child processes of the writer, plus any network logons (4624 type 3) from remote sources just before the change.",
+        "Search for earlier alerts and the same change on other hosts, which could point to lateral movement."
+      ],
+      "false_positives": [
+        "Rule lists Unknown. A rare admin or fax-software install that deliberately reconfigures the service account, if it is documented in a change ticket.",
+        "Hardening or configuration-management scripts that set service accounts, if they are validated against a baseline."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether the change was authorized. If it was not, treat it as a possible compromise.",
+        "Contain: isolate the endpoint if the Fax service ran a non-standard binary or the writer is malicious.",
+        "Restore ObjectName to NT AUTHORITY\\NetworkService and the original ImagePath, then stop or disable Fax if it is not needed.",
+        "Collect and analyze any binary the service ran, then hunt for its hash across the fleet.",
+        "Reset credentials used for the remote change and review admin access paths."
+      ],
+      "severity_rationale": "High fits because the Fax service account almost never changes legitimately, and running it as LocalSystem gives the attacker SYSTEM-level code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets the Fax service account to LocalSystem",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\Fax\\ObjectName",
+          "Details": "LocalSystem"
+        }
+      },
+      {
+        "description": "Remote registry write changes the Fax account to a domain user",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FILE-02.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\Fax\\ObjectName",
+          "Details": "ANDES\\svc_backup"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Fax service account set back to its default NetworkService (excluded by the filter)",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\Fax\\ObjectName",
+          "Details": "NT AUTHORITY\\NetworkService"
+        }
+      },
+      {
+        "description": "Change to the ObjectName of a different service, not Fax",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\sc.exe",
+          "User": "ANDES\\admin.rgomez",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\Spooler\\ObjectName",
+          "Details": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

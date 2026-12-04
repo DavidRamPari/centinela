@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "092af964-4233-4373-b4ba-d86ea2890288",
+    "title": "Add Debugger Entry To AeDebug For Persistence",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_aedebug_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_aedebug_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió en el valor Debugger de la clave AeDebug una línea de comandos que termina en .dll. Cuando una aplicación se bloquee, Windows podría ejecutar esa línea y cargar la DLL, lo que serviría como mecanismo de persistencia.",
+      "what_it_detects": "Eventos registry_set cuyo TargetObject contiene \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger y cuyo Details termina en .dll. Se excluye la configuración estándar de vsjitdebugger.exe de Visual Studio.",
+      "why_it_matters": "AeDebug define el depurador post mortem que Windows ejecuta cuando un proceso falla. Si se apunta a una DLL controlada por el atacante, por ejemplo mediante rundll32, cada fallo ejecuta su código con los privilegios de la aplicación afectada. Es un mecanismo de persistencia por ejecución activada por eventos que se ve muy poco.",
+      "triage_steps": [
+        "Revise Details: identifique la DLL y el binario que la carga (rundll32, regsvr32) y si la ruta está en directorios escribibles por el usuario, como Users, ProgramData o Temp.",
+        "Identifique el proceso (Image) y el usuario que modificaron el registro; reconstruya su árbol de procesos padre e hijos.",
+        "Verifique si en el mismo host se configuró el valor AeDebug\\Auto en 1, lo que ejecuta el depurador sin pedir confirmación.",
+        "Obtenga el hash y la firma de la DLL; consulte reputación y busque el mismo hash en otros endpoints.",
+        "Busque fallos de aplicaciones (Event ID 1000, WerFault.exe) y ejecuciones de rundll32 con esa DLL después del cambio.",
+        "Pivote en el mismo host ±15 minutos y en el mismo usuario: descargas, creación de archivos, otras claves de persistencia y alertas previas."
+      ],
+      "false_positives": [
+        "Desarrolladores que configuran depuradores post mortem como WinDbg, Visual Studio u otros, aunque es raro que el valor termine en .dll.",
+        "Herramientas legítimas de diagnóstico o de recolección de volcados de memoria que registran un componente propio en AeDebug."
+      ],
+      "response_steps": [
+        "Confirme con el dueño del equipo o con TI si el cambio está autorizado y documentado.",
+        "Si no está autorizado, aísle el endpoint y conserve la DLL y una exportación de la clave AeDebug para análisis forense.",
+        "Restaure el valor Debugger anterior o elimínelo, y vuelva Auto a su valor previo, solo después de preservar la evidencia.",
+        "Elimine la DLL maliciosa, investigue cómo se obtuvieron privilegios de administrador y restablezca las credenciales comprometidas.",
+        "Busque el mismo valor de registro y el mismo hash en toda la flota."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque el mecanismo es poco común y sospechoso, pero depende de que ocurra un fallo y existen configuraciones legítimas en equipos de desarrollo."
+    },
+    "en": {
+      "summary": "The AeDebug Debugger value was set to a command line ending in .dll. When an application crashes, Windows may run that line and load the DLL, which gives an attacker persistence.",
+      "what_it_detects": "registry_set events where TargetObject contains \\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger and Details ends with .dll. The standard Visual Studio vsjitdebugger.exe setting is excluded.",
+      "why_it_matters": "AeDebug defines the post-mortem debugger that Windows launches when a process crashes. If it points to an attacker DLL, for example through rundll32, every crash runs that code with the crashing application's privileges. This is a rarely seen persistence method based on event-triggered execution.",
+      "triage_steps": [
+        "Inspect Details: identify the DLL and its loader (rundll32, regsvr32), and check whether the path is user-writable, such as Users, ProgramData or Temp.",
+        "Identify the process (Image) and user that wrote the value, then rebuild its parent and child process tree.",
+        "Check whether AeDebug\\Auto was set to 1 on the same host, which launches the debugger without a prompt.",
+        "Get the DLL's hash and signature, check its reputation and look for the same hash on other endpoints.",
+        "Look for application crashes (Event ID 1000, WerFault.exe) and rundll32 runs that load the DLL after the change.",
+        "Pivot on the same host within ±15 minutes and on the same user: downloads, file creation, other persistence keys and earlier alerts."
+      ],
+      "false_positives": [
+        "Developers configuring post-mortem debuggers such as WinDbg or Visual Studio, although a value ending in .dll is unusual.",
+        "Legitimate diagnostic or crash-dump tools that register their own component in AeDebug."
+      ],
+      "response_steps": [
+        "Confirm with the host owner or IT whether the change is authorized and documented.",
+        "If it is not authorized, isolate the endpoint and preserve the DLL and an export of the AeDebug key.",
+        "After you preserve the evidence, restore or remove the Debugger value and set Auto back to its previous value.",
+        "Remove the malicious DLL, investigate how the attacker got admin rights and reset any compromised credentials.",
+        "Hunt for the same registry value and the same DLL hash across the fleet."
+      ],
+      "severity_rationale": "Medium fits because the technique is rare and suspicious, but it needs a crash to fire, and developer machines may have legitimate settings."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets the AeDebug Debugger value to rundll32 loading a DLL from a public folder",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "User": "ANDES\\jperez",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger",
+          "Details": "C:\\Windows\\System32\\rundll32.exe C:\\Users\\Public\\crashsvc.dll"
+        }
+      },
+      {
+        "description": "PowerShell sets the Debugger value directly to a DLL path in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "User": "ANDES\\mrojas",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger",
+          "Details": "C:\\ProgramData\\Updater\\dbghelp64.DLL"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Visual Studio sets its standard JIT debugger, which the filter excludes and which does not end in .dll",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DEV-0031",
+          "Image": "C:\\Program Files\\Microsoft Visual Studio\\Installer\\setup.exe",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger",
+          "Details": "\"C:\\WINDOWS\\system32\\vsjitdebugger.exe\" -p %ld -e %ld -j 0x%p"
+        }
+      },
+      {
+        "description": "ProcDump is installed as a post-mortem debugger with an executable command line that does not end in .dll",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-APP-02",
+          "Image": "C:\\Tools\\Sysinternals\\procdump64.exe",
+          "User": "ANDES\\admin.soporte",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger",
+          "Details": "\"C:\\Tools\\Sysinternals\\procdump64.exe\" -accepteula -j \"C:\\Dumps\" %ld %ld %p"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

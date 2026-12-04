@@ -1,0 +1,121 @@
+{
+  "rule": {
+    "id": "00321fee-ca72-4cce-b011-5415af3b9960",
+    "title": "MSSQL Destructive Query",
+    "level": "medium",
+    "status": "experimental",
+    "author": "Daniel Degasperi '@d4ns4n_'",
+    "path": "windows/builtin/application/mssqlserver/win_mssql_destructive_query.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/application/mssqlserver/win_mssql_destructive_query.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1485"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "La auditoría de SQL Server registró una sentencia TRUNCATE TABLE, DROP TABLE o DROP DATABASE. Pudo borrarse una tabla completa o una base de datos entera.",
+      "what_it_detects": "Eventos 33205 del proveedor MSSQLSERVER$AUDIT en el log Application cuyo campo Data contiene 'statement:TRUNCATE TABLE', 'statement:DROP TABLE' o 'statement:DROP DATABASE'.",
+      "why_it_matters": "Un atacante con acceso a la base de datos puede destruir datos para sabotear el negocio o borrar evidencia, después de exfiltrarlos o no (ATT&CK T1485, Data Destruction).",
+      "triage_steps": [
+        "En Data, identifique la sentencia exacta, database_name, object_name y si el objeto es productivo o temporal.",
+        "Revise server_principal_name y session_server_principal_name: ¿es un DBA, una cuenta de servicio o un login inesperado como sa?",
+        "Valide client_ip, host_name y application_name: ¿se originó desde un servidor de aplicaciones o herramienta conocida, o desde una estación inusual?",
+        "Busque una ventana de cambio aprobada o un despliegue que justifique la sentencia.",
+        "Pivotee al mismo servidor y login +/- 15 minutos: logins fallidos, SELECT masivos, BACKUP hacia rutas externas o creación de logins.",
+        "Revise alertas previas del mismo usuario e IP de origen, incluyendo uso de xp_cmdshell o cambios de permisos."
+      ],
+      "false_positives": [
+        "Transacciones legítimas de un sysadmin o DBA durante mantenimiento.",
+        "Scripts de despliegue o migración que recrean tablas o bases de prueba.",
+        "Procesos ETL que vacían tablas de staging con TRUNCATE TABLE de forma programada."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la base de datos y el dueño del login si la acción fue autorizada.",
+        "Si no lo fue, deshabilite el login o bloquee la IP de origen y preserve los registros de auditoría.",
+        "Determine el alcance de la pérdida y restaure desde el último respaldo válido tras verificar su integridad.",
+        "Revise privilegios excesivos y restrinja DROP/TRUNCATE a roles necesarios."
+      ],
+      "severity_rationale": "Medium es adecuado porque la acción es destructiva pero los administradores la ejecutan legítimamente con frecuencia, por lo que requiere contexto para confirmar abuso."
+    },
+    "en": {
+      "summary": "SQL Server auditing recorded a TRUNCATE TABLE, DROP TABLE or DROP DATABASE statement. An entire table or database may have been wiped.",
+      "what_it_detects": "Event ID 33205 from provider MSSQLSERVER$AUDIT in the Application log where the Data field contains 'statement:TRUNCATE TABLE', 'statement:DROP TABLE' or 'statement:DROP DATABASE'.",
+      "why_it_matters": "An attacker with database access can destroy data to sabotage operations or remove evidence, possibly after exfiltrating it (ATT&CK T1485, Data Destruction).",
+      "triage_steps": [
+        "In Data, read the exact statement, database_name and object_name, and decide whether the object is production or temporary.",
+        "Check server_principal_name and session_server_principal_name: a DBA, a service account, or an unexpected login such as sa?",
+        "Validate client_ip, host_name and application_name: known app server or tool, or an unusual workstation?",
+        "Look for an approved change window or deployment that explains the statement.",
+        "Pivot on the same server and login +/- 15 minutes: failed logins, bulk SELECTs, BACKUP to external paths, new logins.",
+        "Review earlier alerts for the same user and source IP, including xp_cmdshell use or permission changes."
+      ],
+      "false_positives": [
+        "Legitimate transactions by a sysadmin or DBA during maintenance.",
+        "Deployment or migration scripts that recreate tables or test databases.",
+        "Scheduled ETL jobs that empty staging tables with TRUNCATE TABLE."
+      ],
+      "response_steps": [
+        "Confirm with the database owner and the login owner whether the action was authorized.",
+        "If not, disable the login or block the source IP and preserve audit records.",
+        "Scope the data loss and restore from the last good backup after verifying its integrity.",
+        "Review excessive privileges and restrict DROP/TRUNCATE to roles that need them."
+      ],
+      "severity_rationale": "Medium fits because the action is destructive yet routinely performed by administrators, so context is required to confirm abuse."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Unexpected login drops a production table from a workstation",
+        "event": {
+          "Provider_Name": "MSSQLSERVER$AUDIT",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2025-06-10 22:41:07.1230000 sequence_number:1 action_id:DR succeeded:true session_server_principal_name:ANDES\\jperez server_principal_name:ANDES\\jperez client_ip:192.0.2.45 application_name:Microsoft SQL Server Management Studio - Query host_name:WS-0142 database_name:Ventas schema_name:dbo object_name:Clientes statement:DROP TABLE dbo.Clientes additional_information:"
+        }
+      },
+      {
+        "description": "DROP DATABASE issued by sa from an unknown host",
+        "event": {
+          "Provider_Name": "MSSQLSERVER$AUDIT",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2025-06-11 03:12:55.0000000 sequence_number:1 action_id:DR succeeded:true session_server_principal_name:sa server_principal_name:sa client_ip:203.0.113.17 application_name:sqlcmd host_name:UNKNOWN-PC database_name:Finanzas object_name:Finanzas statement:DROP DATABASE Finanzas additional_information:"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Routine SELECT audited on the same server",
+        "event": {
+          "Provider_Name": "MSSQLSERVER$AUDIT",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2025-06-10 10:05:12.0000000 sequence_number:1 action_id:SL succeeded:true server_principal_name:ANDES\\svc_app client_ip:198.51.100.20 application_name:.Net SqlClient Data Provider host_name:APP-01 database_name:Ventas schema_name:dbo object_name:Clientes statement:SELECT Id, Nombre FROM dbo.Clientes additional_information:"
+        }
+      },
+      {
+        "description": "Non-destructive DELETE with WHERE clause",
+        "event": {
+          "Provider_Name": "MSSQLSERVER$AUDIT",
+          "EventID": 33205,
+          "Channel": "Application",
+          "Computer": "SQL-PRD-01.andes.example.com",
+          "Data": "audit_schema_version:1 event_time:2025-06-10 11:20:40.0000000 sequence_number:1 action_id:DL succeeded:true server_principal_name:ANDES\\svc_etl client_ip:198.51.100.21 application_name:SSIS host_name:ETL-01 database_name:Staging schema_name:dbo object_name:Cargas statement:DELETE FROM dbo.Cargas WHERE Fecha < '2025-01-01' additional_information:"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

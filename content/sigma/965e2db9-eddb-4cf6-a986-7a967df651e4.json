@@ -1,0 +1,107 @@
+{
+  "rule": {
+    "id": "965e2db9-eddb-4cf6-a986-7a967df651e4",
+    "title": "Potential Keylogger Activity",
+    "level": "medium",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/powershell/powershell_script/posh_ps_susp_keylogger_activity.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_susp_keylogger_activity.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1056.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un bloque de script de PowerShell consultó el estado del teclado con [Windows.Input.Keyboard]::IsKeyDown, un patrón típico de keyloggers en PowerShell. Trátelo como posible captura de pulsaciones hasta comprobar que tiene un propósito legítimo.",
+      "what_it_detects": "Eventos de Script Block Logging (Event ID 4104) en los que ScriptBlockText contiene '[Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::', una llamada que lee el estado de una tecla en tiempo real.",
+      "why_it_matters": "El keylogging (ATT&CK T1056.001, Input Capture: Keylogging) permite al atacante robar contraseñas, mensajes y otros datos que se escriben con el teclado. Eso facilita el acceso a credenciales y el movimiento lateral.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo. Si el bloque está dividido, reconstrúyalo uniendo ScriptBlockId y MessageNumber. Busque bucles que consulten muchas teclas, buffers, escritura a archivos o envíos por red.",
+        "Identifique el host, el usuario y el Path del script. Verifique si el script está en una ruta donde el usuario puede escribir, como AppData o Temp.",
+        "Ubique el proceso de PowerShell y su ParentImage en los logs de creación de procesos del mismo host, en una ventana de +/- 15 minutos. Revise si usa ventanas ocultas o comandos codificados.",
+        "Busque exfiltración: archivos escritos en rutas inusuales, conexiones HTTP o SMTP salientes, o uso de Invoke-WebRequest y Send-MailMessage en bloques cercanos.",
+        "Revise si se creó persistencia en el mismo periodo, como claves Run, tareas programadas o elementos en la carpeta de inicio.",
+        "Consulte alertas previas del mismo usuario y del mismo host, y verifique si el script aparece en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos.",
+        "Herramientas internas WPF, juegos o scripts de accesibilidad que comprueban de forma legítima si se mantiene presionada una tecla modificadora como Shift o Ctrl.",
+        "Ejercicios de red team o de capacitación autorizados."
+      ],
+      "response_steps": [
+        "Confirme con el responsable para qué sirve el script. Si no tiene una justificación de negocio, escale el caso.",
+        "Aísle el endpoint y detenga el proceso de PowerShell después de recolectar el script, la memoria y los archivos de captura.",
+        "Restablezca las contraseñas de las cuentas usadas en el host desde la primera ejecución del script y revoque sus sesiones.",
+        "Elimine el script y su persistencia, y busque el mismo ScriptBlockText en el resto de los equipos."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque esta API es un indicador fuerte de keylogger, pero también la usa código WPF legítimo, así que se necesita contexto antes de escalar."
+    },
+    "en": {
+      "summary": "A PowerShell script block polled keyboard state through [Windows.Input.Keyboard]::IsKeyDown, a common pattern in PowerShell keyloggers. Treat it as possible keystroke capture until you can show a legitimate purpose.",
+      "what_it_detects": "Script Block Logging events (Event ID 4104) where ScriptBlockText contains '[Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::', which reads the live state of a key.",
+      "why_it_matters": "Keylogging (ATT&CK T1056.001, Input Capture: Keylogging) lets an attacker collect typed passwords, messages and other sensitive input. That supports credential access and later lateral movement.",
+      "triage_steps": [
+        "Read the full ScriptBlockText. Rebuild multi-part blocks by joining ScriptBlockId and MessageNumber. Look for loops polling many keys, buffers, file writes or network sends.",
+        "Identify the host, the user and the script Path. Check whether the script sits in a user-writable location such as AppData or Temp.",
+        "Find the PowerShell process and its ParentImage using process creation logs from the same host within +/- 15 minutes. Check for hidden windows or encoded commands.",
+        "Look for exfiltration: file writes to odd paths, outbound HTTP or SMTP connections, or Invoke-WebRequest and Send-MailMessage in nearby script blocks.",
+        "Check persistence created around the same time, such as Run keys, scheduled tasks or startup folder items.",
+        "Review earlier alerts for the same user and host, and check whether this script appeared on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives.",
+        "Internal WPF tools, games or accessibility scripts that legitimately check whether a modifier key such as Shift or Ctrl is held down.",
+        "Authorized red team or training exercises."
+      ],
+      "response_steps": [
+        "Confirm the script's purpose with its owner. Escalate if no business reason exists.",
+        "Isolate the endpoint and stop the PowerShell process after collecting the script, memory and any capture files.",
+        "Reset passwords for accounts used on the host since the script first ran, and revoke their sessions.",
+        "Remove the script and its persistence, then hunt for the same ScriptBlockText across the fleet."
+      ],
+      "severity_rationale": "Medium fits because this API is a strong keylogger indicator, but some legitimate WPF code also uses it, so you need context before escalating."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell keylogger loop polling keys with IsKeyDown and appending them to a file in Temp",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "3f1c2a9e-7b44-4d1a-9c2e-5a8b1e0d7f21",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Users\\jperez\\AppData\\Local\\Temp\\upd.ps1",
+          "ScriptBlockText": "Add-Type -AssemblyName PresentationCore; while($true){ foreach($k in 'A','B','C'){ if([Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::$k)){ Add-Content $env:TEMP\\k.log $k } }; Start-Sleep -Milliseconds 40 }"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Script that only reads Keyboard.Modifiers and never calls IsKeyDown",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "8a2d4c6e-1f3b-4e5a-b7c9-0d1e2f3a4b5c",
+          "MessageNumber": 1,
+          "MessageTotal": 1,
+          "Path": "C:\\Tools\\ui-helper.ps1",
+          "ScriptBlockText": "Add-Type -AssemblyName PresentationCore; $mods = [System.Windows.Input.Keyboard]::Modifiers; Write-Output \"Current modifiers: $mods\""
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

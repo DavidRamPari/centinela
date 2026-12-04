@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "ab6bffca-beff-4baa-af11-6733f296d57a",
+    "title": "Potential AD User Enumeration From Non-Machine Account",
+    "level": "medium",
+    "status": "test",
+    "author": "Maxime Thiebaut (@0xThiebaut)",
+    "path": "windows/builtin/security/win_security_ad_user_enumeration.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_ad_user_enumeration.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1087.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Una cuenta que no es de equipo leyó propiedades de un objeto de usuario de Active Directory (evento 4662). Si se repite sobre muchos usuarios en poco tiempo, puede indicar enumeración del dominio.",
+      "what_it_detects": "Eventos 4662 en un controlador de dominio donde ObjectType es la clase user (bf967aba-0de6-11d0-a285-00aa003049e2) y AccessMask incluye Read Property. Se excluyen las cuentas de equipo (SubjectUserName termina en $) y las cuentas MSOL_ de Azure AD Connect.",
+      "why_it_matters": "Enumerar usuarios del dominio (ATT&CK T1087.002, Domain Account Discovery) permite a un atacante identificar administradores, cuentas de servicio y rutas de escalamiento, por ejemplo con herramientas como BloodHound/SharpHound o PowerView. Suele preceder al movimiento lateral.",
+      "triage_steps": [
+        "Identifique SubjectUserName, SubjectDomainName y SubjectLogonId, y confirme si es un administrador, una cuenta de servicio o un usuario estándar.",
+        "Cuente los eventos 4662 de esa cuenta en +/- 15 minutos: muchos ObjectName distintos en segundos sugieren enumeración automatizada y no una consulta puntual.",
+        "Correlacione SubjectLogonId con el evento 4624 del mismo DC para obtener la IP y la estación de origen, y el tipo de inicio de sesión.",
+        "En el endpoint de origen, revise procesos y líneas de comando en ese intervalo: SharpHound, PowerView, ADExplorer, ldapsearch, PowerShell con DirectorySearcher o ejecutables desconocidos.",
+        "Revise el campo Properties para ver qué atributos se leyeron (por ejemplo, memberOf, servicePrincipalName o adminCount).",
+        "Busque alertas previas de la misma cuenta, el mismo host o la misma IP, como Kerberoasting, consultas LDAP masivas o inicios de sesión anómalos."
+      ],
+      "false_positives": [
+        "Administradores que crean o configuran usuarios nuevos desde ADUC o PowerShell.",
+        "Herramientas de gestión de identidades, auditoría o respaldo que leen objetos de usuario con cuentas de servicio que no son de equipo.",
+        "Aplicaciones que consultan el directorio vía LDAP (VPN, correo, RR. HH.) con una cuenta de servicio dedicada.",
+        "Evaluaciones de seguridad autorizadas, como pentests o ejercicios de red team con BloodHound."
+      ],
+      "response_steps": [
+        "Verifique con el dueño de la cuenta o con el equipo de TI si la actividad era esperada y está autorizada.",
+        "Si no está autorizada, aísle el endpoint de origen y preserve la evidencia: memoria, binarios y archivos de salida (por ejemplo, ZIP o JSON de SharpHound).",
+        "Restablezca las credenciales de la cuenta implicada, revoque sus sesiones y revise sus inicios de sesión recientes en el dominio.",
+        "Elimine las herramientas encontradas y busque actividad posterior: Kerberoasting, cambios de grupos o movimiento lateral.",
+        "Documente las cuentas de servicio legítimas y ajuste exclusiones específicas por cuenta, no globales."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la lectura de usuarios es frecuente en operaciones legítimas, pero en volumen y desde cuentas inesperadas es una señal clara de reconocimiento previo a un ataque."
+    },
+    "en": {
+      "summary": "A non-machine account read properties of an Active Directory user object (event 4662). Repeated reads across many users in a short time can mean domain enumeration.",
+      "what_it_detects": "Event 4662 on a domain controller where ObjectType is the user class (bf967aba-0de6-11d0-a285-00aa003049e2) and AccessMask includes Read Property. Machine accounts (SubjectUserName ending in $) and Azure AD Connect MSOL_ accounts are excluded.",
+      "why_it_matters": "Enumerating domain users (ATT&CK T1087.002, Domain Account Discovery) lets an attacker find admins, service accounts and escalation paths, for example with BloodHound/SharpHound or PowerView. It often comes before lateral movement.",
+      "triage_steps": [
+        "Identify SubjectUserName, SubjectDomainName and SubjectLogonId, and decide whether the account is an admin, a service account or a standard user.",
+        "Count 4662 events from that account within +/- 15 minutes; many distinct ObjectName values within seconds point to automated enumeration rather than a single lookup.",
+        "Correlate SubjectLogonId with event 4624 on the same DC to get the source IP, workstation and logon type.",
+        "On the source endpoint, review processes and command lines in that window: SharpHound, PowerView, ADExplorer, ldapsearch, PowerShell DirectorySearcher or unknown executables.",
+        "Check the Properties field to see which attributes were read (for example memberOf, servicePrincipalName, adminCount).",
+        "Look for earlier alerts on the same account, host or IP, such as Kerberoasting, bulk LDAP queries or unusual logons."
+      ],
+      "false_positives": [
+        "Administrators creating or configuring new users in ADUC or PowerShell.",
+        "Identity management, audit or backup tools reading user objects with non-machine service accounts.",
+        "Applications querying the directory over LDAP (VPN, mail, HR) with a dedicated service account.",
+        "Authorized security assessments, such as pentests or red team exercises using BloodHound."
+      ],
+      "response_steps": [
+        "Check with the account owner or IT whether the activity was expected and authorized.",
+        "If unauthorized, isolate the source endpoint and preserve evidence: memory, binaries and output files (for example SharpHound ZIP or JSON).",
+        "Reset the account's credentials, revoke its sessions and review its recent domain logons.",
+        "Remove any tools found and hunt for follow-up activity: Kerberoasting, group changes or lateral movement.",
+        "Document legitimate service accounts and add narrow per-account exclusions, not broad ones."
+      ],
+      "severity_rationale": "Medium fits because reading user objects is common in legitimate operations, but high volume or an unexpected account is a clear sign of pre-attack reconnaissance."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Standard user account reads properties (AccessMask 0x10) of a domain user object, as SharpHound would do.",
+        "event": {
+          "EventID": 4662,
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21F",
+          "ObjectServer": "DS",
+          "ObjectType": "%{bf967aba-0de6-11d0-a285-00aa003049e2}",
+          "ObjectName": "%{6f2c1a44-8b1e-4d2a-9c3f-1a2b3c4d5e6f}",
+          "OperationType": "Object Access",
+          "AccessMask": "0x10",
+          "Properties": "Read Property {bf967aba-0de6-11d0-a285-00aa003049e2}"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same read access performed by a machine account, excluded by filter_main_machine_accounts.",
+        "event": {
+          "EventID": 4662,
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "WS-0142$",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7",
+          "ObjectServer": "DS",
+          "ObjectType": "%{bf967aba-0de6-11d0-a285-00aa003049e2}",
+          "ObjectName": "%{6f2c1a44-8b1e-4d2a-9c3f-1a2b3c4d5e6f}",
+          "OperationType": "Object Access",
+          "AccessMask": "0x10",
+          "Properties": "Read Property {bf967aba-0de6-11d0-a285-00aa003049e2}"
+        }
+      },
+      {
+        "description": "User account performs Control Access (AccessMask 0x100) on a user object, which does not end with a Read Property pattern.",
+        "event": {
+          "EventID": 4662,
+          "Computer": "DC-01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21F",
+          "ObjectServer": "DS",
+          "ObjectType": "%{bf967aba-0de6-11d0-a285-00aa003049e2}",
+          "ObjectName": "%{6f2c1a44-8b1e-4d2a-9c3f-1a2b3c4d5e6f}",
+          "OperationType": "Object Access",
+          "AccessMask": "0x100",
+          "Properties": "Control Access"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

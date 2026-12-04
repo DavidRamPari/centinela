@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "d26ce60c-2151-403c-9a42-49420d87b5e4",
+    "title": "HackTool Service Registration or Execution",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/builtin/system/service_control_manager/win_system_service_install_hacktools.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/system/service_control_manager/win_system_service_install_hacktools.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El Service Control Manager registró la instalación (7045) o un cambio de estado (7036) de un servicio cuyo nombre coincide con una herramienta ofensiva conocida o cuyo ImagePath contiene 'bypass'. Suele indicar ejecución remota, volcado de credenciales o una evasión de UAC.",
+      "what_it_detects": "Eventos del log System de Service Control Manager (EventID 7045 o 7036) donde ServiceName contiene cachedump, DumpSvc, gsecdump, pwdump, UACBypassedService, WCE SERVICE, WCESERVICE o winexesvc, o donde ImagePath contiene 'bypass'.",
+      "why_it_matters": "Los atacantes crean servicios temporales para ejecutar código como SYSTEM (ATT&CK T1569.002, Service Execution), al estilo de PsExec (S0029). Estos nombres corresponden a herramientas de volcado de credenciales (pwdump, gsecdump, cachedump, Windows Credential Editor) y a winexe para ejecución remota.",
+      "triage_steps": [
+        "Revisar ServiceName, ImagePath, la cuenta que lo instaló y la hora; distinguir si es una instalación 7045 o un inicio/parada 7036.",
+        "Verificar si el binario de ImagePath sigue existiendo; obtener su hash, firma y fecha de creación, y consultar su reputación.",
+        "Buscar inicios de sesión en el host en +/- 15 minutos (4624 tipo 3, 4648) para identificar la IP de origen y la cuenta usada.",
+        "Revisar la creación de procesos alrededor del evento: hijos de services.exe, cmd.exe o powershell.exe lanzados por el servicio.",
+        "Buscar indicios de robo de credenciales: acceso a LSASS, lectura de las colmenas SAM/SECURITY, archivos nuevos en Temp o ADMIN$.",
+        "Buscar en todos los hosts el mismo ServiceName, ImagePath o IP de origen, y revisar alertas previas del mismo usuario y host."
+      ],
+      "false_positives": [
+        "La regla no documenta falsos positivos; la causa benigna más probable son pruebas de penetración o ejercicios de red team autorizados.",
+        "Herramientas administrativas o scripts internos cuyo ImagePath contiene la palabra 'bypass'; confirmar con el responsable y el registro de cambios."
+      ],
+      "response_steps": [
+        "Confirmar con el responsable del sistema y el calendario del red team si la actividad estaba autorizada.",
+        "Si no lo estaba, aislar el host y deshabilitar la cuenta y el origen usados para crear el servicio.",
+        "Recolectar el binario del servicio, memoria y logs antes de eliminar el servicio con sc delete.",
+        "Asumir que las credenciales del host están comprometidas: restablecer contraseñas afectadas, incluidas cuentas de administrador local y de servicio.",
+        "Buscar movimiento lateral desde la IP de origen y con las mismas credenciales; restaurar el host desde un estado confiable si es necesario."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos nombres de servicio corresponden casi exclusivamente a herramientas ofensivas que corren como SYSTEM y suelen preceder al robo de credenciales o al movimiento lateral."
+    },
+    "en": {
+      "summary": "The Service Control Manager logged a service install (7045) or state change (7036) whose name matches a known hacktool service or whose ImagePath contains 'bypass'. This often means remote execution, credential dumping or a UAC bypass on the host.",
+      "what_it_detects": "System log events from Service Control Manager (EventID 7045 or 7036) where ServiceName contains cachedump, DumpSvc, gsecdump, pwdump, UACBypassedService, WCE SERVICE, WCESERVICE or winexesvc, or where ImagePath contains 'bypass'.",
+      "why_it_matters": "Attackers create temporary services to run code as SYSTEM (ATT&CK T1569.002, Service Execution), much like PsExec (S0029). These service names belong to credential dumping tools (pwdump, gsecdump, cachedump, Windows Credential Editor) and the winexe remote execution tool.",
+      "triage_steps": [
+        "Read ServiceName, ImagePath, the account that installed it and the event time; note whether it is a 7045 install or a 7036 start/stop.",
+        "Check whether the ImagePath binary still exists; collect its hash, signature and creation time, and check reputation.",
+        "Look for logons on the host within +/- 15 minutes (4624 type 3, 4648) to find the source IP and account that created the service.",
+        "Review process creation on the host around the event: children of services.exe, cmd.exe or powershell.exe launched by the service.",
+        "Search for signs of credential theft: LSASS access, SAM/SECURITY hive reads, new files in Temp or ADMIN$.",
+        "Search all hosts for the same ServiceName, ImagePath or source IP, and check earlier alerts for the same user and host."
+      ],
+      "false_positives": [
+        "The rule lists no known false positives; authorized penetration tests or red team exercises are the most likely benign cause.",
+        "Admin tools or internal scripts whose ImagePath happens to contain the word 'bypass'; confirm with the owner and the change record."
+      ],
+      "response_steps": [
+        "Confirm with the system owner and the red team schedule whether the activity was authorized.",
+        "If not authorized, isolate the host and disable the account and source used to create the service.",
+        "Collect the service binary, memory and event logs before removing the service with sc delete.",
+        "Assume credentials on the host are compromised: reset affected passwords, including local admin and service accounts, and review krbtgt exposure if a domain controller is involved.",
+        "Hunt for lateral movement from the source IP and the same credentials, then restore the host from a known good state if needed."
+      ],
+      "severity_rationale": "High fits because these service names map almost only to offensive tools that run as SYSTEM and usually precede credential theft or lateral movement."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "winexe service installed remotely (7045) with matching ServiceName",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "winexesvc",
+          "ImagePath": "winexesvc.exe",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service whose ImagePath contains 'bypass' (SCM UAC bypass pattern)",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "UpdSvc01",
+          "ImagePath": "C:\\Users\\jperez\\AppData\\Local\\Temp\\scmuacbypass.exe",
+          "ServiceType": "user mode service",
+          "StartType": "demand start",
+          "AccountName": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate service install with unrelated name and path",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7045,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "Google Update Service (gupdate)",
+          "ImagePath": "\"C:\\Program Files (x86)\\Google\\Update\\GoogleUpdate.exe\" /svc",
+          "ServiceType": "user mode service",
+          "StartType": "auto start",
+          "AccountName": "LocalSystem"
+        }
+      },
+      {
+        "description": "Start type change event (7040) for winexesvc; EventID not in the rule",
+        "event": {
+          "Provider_Name": "Service Control Manager",
+          "EventID": 7040,
+          "Computer": "WS-0142.andes.example.com",
+          "ServiceName": "winexesvc",
+          "ImagePath": "winexesvc.exe"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "rule": {
+    "id": "d04ae2b8-ad54-4de0-bd87-4bc1da66aa59",
+    "title": "Kerberoasting Activity - Initial Query",
+    "level": "medium",
+    "status": "test",
+    "author": "@kostastsale",
+    "path": "windows/builtin/security/win_security_kerberoasting_activity.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_kerberoasting_activity.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1558.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un controlador de dominio emitió un ticket de servicio Kerberos (Evento 4769) con cifrado RC4 (0x17) para una cuenta de servicio de usuario. Un evento aislado es poca evidencia; muchas solicitudes desde un mismo origen en segundos sugieren Kerberoasting.",
+      "what_it_detects": "Solicitudes TGS exitosas (Status 0x0) con RC4-HMAC (TicketEncryptionType 0x17), excluyendo krbtgt, ServiceName que terminan en '$' y solicitudes de cuentas de equipo (TargetUserName con '$@'). Es una consulta inicial; correlacione por host/IP de origen y cuente ServiceName distintos en una ventana corta.",
+      "why_it_matters": "Kerberoasting (ATT&CK T1558.003) solicita tickets de servicio para cuentas con SPN y los descifra offline para obtener contraseñas. Los atacantes fuerzan RC4 porque se descifra más rápido. Las cuentas de servicio suelen tener privilegios amplios y contraseñas sin rotar.",
+      "triage_steps": [
+        "Registre TargetUserName (solicitante), ServiceName, IpAddress y el controlador de dominio del evento 4769.",
+        "Cuente eventos 4769 con RC4 desde la misma IpAddress o TargetUserName en +/- 15 minutos; varios ServiceName distintos en segundos es una señal fuerte.",
+        "Verifique si ServiceName requiere RC4 por una aplicación legacy y si la cuenta admite AES (msDS-SupportedEncryptionTypes).",
+        "Identifique el host de origen por IpAddress y revise sus procesos: PowerShell, Rubeus, Impacket GetUserSPNs o enumeración de SPN con setspn/LDAP.",
+        "Compruebe si el solicitante usa normalmente esos servicios y si la actividad ocurre en horario o equipo inusual.",
+        "Revise alertas previas del mismo usuario y host, y logons 4624/4625 posteriores con las cuentas de servicio afectadas."
+      ],
+      "false_positives": [
+        "Aplicaciones o dispositivos legacy que solo admiten cifrado Kerberos RC4.",
+        "Cuentas de servicio o SPN sin soporte AES configurado, que generan tickets RC4 en accesos normales.",
+        "Pruebas de penetración o evaluaciones de seguridad de AD autorizadas que enumeran SPN."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y el responsable del sistema si las solicitudes eran esperadas; escale si se solicitaron muchos SPN desde un origen.",
+        "Si es malicioso, aísle el endpoint de origen y deshabilite o restablezca las credenciales de la cuenta solicitante.",
+        "Restablezca las contraseñas de las cuentas de servicio afectadas con valores largos y aleatorios; prefiera gMSA cuando sea posible.",
+        "Habilite AES en las cuentas de servicio, restrinja RC4 donde sea compatible y monitoree logons de las cuentas afectadas."
+      ],
+      "severity_rationale": "Medium es adecuado porque un ticket RC4 aislado suele ser tráfico legacy legítimo, pero el volumen desde un origen indica robo de credenciales que requiere revisión pronta."
+    },
+    "en": {
+      "summary": "A domain controller issued a Kerberos service ticket (Event 4769) with RC4 encryption (0x17) for a user service account. One event is weak evidence; many such requests from one source within seconds suggest Kerberoasting.",
+      "what_it_detects": "Successful TGS requests (Status 0x0) using RC4-HMAC (TicketEncryptionType 0x17), excluding krbtgt, computer service names ending in '$' and requests by machine accounts (TargetUserName containing '$@'). The rule is an initial collection query; correlate by source host/IP and count distinct ServiceName values over a short window.",
+      "why_it_matters": "Kerberoasting (ATT&CK T1558.003) requests service tickets for accounts with SPNs and cracks them offline to recover service account passwords. Attackers often force RC4 because it is faster to crack. Service accounts often have broad privileges and rarely rotated passwords.",
+      "triage_steps": [
+        "Record TargetUserName (requester), ServiceName, IpAddress and the domain controller from the 4769 event.",
+        "Count 4769 RC4 events from the same IpAddress or TargetUserName within +/- 15 minutes; several distinct ServiceName values within seconds is a strong signal.",
+        "Check whether ServiceName is known to require RC4 (legacy application) and whether the account supports AES (msDS-SupportedEncryptionTypes).",
+        "Identify the source host from IpAddress and review its process activity: PowerShell, Rubeus, Impacket GetUserSPNs or setspn/LDAP SPN enumeration.",
+        "Check if the requester normally uses these services and whether the logon is interactive, at an unusual hour or from an unusual host.",
+        "Review earlier alerts for the same user and host, and subsequent 4624/4625 logons using the targeted service accounts."
+      ],
+      "false_positives": [
+        "Legacy applications or devices that only support RC4 Kerberos encryption.",
+        "Service accounts or SPNs configured without AES support, causing RC4 tickets for normal access.",
+        "Authorized penetration tests or AD security assessments enumerating SPNs."
+      ],
+      "response_steps": [
+        "Confirm with the user and system owner whether the requests were expected; escalate if many SPNs were requested from one source.",
+        "If malicious, isolate the source endpoint and disable or reset the requesting account's credentials.",
+        "Reset passwords of all targeted service accounts with long, random values; prefer gMSA where possible.",
+        "Enable AES on service accounts and restrict RC4 where compatible; monitor for logons from the targeted accounts."
+      ],
+      "severity_rationale": "Medium fits because a single RC4 ticket is often legitimate legacy traffic, but volume from one source indicates credential theft needing prompt review."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "User account requests an RC4 service ticket for a SQL service account SPN",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.local",
+          "TargetUserName": "jperez@ANDES.LOCAL",
+          "TargetDomainName": "ANDES.LOCAL",
+          "ServiceName": "svc_sql",
+          "ServiceSid": "S-1-5-21-1111111111-2222222222-3333333333-1605",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x17",
+          "Status": "0x0",
+          "IpAddress": "::ffff:192.0.2.45",
+          "IpPort": "51234"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Machine account requesting a service ticket is excluded by the TargetUserName '$@' filter",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.local",
+          "TargetUserName": "WS-0142$@ANDES.LOCAL",
+          "TargetDomainName": "ANDES.LOCAL",
+          "ServiceName": "svc_sql",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x17",
+          "Status": "0x0",
+          "IpAddress": "::ffff:192.0.2.60",
+          "IpPort": "50112"
+        }
+      },
+      {
+        "description": "Same user and service but ticket uses AES256 (0x12), not RC4",
+        "event": {
+          "EventID": 4769,
+          "Channel": "Security",
+          "Computer": "DC-01.andes.local",
+          "TargetUserName": "jperez@ANDES.LOCAL",
+          "TargetDomainName": "ANDES.LOCAL",
+          "ServiceName": "svc_sql",
+          "TicketOptions": "0x40810000",
+          "TicketEncryptionType": "0x12",
+          "Status": "0x0",
+          "IpAddress": "::ffff:192.0.2.45",
+          "IpPort": "51240"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "rule": {
+    "id": "612e47e9-8a59-43a6-b404-f48683f45bd6",
+    "title": "ServiceDll Hijack",
+    "level": "medium",
+    "status": "test",
+    "author": "frack113",
+    "path": "windows/registry/registry_set/registry_set_servicedll_hijack.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_servicedll_hijack.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1543.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso creó o cambió el valor ServiceDll en la clave Parameters de un servicio. Este valor indica qué DLL carga svchost.exe para ese servicio, así que el cambio puede hacer que el servicio ejecute código del atacante.",
+      "what_it_detects": "Eventos de escritura en el registro donde TargetObject termina en \\Services\\<nombre>\\Parameters\\ServiceDll dentro de un ControlSet. Se excluyen escrituras legítimas conocidas: PrintConfig.dll para PrintNotify, cambios a NTDS hechos por lsass.exe en controladores de dominio, poqexec.exe durante el mantenimiento de Windows y el registro de STAgent.dll de Safetica.",
+      "why_it_matters": "Si un servicio alojado en svchost apunta a una DLL maliciosa, el atacante logra persistencia que sobrevive a reinicios y se ejecuta como SYSTEM (ATT&CK T1543.003, Windows Service). La prueba del backdoor TinyTurla registra así un servicio W64Time falso.",
+      "triage_steps": [
+        "Lea TargetObject para identificar el servicio y compare Details (la nueva ruta de la DLL) con la DLL esperada para ese servicio en un equipo de referencia limpio.",
+        "Revise si la DLL está en una ubicación inusual (perfil de usuario, ProgramData, Temp) o si su nombre imita una DLL del sistema, como w64time.dll.",
+        "Revise Image y su proceso padre. Las escrituras de reg.exe, powershell.exe o cmd.exe fuera de un despliegue de software son sospechosas.",
+        "Obtenga el hash, el firmante y la fecha de creación de la DLL. Contraste el hash con inteligencia de amenazas y busque cuándo se escribió el archivo.",
+        "Busque creación o cambios de servicios en el mismo host en +/- 15 minutos: sc.exe create/config, valores nuevos en la clave Services y 'net start'.",
+        "Averigüe quién hizo el cambio y revise otras alertas del mismo usuario y host, incluida actividad previa con privilegios de administrador."
+      ],
+      "false_positives": [
+        "Scripts administrativos que reconfiguran servicios de Windows.",
+        "Una instalación o actualización legítima de software que registra un servicio alojado en svchost.",
+        "Agentes de seguridad o de gestión que registran su DLL con regsvr32 y que todavía no cubren los filtros de la regla."
+      ],
+      "response_steps": [
+        "Confirme con el dueño del sistema o de la aplicación si el cambio estaba autorizado.",
+        "Si es malicioso, aísle el endpoint y guarde una copia de la DLL y de la clave de registro como evidencia.",
+        "Detenga y deshabilite el servicio afectado. Restaure el valor ServiceDll original o elimine el servicio que haya confirmado como falso.",
+        "Elimine la DLL maliciosa, restablezca las credenciales que se usaron y busque el mismo hash y nombre de servicio en otros equipos."
+      ],
+      "severity_rationale": "La severidad media es adecuada porque es una técnica de persistencia potente, pero instaladores y administradores también modifican este valor de forma legítima."
+    },
+    "en": {
+      "summary": "A process set or changed the ServiceDll value under a service's Parameters key. This value controls which DLL svchost.exe loads for that service, so a change can point the service at attacker code.",
+      "what_it_detects": "Registry set events where TargetObject ends with \\Services\\<name>\\Parameters\\ServiceDll under a ControlSet. Known benign writers are excluded: PrintConfig.dll for PrintNotify, NTDS changes made by lsass.exe on domain controllers, poqexec.exe during servicing, and Safetica STAgent.dll registration.",
+      "why_it_matters": "Pointing a svchost-hosted service at a malicious DLL gives persistence that survives reboots and runs as SYSTEM (ATT&CK T1543.003, Windows Service). The TinyTurla backdoor test registers a fake W64Time service in this way.",
+      "triage_steps": [
+        "Read TargetObject to identify the service, then compare Details (the new DLL path) with the expected DLL for that service on a clean baseline host.",
+        "Check whether the DLL is in an unusual location (user profile, ProgramData, Temp) or has a name that imitates a system DLL, such as w64time.dll.",
+        "Check Image and its parent process. Writes by reg.exe, powershell.exe or cmd.exe outside a software deployment are suspicious.",
+        "Get the DLL's hash, signer and creation time. Check the hash against threat intelligence and look for when the file was written.",
+        "Look for service creation or changes on the same host within +/- 15 minutes: sc.exe create/config, new values under the Services key, and 'net start'.",
+        "Find out who ran the change and look for other alerts on the same user and host, including earlier activity with administrator privileges."
+      ],
+      "false_positives": [
+        "Administrative scripts that reconfigure Windows services.",
+        "A legitimate software installation or update that registers a svchost-hosted service.",
+        "Security or management agents that register their DLL with regsvr32 and are not yet covered by the rule's filters."
+      ],
+      "response_steps": [
+        "Confirm with the system or application owner whether the change was authorized.",
+        "If it is malicious, isolate the endpoint and keep a copy of the DLL and the registry key as evidence.",
+        "Stop and disable the affected service. Restore the original ServiceDll value or remove the service you confirmed is fake.",
+        "Remove the malicious DLL, reset any credentials that were used, and search other hosts for the same hash and service name."
+      ],
+      "severity_rationale": "Medium fits because this is a strong persistence technique, but installers and administrators also set this value legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe points a new W64Time service's ServiceDll at a DLL in System32, as in the TinyTurla atomic test",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\W64Time\\Parameters\\ServiceDll",
+          "Details": "C:\\Windows\\System32\\w64time.dll"
+        }
+      },
+      {
+        "description": "PowerShell changes an existing service's ServiceDll to point at a DLL in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "SRV-FS-02.andes.example.com",
+          "User": "ANDES\\adm_rgomez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\System\\ControlSet001\\Services\\IKEEXT\\Parameters\\ServiceDll",
+          "Details": "C:\\ProgramData\\Microsoft\\Crypto\\ikeext.dll"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "poqexec.exe updates a ServiceDll during Windows servicing, which the filter_main_poqexec filter excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\poqexec.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\Dnscache\\Parameters\\ServiceDll",
+          "Details": "%SystemRoot%\\System32\\dnsrslvr.dll"
+        }
+      },
+      {
+        "description": "A write to the service's Parameters key that is not the ServiceDll value, so it does not match the endswith condition",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\system32\\services.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\W32Time\\Parameters\\NtpServer",
+          "Details": "time.example.org,0x9"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

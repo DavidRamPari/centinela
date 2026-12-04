@@ -1,0 +1,132 @@
+{
+  "rule": {
+    "id": "5aad0995-46ab-41bd-a9ff-724f41114971",
+    "title": "Esentutl Volume Shadow Copy Service Keys",
+    "level": "high",
+    "status": "test",
+    "author": "Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)",
+    "path": "windows/registry/registry_event/registry_event_esentutl_volume_shadow_copy_service_keys.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_esentutl_volume_shadow_copy_service_keys.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "esentutl.exe escribió en las claves de registro del servicio Volume Shadow Copy (VSS), algo que ocurre cuando usa una instantánea para leer archivos bloqueados. Es una técnica habitual para copiar SAM, SYSTEM o NTDS.dit y robar credenciales.",
+      "what_it_detects": "Eventos de registro en los que Image termina en esentutl.exe y TargetObject contiene System\\CurrentControlSet\\Services\\VSS (por ejemplo, las claves Diag\\VolSnap). Se excluyen las escrituras al valor VSS\\Start.",
+      "why_it_matters": "Corresponde a ATT&CK T1003.002 (volcado de credenciales del Security Account Manager). Con el modificador /vss, esentutl puede copiar hives bloqueados como SAM. Así, un atacante extrae offline los hash de cuentas locales y los usa para moverse lateralmente.",
+      "triage_steps": [
+        "Confirme que Image sea C:\\Windows\\System32\\esentutl.exe o SysWOW64 y verifique el hash y la firma. Una copia en carpetas de usuario o temporales es más sospechosa.",
+        "Ubique el evento de creación del proceso esentutl en el mismo host y revise si CommandLine incluye /y, /vss y rutas como config\\SAM, SYSTEM, SECURITY o ntds.dit.",
+        "Revise el proceso padre y el usuario: cmd, PowerShell, shell remota, PsExec o WMI bajo una cuenta inesperada indican actividad manual de un atacante.",
+        "Busque, dentro de +/- 15 minutos, creación de archivos con copias de hives en carpetas temporales, públicas o compartidas, y su compresión o transferencia saliente.",
+        "Revise el mismo host y usuario en busca de reg save, vssadmin, ntdsutil, herramientas tipo secretsdump o nuevos inicios de sesión remotos.",
+        "Busque alertas previas del host, del usuario y de la IP de origen, y verifique si el mismo comando se ejecutó en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla no indica ninguno. En casos poco frecuentes, administradores o scripts de respaldo o mantenimiento de bases Exchange/AD usan esentutl con /vss para copiar archivos de base de datos bloqueados.",
+        "Pruebas autorizadas de red team o de Atomic Red Team para T1003.002."
+      ],
+      "response_steps": [
+        "Antes de actuar, valide la actividad contra tickets de cambio, mantenimientos aprobados o pentests programados.",
+        "Si no está autorizada, aísle el endpoint y conserve como evidencia forense las copias de hives y la información del proceso.",
+        "Elimine las copias de hives solo después de preservarlas como evidencia y busque si fueron exfiltradas.",
+        "Restablezca las contraseñas de administrador local de los equipos afectados (con LAPS si está disponible). Si se trata de un controlador de dominio, rote krbtgt y las cuentas privilegiadas.",
+        "Busque reutilización de las credenciales volcadas en el entorno y, si su entorno lo permite, restrinja esentutl con control de aplicaciones."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque es raro que esentutl modifique claves VSS en un uso normal, y esto indica directamente la copia de hives con credenciales."
+    },
+    "en": {
+      "summary": "esentutl.exe wrote to the Volume Shadow Copy Service (VSS) registry keys, which happens when esentutl uses a shadow copy to read locked files. This is a common way to copy the SAM, SYSTEM or NTDS.dit hives to steal credentials.",
+      "what_it_detects": "Registry events where Image ends with esentutl.exe and TargetObject contains System\\CurrentControlSet\\Services\\VSS (for example the Diag\\VolSnap keys). Writes to the VSS\\Start value are excluded.",
+      "why_it_matters": "This maps to ATT&CK T1003.002 (OS Credential Dumping: Security Account Manager). With the /vss switch, esentutl can copy locked hives such as SAM. An attacker can then extract local account hashes offline and use them for lateral movement.",
+      "triage_steps": [
+        "Confirm the Image path is C:\\Windows\\System32\\esentutl.exe or SysWOW64 and check its hash and signature. A copy in a user or temp folder is more suspicious.",
+        "Find the esentutl process creation event on the same host and check CommandLine for /y, /vss and source paths such as config\\SAM, SYSTEM, SECURITY or ntds.dit.",
+        "Review the parent process and user: cmd, PowerShell, a remote shell, PsExec or WMI under an unexpected account all point to hands-on-keyboard activity.",
+        "Look for file creation events within +/- 15 minutes for hive copies in temp, public or share folders, and for archiving or outbound transfers of those files.",
+        "Check the same host and user for related activity: reg save, vssadmin, ntdsutil, secretsdump-like tools or new remote logons.",
+        "Search for earlier alerts on this host, user and source IP, and check whether the same command ran on other endpoints."
+      ],
+      "false_positives": [
+        "The rule lists none. Rarely, administrators or backup and Exchange/AD database maintenance scripts run esentutl with /vss to copy locked database files.",
+        "Authorized red team or Atomic Red Team T1003.002 tests."
+      ],
+      "response_steps": [
+        "Check the activity against change tickets, approved maintenance or scheduled pentests before you act.",
+        "If it is not authorized, isolate the endpoint and keep the copied hive files and process evidence for forensics.",
+        "Delete the hive copies only after you collect them as evidence, and look for exfiltration of them.",
+        "Reset local administrator passwords on affected hosts (LAPS if available). For a domain controller, rotate the krbtgt and privileged account credentials.",
+        "Hunt for reuse of the dumped credentials across the environment, and restrict esentutl use with application control if your environment allows it."
+      ],
+      "severity_rationale": "High fits because esentutl touching VSS keys rarely happens in normal use and points directly to copying credential hives."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "esentutl.exe sets the VSS Diag VolSnap Volume value while copying SAM with /vss",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\System32\\esentutl.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\VSS\\Diag\\VolSnap\\Volume",
+          "Details": "Binary Data"
+        }
+      },
+      {
+        "description": "esentutl.exe creates the VSS Diag key",
+        "event": {
+          "EventID": 12,
+          "EventType": "CreateKey",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\SysWOW64\\esentutl.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\VSS\\Diag"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "esentutl.exe changes the VSS Start value, which the filter excludes",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 6120,
+          "Image": "C:\\Windows\\System32\\esentutl.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\VSS\\Start",
+          "Details": "DWORD (0x00000003)"
+        }
+      },
+      {
+        "description": "The legitimate VSS service process vssvc.exe writes the Diag key, so the Image does not match",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "ProcessId": 2240,
+          "Image": "C:\\Windows\\System32\\VSSVC.exe",
+          "TargetObject": "HKLM\\System\\CurrentControlSet\\Services\\VSS\\Diag\\VolSnap\\Volume",
+          "Details": "Binary Data"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

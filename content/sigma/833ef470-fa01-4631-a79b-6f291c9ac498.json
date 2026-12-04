@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "833ef470-fa01-4631-a79b-6f291c9ac498",
+    "title": "Add Debugger Entry To Hangs Key For Persistence",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_hangs_debugger_persistence.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_hangs_debugger_persistence.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso escribió un valor \"Debugger\" en la clave \\Hangs de Windows Error Reporting. El programa indicado puede ejecutarse cuando una aplicación se cuelga o falla, una técnica de persistencia conocida.",
+      "what_it_detects": "Eventos de modificación del registro (por ejemplo, Sysmon Event ID 13) donde TargetObject contiene \\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Hangs\\Debugger.",
+      "why_it_matters": "Windows no define este valor por defecto. Si apunta a un binario malicioso, el payload se ejecuta cada vez que WER procesa una aplicación colgada o caída. Es persistencia (ATT&CK) mediante una ubicación de autoarranque poco vigilada.",
+      "triage_steps": [
+        "Revise Details (el dato escrito en TargetObject) y anote la ruta del ejecutable y sus argumentos.",
+        "Valide la ruta, firma, hash y reputación de ese binario; las rutas escribibles por usuarios (AppData, Temp, ProgramData) son sospechosas.",
+        "Identifique el proceso que escribió el valor (Image) y su cadena de procesos padre: reg.exe, PowerShell, instalador o binario desconocido.",
+        "Anote el contexto del usuario y confirme si esa cuenta administra habitualmente este equipo.",
+        "Pivote en el mismo host +/- 15 minutos: creación de procesos, archivos nuevos, conexiones de red y otros cambios de autoarranque.",
+        "Busque WerFault.exe iniciando el debugger configurado como proceso hijo; eso indica que la persistencia se activó.",
+        "Consulte alertas previas del mismo host y usuario, y busque el mismo dato en toda la flota."
+      ],
+      "false_positives": [
+        "Un administrador configura, en casos excepcionales, un debugger de bloqueos durante una investigación de fallos; confírmelo con un ticket de cambio.",
+        "Herramientas de desarrollo o depuración en estaciones de ingeniería que registran un debugger postmortem o de bloqueos."
+      ],
+      "response_steps": [
+        "Verifique con el responsable del sistema o los registros de cambios si el valor era esperado.",
+        "Si es malicioso, aísle el equipo y preserve la clave, el binario referenciado y la telemetría de procesos.",
+        "Elimine el valor Debugger y ponga en cuarentena el binario tras guardar su hash y una muestra.",
+        "Busque otra persistencia o abuso de credenciales del mismo usuario y restablezca credenciales si se confirma el compromiso."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque el valor no existe por defecto, rara vez se usa de forma legítima y permite una ejecución de código recurrente y fiable."
+    },
+    "en": {
+      "summary": "A process wrote a \"Debugger\" value under the Windows Error Reporting \\Hangs registry key. The program set there can run when an application hangs or crashes, so this is a known persistence method.",
+      "what_it_detects": "Registry set events (for example Sysmon Event ID 13) where TargetObject contains \\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Hangs\\Debugger.",
+      "why_it_matters": "Windows does not set this value by default. Pointing it at an attacker binary gives persistence: the payload starts each time WER handles a hung or crashed application. This is ATT&CK Persistence, using a less-watched autostart location.",
+      "triage_steps": [
+        "Read Details, the value data written to TargetObject, and note the executable path and any arguments.",
+        "Check that binary's path, signature, hash and reputation. Treat user-writable paths such as AppData, Temp or ProgramData as suspicious.",
+        "Identify the writing process from Image and its parent chain. Was it reg.exe, PowerShell, an installer or an unknown binary?",
+        "Note the user context and confirm whether that account normally administers this host.",
+        "Pivot on the same host within +/- 15 minutes for process creation, file drops, network connections and other autostart registry changes.",
+        "Look for WerFault.exe launching the configured debugger as a child process, which shows the persistence fired.",
+        "Check earlier alerts for the same host and user, and search the fleet for the same value data."
+      ],
+      "false_positives": [
+        "An administrator rarely sets a custom hang debugger during troubleshooting. Confirm against a change ticket.",
+        "Developer or debugging tools on engineering workstations that register a postmortem or hang debugger."
+      ],
+      "response_steps": [
+        "Verify with the system owner or change records whether the value was intended.",
+        "If it is malicious, isolate the host and preserve the registry key, the referenced binary and process telemetry.",
+        "Remove the Debugger value and quarantine the referenced binary after collecting its hash and a sample.",
+        "Hunt for other persistence and credential misuse by the same user, then reset credentials if compromise is confirmed."
+      ],
+      "severity_rationale": "High fits because the value is absent by default, rarely used legitimately and gives code execution that comes back reliably."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe sets a Hangs Debugger value pointing to a binary in ProgramData",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Hangs\\Debugger",
+          "Details": "C:\\ProgramData\\svcupd\\wermon.exe",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell writes the Debugger value through the WOW6432Node-free path with a command argument",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Hangs\\Debugger",
+          "Details": "C:\\Users\\mrojas\\AppData\\Local\\Temp\\helper.exe -p %ld",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate WER setting change under the same root but not the Hangs Debugger value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Hangs\\ReportingDelay",
+          "Details": "DWORD (0x00000005)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "AeDebug postmortem debugger set by Visual Studio, a different key",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "DEV-0031.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft Visual Studio\\Installer\\setup.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug\\Debugger",
+          "Details": "\"C:\\Windows\\system32\\vsjitdebugger.exe\" -p %ld -e %ld",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

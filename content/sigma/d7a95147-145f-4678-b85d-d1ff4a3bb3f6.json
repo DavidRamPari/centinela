@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "id": "d7a95147-145f-4678-b85d-d1ff4a3bb3f6",
+    "title": "CobaltStrike Service Installations - Security",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), Wojciech Lesicki",
+    "path": "windows/builtin/security/win_security_cobaltstrike_service_installs.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_cobaltstrike_service_installs.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.002",
+      "T1543.003",
+      "T1569.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se instaló un nuevo servicio de Windows (evento de seguridad 4697) cuyo ServiceFileName coincide con patrones que Cobalt Strike usa para escalar privilegios o moverse lateralmente. Trátelo como actividad de un atacante activo hasta demostrar lo contrario.",
+      "what_it_detects": "Instalaciones de servicios EID 4697 donde ServiceFileName ejecuta un .exe desde el recurso ADMIN$, usa %COMSPEC% con start y powershell, contiene 'powershell -nop -w hidden -encodedcommand' o incluye en base64 un IEX DownloadString hacia http://127.0.0.1.",
+      "why_it_matters": "Los comandos jump y elevate de Cobalt Strike, estilo psexec, crean un servicio temporal para ejecutar un beacon como SYSTEM (T1543.003, T1569.002), a menudo de forma remota por recursos administrativos SMB (T1021.002). Suele implicar credenciales de administrador comprometidas.",
+      "triage_steps": [
+        "Revise ServiceFileName, ServiceName, ServiceStartType y ServiceAccount; nombres aleatorios y rutas con ADMIN$ o PowerShell codificado son indicadores fuertes.",
+        "Decodifique fuera de línea cualquier payload de -encodedcommand y busque IEX, DownloadString, puertos de localhost o cargadores de shellcode.",
+        "Identifique SubjectUserName y SubjectDomainName; verifique si esa cuenta administra habitualmente este equipo.",
+        "Ubique el origen: correlacione eventos 4624 tipo 3 y 5140/5145 sobre ADMIN$ en el equipo dentro de +/- 15 minutos para obtener la IP de origen.",
+        "En el equipo de origen, busque el proceso beacon padre y otras instalaciones de servicios hacia otros destinos.",
+        "Revise en EDR o Sysmon procesos hijos de services.exe, rundll32 o powershell, named pipes y conexiones salientes posteriores.",
+        "Busque alertas previas del mismo usuario, IP de origen y hash del binario en todo el entorno."
+      ],
+      "false_positives": [
+        "La regla indica falsos positivos desconocidos; las herramientas legítimas rara vez coinciden con estos patrones.",
+        "Ejercicios autorizados de red team o pruebas de penetración con Cobalt Strike; confirme alcance y ventana del ejercicio.",
+        "Scripts administrativos poco comunes que copian un .exe a ADMIN$ y lo instalan como servicio; valide el binario y el ticket de cambio."
+      ],
+      "response_steps": [
+        "Confirme la actividad maliciosa decodificando el payload y verificando hash y firma del binario; escale a respuesta a incidentes.",
+        "Aísle el equipo destino y el equipo de origen identificado mediante contención de red del EDR.",
+        "Deshabilite o restablezca las credenciales de SubjectUserName y de otras cuentas usadas desde el origen.",
+        "Recolecte memoria y el binario del servicio; detenga y elimine el servicio malicioso solo después de preservar la evidencia.",
+        "Busque el mismo patrón de servicio e indicadores de C2 en todos los equipos y restaure los sistemas afectados a un estado confiable."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque estos patrones son específicos de la ejecución de servicios de Cobalt Strike e indican ejecución como SYSTEM con credenciales administrativas robadas."
+    },
+    "en": {
+      "summary": "A new Windows service was installed (Security EID 4697) whose ServiceFileName matches patterns Cobalt Strike uses for privilege escalation or lateral movement. Treat it as likely hands-on-keyboard activity until proven otherwise.",
+      "what_it_detects": "EID 4697 service installs where ServiceFileName runs an .exe from the ADMIN$ share, uses %COMSPEC% with start and powershell, contains 'powershell -nop -w hidden -encodedcommand', or carries a base64-encoded IEX DownloadString from http://127.0.0.1.",
+      "why_it_matters": "Cobalt Strike's psexec-style jump and elevate commands create a temporary service to run a beacon as SYSTEM (T1543.003, T1569.002), often remotely over SMB admin shares (T1021.002). A hit usually means an attacker already holds admin credentials.",
+      "triage_steps": [
+        "Read ServiceFileName, ServiceName, ServiceStartType and ServiceAccount; random service names and ADMIN$ or encoded PowerShell paths are strong indicators.",
+        "Decode any -encodedcommand payload offline and look for IEX, DownloadString, localhost ports or shellcode loaders.",
+        "Identify SubjectUserName and SubjectDomainName; check whether that account normally administers this host.",
+        "Find the source: correlate 4624 logon type 3 and 5140/5145 ADMIN$ share access on the host within +/- 15 minutes to get the source IP.",
+        "On the source host, look for the parent beacon process and other service installs to different targets.",
+        "Check EDR or Sysmon for child processes of services.exe, rundll32 or powershell, and named pipes or outbound connections afterwards.",
+        "Search earlier alerts for the same user, source IP and binary hash across the estate."
+      ],
+      "false_positives": [
+        "Rule lists unknown false positives; legitimate tools rarely match these patterns.",
+        "Authorized red team or penetration tests using Cobalt Strike; confirm with the engagement scope and timeframe.",
+        "Rare admin deployment scripts copying an .exe to ADMIN$ and installing it as a service; verify the binary and change ticket."
+      ],
+      "response_steps": [
+        "Confirm maliciousness by decoding the payload and checking the binary hash and signature; escalate to incident response.",
+        "Isolate the target host and the identified source host through EDR network containment.",
+        "Disable or reset the credentials of SubjectUserName and any other accounts used from the source.",
+        "Collect memory and the service binary, then stop and delete the malicious service only after evidence is preserved.",
+        "Hunt for the same service pattern and C2 indicators on all hosts, then restore affected systems from trusted state."
+      ],
+      "severity_rationale": "High fits because these patterns are specific to Cobalt Strike service execution and indicate SYSTEM-level code execution with stolen admin credentials."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Remote service install running a randomly named executable from the ADMIN$ share (Cobalt Strike jump psexec style)",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "a3f9c21",
+          "ServiceFileName": "\\\\WS-0142\\ADMIN$\\a3f9c21.exe",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "Service launching hidden encoded PowerShell via %COMSPEC% start (matches selection2 and selection3)",
+        "event": {
+          "EventID": 4697,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "7d1e0b4",
+          "ServiceFileName": "%COMSPEC% /b /c start /b /min powershell -nop -w hidden -encodedcommand SQBuAHYAbwBrAGUALQBUAGUAcwB0AA==",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Sysinternals PsExec service install from the local SystemRoot path, no ADMIN$ or PowerShell in ServiceFileName",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "admin.mlopez",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "PSEXESVC",
+          "ServiceFileName": "%SystemRoot%\\PSEXESVC.exe",
+          "ServiceType": "0x10",
+          "ServiceStartType": "3",
+          "ServiceAccount": "LocalSystem"
+        }
+      },
+      {
+        "description": "Software agent installed as a service from Program Files with a non-hidden PowerShell-free path",
+        "event": {
+          "EventID": 4697,
+          "Computer": "WS-0207.andes.example.com",
+          "SubjectUserName": "WS-0207$",
+          "SubjectDomainName": "ANDES",
+          "ServiceName": "ExampleAgent",
+          "ServiceFileName": "\"C:\\Program Files\\Example\\Agent\\agent.exe\" --service",
+          "ServiceType": "0x10",
+          "ServiceStartType": "2",
+          "ServiceAccount": "LocalSystem"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "rule": {
+    "id": "5bed80b6-b3e8-428e-a3ae-d3c757589e41",
+    "title": "RDP over Reverse SSH Tunnel WFP",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden",
+    "path": "windows/builtin/security/win_security_rdp_reverse_tunnel.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_rdp_reverse_tunnel.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1021.001",
+      "T1090.001",
+      "T1090.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Windows registró una conexión permitida por la Windows Filtering Platform (evento 5156) entre el puerto RDP 3389 y una dirección de loopback. Suele indicar que RDP se está tunelizando, por ejemplo con un túnel SSH inverso.",
+      "what_it_detects": "Eventos 5156 en los que SourcePort o DestPort es 3389 y la otra dirección es loopback (127.* o ::1). Excluye FilterOrigin 'AppContainer Loopback' y Application terminado en \\thor.exe o \\thor64.exe (escáner que revisa BlueKeep).",
+      "why_it_matters": "Un atacante puede reenviar el puerto 3389 local a un servidor externo con SSH (T1090.001/T1090.002) y luego entrar por RDP (T1021.001) a través del túnel. Así evade los controles perimetrales y los registros de origen remoto.",
+      "triage_steps": [
+        "Revise Application, ProcessID, SourceAddress, SourcePort, DestAddress y DestPort del evento para saber qué proceso hizo la conexión de loopback a 3389.",
+        "Si el proceso del lado cliente no es svchost, identifique el binario por ProcessID: ssh.exe, plink.exe, chisel u otra herramienta de túnel.",
+        "Busque creación de procesos en el mismo host +/- 15 minutos (4688 o Sysmon 1) con CommandLine que contenga -R, -L, 3389 o 127.0.0.1.",
+        "Busque conexiones salientes desde ese proceso a IP externas (puertos 22, 443 u otros no habituales) y valide el destino.",
+        "Revise los eventos 4624 tipo 10 y 1149 de RemoteConnectionManager con IpAddress 127.0.0.1 o ::1, e identifique la cuenta usada.",
+        "Busque alertas anteriores para el mismo host y la misma cuenta, y revise si se modificaron reglas de firewall o la configuración de RDP."
+      ],
+      "false_positives": [
+        "Programas legítimos que se conectan localmente al puerto RDP, como clientes de acceso remoto o agentes de gestión.",
+        "Túneles SSH aprobados por TI para administración, documentados con ticket.",
+        "Escáneres de vulnerabilidades o pruebas de pentest autorizadas que no estén excluidos por el filtro."
+      ],
+      "response_steps": [
+        "Confirme con el dueño del sistema y con TI si existe un túnel autorizado. Si no existe, escale como incidente.",
+        "Aísle el endpoint y cierre las sesiones RDP activas originadas por loopback.",
+        "Termine el proceso de túnel solo después de capturar su línea de comandos y su hash. Bloquee la IP externa en el perímetro.",
+        "Restablezca las credenciales de la cuenta usada, retire mecanismos de persistencia y revise si hubo movimiento lateral desde el host."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque RDP sobre loopback rara vez es legítimo y suele indicar acceso remoto interactivo que evade los controles de red."
+    },
+    "en": {
+      "summary": "Windows Filtering Platform allowed a connection (event 5156) between RDP port 3389 and a loopback address. This often means RDP is being tunneled, for example through a reverse SSH tunnel.",
+      "what_it_detects": "Event 5156 where SourcePort or DestPort is 3389 and the other address is loopback (127.* or ::1). FilterOrigin 'AppContainer Loopback' and Application ending in \\thor.exe or \\thor64.exe (a BlueKeep-checking scanner) are excluded.",
+      "why_it_matters": "An attacker can use SSH to forward local port 3389 to an external server (T1090.001/T1090.002), then log in over RDP (T1021.001) through the tunnel. This bypasses perimeter controls and hides the real source address.",
+      "triage_steps": [
+        "Check Application, ProcessID, SourceAddress, SourcePort, DestAddress and DestPort to see which process made the loopback connection to 3389.",
+        "If the client-side process is not svchost, identify the binary from its ProcessID, for example ssh.exe, plink.exe, chisel or another tunneling tool.",
+        "Search process creation on the same host within +/- 15 minutes (4688 or Sysmon 1) for CommandLine containing -R, -L, 3389 or 127.0.0.1.",
+        "Look for outbound connections from that process to external IPs (port 22, 443 or unusual ports) and check the destination.",
+        "Review 4624 logon type 10 and RemoteConnectionManager 1149 events with IpAddress 127.0.0.1 or ::1, and identify the account used.",
+        "Check earlier alerts for the same host and account, and look for changes to firewall rules or RDP settings."
+      ],
+      "false_positives": [
+        "Legitimate programs that connect locally to the RDP port, such as remote access clients or management agents.",
+        "IT-approved SSH tunnels used for administration and documented in a ticket.",
+        "Authorized vulnerability scanners or pentests that the filter does not exclude."
+      ],
+      "response_steps": [
+        "Ask the system owner and IT whether an authorized tunnel exists. If none exists, escalate it as an incident.",
+        "Isolate the endpoint and end any active RDP sessions that come from loopback.",
+        "Kill the tunneling process only after you capture its command line and hash. Block the external IP at the perimeter.",
+        "Reset the credentials of the account used, remove persistence and check the host for lateral movement."
+      ],
+      "severity_rationale": "High fits because RDP over loopback is rarely legitimate and usually means interactive remote access that bypasses network controls."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "TermService svchost accepts an inbound RDP connection from 127.0.0.1, as seen when RDP comes through a reverse SSH tunnel",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessID": 1132,
+          "Application": "\\device\\harddiskvolume2\\windows\\system32\\svchost.exe",
+          "Direction": "%%14592",
+          "SourceAddress": "127.0.0.1",
+          "SourcePort": 3389,
+          "DestAddress": "127.0.0.1",
+          "DestPort": 49822,
+          "Protocol": 6,
+          "FilterOrigin": "Unknown",
+          "LayerName": "%%14610"
+        }
+      },
+      {
+        "description": "plink.exe connects to the local RDP port over IPv6 loopback",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessID": 6408,
+          "Application": "\\device\\harddiskvolume2\\users\\jperez\\appdata\\local\\temp\\plink.exe",
+          "Direction": "%%14593",
+          "SourceAddress": "::1",
+          "SourcePort": 51544,
+          "DestAddress": "::1",
+          "DestPort": 3389,
+          "Protocol": 6,
+          "FilterOrigin": "Unknown",
+          "LayerName": "%%14611"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "THOR scanner checks the local RDP port for BlueKeep and is excluded by filter_thor",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessID": 7720,
+          "Application": "\\device\\harddiskvolume2\\tools\\thor\\thor64.exe",
+          "Direction": "%%14593",
+          "SourceAddress": "127.0.0.1",
+          "SourcePort": 50211,
+          "DestAddress": "127.0.0.1",
+          "DestPort": 3389,
+          "Protocol": 6,
+          "FilterOrigin": "Unknown",
+          "LayerName": "%%14611"
+        }
+      },
+      {
+        "description": "Normal inbound RDP from a remote workstation (not loopback)",
+        "event": {
+          "EventID": 5156,
+          "Channel": "Security",
+          "Computer": "WS-0142.andes.example.com",
+          "ProcessID": 1132,
+          "Application": "\\device\\harddiskvolume2\\windows\\system32\\svchost.exe",
+          "Direction": "%%14592",
+          "SourceAddress": "198.51.100.25",
+          "SourcePort": 3389,
+          "DestAddress": "192.0.2.44",
+          "DestPort": 51877,
+          "Protocol": 6,
+          "FilterOrigin": "Unknown",
+          "LayerName": "%%14610"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

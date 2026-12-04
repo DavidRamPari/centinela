@@ -1,0 +1,126 @@
+{
+  "rule": {
+    "id": "73e67340-0d25-11eb-adc1-0242ac120002",
+    "title": "Invoke-Obfuscation CLIP+ Launcher - PowerShell",
+    "level": "high",
+    "status": "test",
+    "author": "Jonathan Cheong, oscd.community",
+    "path": "windows/powershell/powershell_script/posh_ps_invoke_obfuscation_clip.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/powershell/powershell_script/posh_ps_invoke_obfuscation_clip.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1027",
+      "T1059.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un script block de PowerShell coincide con el lanzador CLIP+ de Invoke-Obfuscation: cmd copia un payload al portapapeles con clip.exe y luego PowerShell lo lee y lo ejecuta mediante una llamada a Clipboard ofuscada con format string.",
+      "what_it_detects": "Evento 4104 (Script Block Logging) en el que ScriptBlockText contiene 'cmd /c' o 'cmd /r', una tubería hacia clip o clip.exe, '&&' y una construcción '[...clipboard]::( \\\"{n}...\\\" -f ...'. Invoke-Obfuscation genera este lanzador para que el comando real no aparezca en la línea de comandos de PowerShell.",
+      "why_it_matters": "Este lanzador oculta el payload de los registros de línea de comandos (T1027, archivos o información ofuscados) y lo ejecuta con PowerShell (T1059.001). Casi ningún software legítimo lo usa, por lo que suele indicar actividad manual de un atacante o la preparación de malware.",
+      "triage_steps": [
+        "Lea el ScriptBlockText completo y reconstruya la cadena de formato -f para identificar el método invocado, normalmente GetText seguido de Invoke-Expression.",
+        "Identifique el texto que se envía con echo hacia clip en la parte de cmd. Ese texto es el payload real. Decodifique las capas adicionales.",
+        "Reúna los eventos 4104 con el mismo ScriptBlockId y los bloques cercanos del mismo host en +/- 15 minutos. Los bloques posteriores suelen mostrar el payload sin ofuscar.",
+        "Determine el árbol de procesos: busque cmd.exe y powershell.exe en los registros de creación de procesos y revise el ParentImage (Office, wscript, mshta, un servicio).",
+        "Verifique el contexto del usuario y la sesión de inicio. Indique si la cuenta es privilegiada y si el inicio de sesión fue interactivo o remoto.",
+        "Busque los IOC del payload (URL, dominios, IP, rutas) en la telemetría de proxy, DNS y EDR de toda la organización.",
+        "Revise si hubo alertas previas para el mismo host o usuario, sobre todo de acceso inicial, persistencia u otras ofuscaciones."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Pueden deberse a ejercicios de red team o pruebas de penetración que usan Invoke-Obfuscation.",
+        "Laboratorios de capacitación o herramientas de validación de detecciones, como Atomic Red Team, que reproducen este lanzador."
+      ],
+      "response_steps": [
+        "Antes de escalar, confirme con el red team o con los responsables de las pruebas si la actividad estaba autorizada.",
+        "Si es maliciosa o no tiene explicación, aísle el endpoint con el EDR y preserve la evidencia volátil.",
+        "Bloquee los IOC extraídos y búsquelos en otros hosts. Deshabilite o restablezca las credenciales de la cuenta afectada.",
+        "Elimine la persistencia y los archivos que haya creado el payload. Si el alcance del compromiso no está claro, reinstale o restaure el equipo."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque este patrón específico de lanzador ofuscado casi no tiene usos legítimos e indica una evasión deliberada antes de ejecutar código."
+    },
+    "en": {
+      "summary": "A PowerShell script block matches the Invoke-Obfuscation CLIP+ launcher pattern: cmd copies a payload to the clipboard with clip.exe, then PowerShell reads and runs it through a format-string-obfuscated Clipboard call.",
+      "what_it_detects": "Event 4104 (Script Block Logging) where ScriptBlockText contains 'cmd /c' or 'cmd /r', a pipe to clip or clip.exe, '&&', and a '[...clipboard]::( \\\"{n}...\\\" -f ...' construct. Invoke-Obfuscation generates this launcher so the real command never appears on the PowerShell command line.",
+      "why_it_matters": "This launcher hides the payload from command-line logging (T1027 Obfuscated Files or Information) and runs it through PowerShell (T1059.001). Legitimate software rarely uses it, so it usually means hands-on-keyboard activity or malware staging.",
+      "triage_steps": [
+        "Read the full ScriptBlockText and rebuild the -f format string to recover the method called, usually GetText followed by Invoke-Expression.",
+        "Find the text echoed into clip in the cmd portion. That text is the actual payload. Decode any further layers.",
+        "Collect related 4104 events by ScriptBlockId and nearby blocks on the same host within +/- 15 minutes. Later blocks often show the deobfuscated payload.",
+        "Identify the process tree: find cmd.exe and powershell.exe in process creation logs and check ParentImage, such as Office, wscript, mshta or a service.",
+        "Check the user context and logon session. Note whether the account is privileged and whether the logon was interactive or remote.",
+        "Pivot on IOCs from the payload, such as URLs, domains, IPs and file paths, in proxy, DNS and EDR telemetry across the environment.",
+        "Look for earlier alerts on the same host or user, especially initial access, persistence or other obfuscation detections."
+      ],
+      "false_positives": [
+        "The rule lists none as known. Possible causes are red team or penetration test exercises using Invoke-Obfuscation.",
+        "Security training labs or detection-validation tools such as Atomic Red Team that replay this launcher."
+      ],
+      "response_steps": [
+        "Confirm with the red team or test owners whether the activity was authorized before escalating.",
+        "If it is malicious or unexplained, isolate the endpoint through EDR and keep volatile evidence.",
+        "Block the IOCs you extracted and search for them on other hosts. Disable or reset the credentials of the affected account.",
+        "Remove any persistence or dropped files the payload created, then reimage or restore if the scope of compromise is unclear."
+      ],
+      "severity_rationale": "High fits because this specific obfuscated launcher pattern has almost no legitimate use and points to deliberate evasion before code execution."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Invoke-Obfuscation CLIP+ launcher: payload echoed into clip, then read through a format-string obfuscated clipboard call and piped to IEX",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "5b1f2c3a-8d4e-4f6a-9b7c-1e2d3f4a5b6c",
+          "Path": "",
+          "ScriptBlockText": "cmd /c \"echo Write-Host 'staged' | clip&&powershell -sta [void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); ([System.Windows.Forms.clipboard]::( \\\"{1}{0}\\\" -f 'Text','Get')).Invoke() | IEX\""
+        }
+      },
+      {
+        "description": "Variant using cmd /r and clip.exe",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0207.andes.example.com",
+          "ScriptBlockId": "9a8b7c6d-1111-4222-8333-444455556666",
+          "Path": "",
+          "ScriptBlockText": "cmd.exe /r echo Get-Process | clip.exe && powershell -noni -sta Add-Type -Assembly System.Windows.Forms; [Windows.Forms.clipboard]::( \\\"{0}{1}\\\" -f 'Get','Text').Invoke() | & (\"iex\")"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Admin script copies a report to the clipboard with cmd and clip but uses no && chain or obfuscated clipboard call",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0142.andes.example.com",
+          "ScriptBlockId": "0c1d2e3f-aaaa-4bbb-8ccc-dddd00001111",
+          "Path": "C:\\Scripts\\Export-Report.ps1",
+          "ScriptBlockText": "cmd /c type C:\\Reports\\daily.txt | clip; Write-Host 'Report copied to clipboard'"
+        }
+      },
+      {
+        "description": "Legitimate direct use of the Clipboard class without a format-string obfuscated call",
+        "event": {
+          "EventID": 4104,
+          "Channel": "Microsoft-Windows-PowerShell/Operational",
+          "Computer": "WS-0310.andes.example.com",
+          "ScriptBlockId": "7e6d5c4b-2222-4333-8444-555566667777",
+          "Path": "C:\\Scripts\\Copy-Hostname.ps1",
+          "ScriptBlockText": "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText($env:COMPUTERNAME)"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

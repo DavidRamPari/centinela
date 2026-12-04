@@ -1,0 +1,127 @@
+{
+  "rule": {
+    "id": "b6d235fc-1d38-4b12-adbe-325f06728f37",
+    "title": "CMSTP App Paths Registry Key Modification",
+    "level": "high",
+    "status": "stable",
+    "author": "Nik Seetharaman",
+    "path": "windows/registry/registry_event/registry_event_cmstp_execution_by_registry.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_event/registry_event_cmstp_execution_by_registry.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1218.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se escribió un valor bajo la clave App Paths de CMSTP (App Paths\\cmmgr32.exe\\). El dato no es el cmcfg32.dll predeterminado ni está vacío, lo que puede indicar que se está preparando CMSTP para cargar código del atacante.",
+      "what_it_detects": "Escrituras en el registro cuyo TargetObject contiene SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\cmmgr32.exe\\. La regla excluye CmstpExtensionDll con el cmcfg32.dll predeterminado de System32 o SysWOW64 y excluye los valores vacíos (Details '(Empty)').",
+      "why_it_matters": "CMSTP.exe es un binario firmado por Microsoft que instala perfiles de Connection Manager a partir de archivos INF. Los atacantes lo usan para ejecutar DLL o scripts a través de él y para evadir UAC (ATT&CK T1218.003, System Binary Proxy Execution: CMSTP). Un valor no predeterminado en esta clave sugiere ese tipo de manipulación.",
+      "triage_steps": [
+        "Revise TargetObject y Details. Identifique qué valor cambió, como CmstpExtensionDll o ProfileInstallPath, y cualquier DLL o ruta fuera de C:\\Windows.",
+        "Identifique el Image que escribió la clave: cmstp.exe, un intérprete de scripts o un binario desconocido. Luego revise su proceso padre y su línea de comandos.",
+        "En el mismo host, busque en los eventos de creación de procesos (+/- 15 minutos) cmstp.exe con /s, /ni o /au y una ruta .inf. Recolecte ese archivo INF.",
+        "Obtenga el hash de cualquier DLL o archivo indicado en Details, verifique su firma y consúltelo en inteligencia de amenazas.",
+        "Busque procesos hijos de cmstp.exe o dllhost.exe, procesos elevados que se iniciaron sin aviso de UAC y conexiones de red desde el host.",
+        "Revise alertas e inicios de sesión anteriores del mismo usuario y host, y busque el mismo valor de registro en otros endpoints."
+      ],
+      "false_positives": [
+        "Instalaciones legítimas de perfiles de Connection Manager (VPN o acceso telefónico) hechas por TI. Son poco comunes en empresas modernas.",
+        "Herramientas de despliegue o de creación de imágenes que escriben entradas App Paths de cmmgr32.exe con rutas propias del proveedor."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del equipo o con TI si se desplegó un perfil de Connection Manager autorizado.",
+        "Si el cambio es malicioso, aísle el endpoint y preserve el archivo INF, la DLL y la colmena del registro para el análisis forense.",
+        "Una vez que tenga evidencia, restaure los valores predeterminados de la clave y elimine los archivos maliciosos y la persistencia.",
+        "Restablezca las credenciales del usuario, busque los mismos indicadores en toda la flota y evalúe bloquear cmstp.exe con control de aplicaciones."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque los cambios legítimos en esta clave son raros, y un valor no predeterminado sugiere con fuerza ejecución mediante un binario firmado o una evasión de UAC."
+    },
+    "en": {
+      "summary": "A value under the CMSTP App Paths key (App Paths\\cmmgr32.exe\\) was written. The data is not the default cmcfg32.dll and is not empty, which can mean CMSTP is being set up to load attacker-controlled code.",
+      "what_it_detects": "Registry writes whose TargetObject contains SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\cmmgr32.exe\\. The rule excludes CmstpExtensionDll set to the default System32 or SysWOW64 cmcfg32.dll, and it excludes empty (Details '(Empty)') values.",
+      "why_it_matters": "CMSTP.exe is a signed Microsoft binary that installs Connection Manager profiles from INF files. Attackers abuse it to proxy execution of DLLs or scripts and to bypass UAC (ATT&CK T1218.003, System Binary Proxy Execution: CMSTP). A non-default value under this key suggests that kind of tampering.",
+      "triage_steps": [
+        "Read TargetObject and Details. Note which value changed, such as CmstpExtensionDll or ProfileInstallPath, and any DLL or path outside C:\\Windows.",
+        "Find the Image that wrote the key: cmstp.exe, a script host, or an unknown binary. Then review its parent process and command line.",
+        "Search process creation events on the same host within +/- 15 minutes for cmstp.exe with /s, /ni or /au and an .inf path. Collect that INF file.",
+        "Get the hash of any DLL or file named in Details, check its signature, and look it up in threat intelligence.",
+        "Look for child processes of cmstp.exe or dllhost.exe, elevated processes started without a UAC prompt, and network connections from the host.",
+        "Review earlier alerts and logons for the same user and host, and look for the same registry value on other endpoints."
+      ],
+      "false_positives": [
+        "Legitimate Connection Manager (VPN or dial-up) profile installs by IT. These are uncommon in modern enterprises.",
+        "Software deployment or imaging tools that write App Paths entries for cmmgr32.exe with vendor-specific paths."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner or IT whether a sanctioned Connection Manager profile was deployed.",
+        "If the change is malicious, isolate the endpoint and preserve the INF file, the DLL and the registry hive for forensics.",
+        "After you have evidence, restore the key to its default values and remove the malicious files and persistence.",
+        "Reset the user's credentials, hunt for the same indicators across the fleet, and consider blocking cmstp.exe with application control."
+      ],
+      "severity_rationale": "High fits because legitimate changes to this key are rare, and a non-default value strongly suggests proxy execution or a UAC bypass through a signed binary."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "CmstpExtensionDll pointed to a DLL in a user-writable folder (filter does not apply).",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmstp.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\cmmgr32.exe\\CmstpExtensionDll",
+          "Details": "C:\\Users\\Public\\Libraries\\cmext.dll"
+        }
+      },
+      {
+        "description": "ProfileInstallPath written under cmmgr32.exe App Paths with a temp path.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\cmstp.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\cmmgr32.exe\\ProfileInstallPath",
+          "Details": "C:\\Users\\jperez\\AppData\\Local\\Temp\\cmprof"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "CmstpExtensionDll set to the default System32 cmcfg32.dll, so filter_main_cmcfg32 excludes it.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\cmstp.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\cmmgr32.exe\\CmstpExtensionDll",
+          "Details": "C:\\Windows\\System32\\cmcfg32.dll"
+        }
+      },
+      {
+        "description": "Value under a different App Paths entry, so it does not match the selection.",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\excel.exe\\Path",
+          "Details": "C:\\Program Files\\Microsoft Office\\root\\Office16\\"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:09+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

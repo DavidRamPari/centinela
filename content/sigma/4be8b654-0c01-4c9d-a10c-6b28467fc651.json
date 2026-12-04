@@ -1,0 +1,135 @@
+{
+  "rule": {
+    "id": "4be8b654-0c01-4c9d-a10c-6b28467fc651",
+    "title": "LSASS Access From Potentially White-Listed Processes",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems)",
+    "path": "windows/process_access/proc_access_win_lsass_whitelisted_process_names.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_whitelisted_process_names.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso con nombre de una herramienta de volcado confiable (TrolleyExpress.exe, ProcessDump.exe o dump64.exe) abrió lsass.exe con permisos de lectura de memoria. Puede tratarse de un intento de volcar credenciales evadiendo Microsoft Defender.",
+      "what_it_detects": "Eventos de acceso a procesos (Sysmon EID 10) donde TargetImage termina en \\lsass.exe, SourceImage termina en TrolleyExpress.exe (Citrix), ProcessDump.exe (Cisco Jabber) o dump64.exe (Visual Studio) y GrantedAccess termina en una máscara que incluye lectura de memoria (por ejemplo 0x1410, 0x1FFFFF o 0x14C2).",
+      "why_it_matters": "Estos binarios firmados pueden crear minidumps y algunos productos de seguridad los tratan como confiables. Un atacante puede usarlos, o renombrar su herramienta con esos nombres, para volcar LSASS y obtener hashes y tickets (T1003.001, OS Credential Dumping: LSASS Memory).",
+      "triage_steps": [
+        "Revise SourceImage: confirme si la ruta es la instalación legítima (Citrix, Cisco Jabber, Visual Studio) o un directorio inusual como Temp, Public o Downloads.",
+        "Verifique firma digital, hash y metadatos OriginalFileName del binario de SourceImage; un nombre conocido con firma distinta indica renombrado.",
+        "Analice GrantedAccess y CallTrace; accesos 0x1FFFFF o llamadas desde dbghelp.dll/dbgcore.dll (MiniDumpWriteDump) refuerzan la sospecha de volcado.",
+        "Obtenga la línea de comandos y el proceso padre del SourceProcessId (EID 1 / 4688); busque argumentos con el PID de lsass o una ruta de salida .dmp.",
+        "En el mismo host, +/- 15 minutos, busque creación de archivos .dmp, compresión o transferencia de archivos y conexiones salientes.",
+        "Pivote por SourceUser: inicios de sesión recientes, privilegios administrativos y alertas previas de esa cuenta o equipo."
+      ],
+      "false_positives": [
+        "Ejecución legítima de TrolleyExpress.exe de Citrix Workspace desde su ruta de instalación oficial.",
+        "ProcessDump.exe de Cisco Jabber generando volcados de diagnóstico tras un fallo.",
+        "dump64.exe de Visual Studio usado por desarrolladores o soporte para depurar procesos del sistema."
+      ],
+      "response_steps": [
+        "Si el binario está fuera de su ruta oficial o la firma no coincide, aísle el endpoint desde el EDR.",
+        "Localice y preserve cualquier archivo .dmp y el binario para análisis forense antes de eliminarlos.",
+        "Restablezca contraseñas de cuentas con sesión en el host y considere invalidar tickets Kerberos; revise uso de esas credenciales en otros equipos.",
+        "Elimine el binario malicioso y los mecanismos de persistencia; habilite protección LSA (RunAsPPL) y Credential Guard donde sea posible."
+      ],
+      "severity_rationale": "Alta, porque el acceso con permisos de lectura de memoria a LSASS desde herramientas de volcado es un indicador fuerte de robo de credenciales y estos nombres rara vez lo hacen legítimamente."
+    },
+    "en": {
+      "summary": "A process named like a trusted dump utility (TrolleyExpress.exe, ProcessDump.exe or dump64.exe) opened lsass.exe with memory-read rights. This may be an attempt to dump credentials while evading Microsoft Defender.",
+      "what_it_detects": "Process access events (Sysmon EID 10) where TargetImage ends with \\lsass.exe, SourceImage ends with TrolleyExpress.exe (Citrix), ProcessDump.exe (Cisco Jabber) or dump64.exe (Visual Studio), and GrantedAccess ends with a mask that includes memory read (for example 0x1410, 0x1FFFFF or 0x14C2).",
+      "why_it_matters": "These signed binaries can write minidumps and some security products treat them as trusted. Attackers abuse them, or rename their tool to these names, to dump LSASS for hashes and tickets (T1003.001, OS Credential Dumping: LSASS Memory).",
+      "triage_steps": [
+        "Check SourceImage: is it the legitimate install path (Citrix, Cisco Jabber, Visual Studio) or an unusual folder such as Temp, Public or Downloads?",
+        "Verify the signature, hash and OriginalFileName of the SourceImage binary; a known name with a different signer indicates renaming.",
+        "Review GrantedAccess and CallTrace; 0x1FFFFF or calls through dbghelp.dll/dbgcore.dll (MiniDumpWriteDump) strengthen the dump hypothesis.",
+        "Get the command line and parent of SourceProcessId (EID 1 / 4688); look for the lsass PID as an argument or a .dmp output path.",
+        "On the same host within +/- 15 minutes, look for .dmp file creation, archiving or file transfer, and outbound connections.",
+        "Pivot on SourceUser: recent logons, admin rights and earlier alerts for that account or host."
+      ],
+      "false_positives": [
+        "Legitimate Citrix Workspace TrolleyExpress.exe running from its official install path.",
+        "Cisco Jabber ProcessDump.exe creating diagnostic dumps after a crash.",
+        "Visual Studio dump64.exe used by developers or support staff to debug system processes."
+      ],
+      "response_steps": [
+        "If the binary is outside its official path or the signer does not match, isolate the endpoint via EDR.",
+        "Locate and preserve any .dmp files and the binary for forensics before removing them.",
+        "Reset passwords for accounts logged on to the host and consider invalidating Kerberos tickets; check for use of those credentials elsewhere.",
+        "Remove the malicious binary and persistence; enable LSA protection (RunAsPPL) and Credential Guard where possible."
+      ],
+      "severity_rationale": "High, because memory-read access to LSASS from dump utilities strongly indicates credential theft and these names rarely do it legitimately."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Renamed dumper TrolleyExpress.exe in C:\\Users\\Public opens LSASS with full access 0x1FFFFF (ends with FF).",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\Public\\TrolleyExpress.exe",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Windows\\SYSTEM32\\dbgcore.DLL+6d2c",
+          "SourceUser": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "dump64.exe from a temp folder reads LSASS memory with 0x1410 (ends with 10).",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-APP-03.andes.example.com",
+          "SourceProcessId": 4488,
+          "SourceImage": "C:\\Windows\\Temp\\vs\\dump64.exe",
+          "TargetProcessId": 688,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1410",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204|C:\\Windows\\System32\\dbghelp.dll+1a3f2",
+          "SourceUser": "ANDES\\svc_backup"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Legitimate Citrix TrolleyExpress.exe queries LSASS with limited access 0x1000 (ends with 00, not in the list).",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0201.andes.example.com",
+          "SourceProcessId": 3304,
+          "SourceImage": "C:\\Program Files (x86)\\Citrix\\ICA Client\\TrolleyExpress.exe",
+          "TargetProcessId": 700,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "SourceUser": "ANDES\\mrojas"
+        }
+      },
+      {
+        "description": "dump64.exe reads memory of a developer application, not LSASS.",
+        "event": {
+          "EventID": 10,
+          "Computer": "DEV-0033.andes.example.com",
+          "SourceProcessId": 9012,
+          "SourceImage": "C:\\Program Files\\Microsoft Visual Studio\\2022\\Professional\\Common7\\IDE\\Extensions\\TestPlatform\\Extensions\\dump64.exe",
+          "TargetProcessId": 7720,
+          "TargetImage": "C:\\Users\\lgomez\\source\\repos\\App\\bin\\Debug\\App.exe",
+          "GrantedAccess": "0x1410",
+          "SourceUser": "ANDES\\lgomez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

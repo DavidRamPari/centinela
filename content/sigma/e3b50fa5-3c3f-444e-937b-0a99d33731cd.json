@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "e3b50fa5-3c3f-444e-937b-0a99d33731cd",
+    "title": "Outlook Macro Execution Without Warning Setting Enabled",
+    "level": "high",
+    "status": "test",
+    "author": "@ScoubiMtl",
+    "path": "windows/registry/registry_set/registry_set_office_outlook_enable_macro_execution.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_office_outlook_enable_macro_execution.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1008",
+      "T1137",
+      "T1546"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se modificó el valor de registro Outlook\\Security\\Level a 1, lo que permite que Outlook ejecute todas las macros VBA sin mostrar advertencias. Suele ser un paso previo a la persistencia mediante macros de Outlook.",
+      "what_it_detects": "Eventos registry_set en los que TargetObject termina en \\Outlook\\Security\\Level y Details contiene 0x00000001 (habilitar todas las macros), en HKCU o en la rama de políticas.",
+      "why_it_matters": "Con macros habilitadas sin advertencia, un atacante puede colocar código en VbaProject.OTM que se ejecuta al abrir Outlook o al recibir un correo con cierto disparador. Esto da persistencia y un canal de comando y control a través del correo (T1137, Office Application Startup; T1546; T1008).",
+      "triage_steps": [
+        "Identifique el host, el usuario (SID en TargetObject) y el proceso en Image que escribió el valor; desconfíe si no es un proceso de GPO como svchost.exe o gpupdate.",
+        "Revise la línea de comandos del proceso y su ParentImage: reg.exe, powershell.exe o wscript.exe desde un proceso de Office o de un documento son señales fuertes.",
+        "Compruebe si existe o cambió recientemente %APPDATA%\\Microsoft\\Outlook\\VbaProject.OTM en ese perfil; obtenga el hash y revise su contenido.",
+        "Busque en el mismo host, +/- 15 minutos, otros cambios en claves de Outlook (LoadMacroProviderOnBoot, reglas, formularios, Home Page) y creación de archivos .OTM.",
+        "Revise procesos hijos de OUTLOOK.EXE después del cambio (cmd.exe, powershell.exe, rundll32.exe) y conexiones de red inusuales.",
+        "Consulte alertas previas para el mismo usuario y host, y verifique con TI si existe una GPO o un cambio aprobado que fije este nivel."
+      ],
+      "false_positives": [
+        "Poco probable según la regla.",
+        "GPO o herramienta de gestión de configuración mal definida que establece el nivel de seguridad de macros de Outlook en 1.",
+        "Pruebas de laboratorio o desarrollo de complementos VBA en equipos de desarrolladores, documentadas y aprobadas."
+      ],
+      "response_steps": [
+        "Confirme con el usuario y TI si el cambio fue autorizado antes de actuar.",
+        "Si no está autorizado, aísle el endpoint y preserve VbaProject.OTM, las claves de registro de Outlook y la telemetría de procesos.",
+        "Restablezca Level a un valor seguro (por ejemplo 4 o vía GPO) y elimine el VbaProject.OTM malicioso tras respaldarlo.",
+        "Restablezca credenciales del usuario, revise reglas de buzón y busque el mismo hash u OTM en otros equipos.",
+        "Aplique por GPO la política de macros de Outlook para impedir que el usuario la modifique."
+      ],
+      "severity_rationale": "Nivel alto porque habilitar todas las macros de Outlook sin advertencia casi nunca es legítimo y habilita persistencia directa por correo."
+    },
+    "en": {
+      "summary": "The Outlook\\Security\\Level registry value was set to 1, letting Outlook run all VBA macros without any warning. This is commonly a setup step for Outlook macro persistence.",
+      "what_it_detects": "registry_set events where TargetObject ends with \\Outlook\\Security\\Level and Details contains 0x00000001 (enable all macros), under HKCU or the policies hive.",
+      "why_it_matters": "With macros enabled silently, an attacker can plant code in VbaProject.OTM that runs when Outlook starts or when a trigger email arrives. This gives persistence and email-based command and control (T1137 Office Application Startup, T1546, T1008).",
+      "triage_steps": [
+        "Identify the host, the user (SID in TargetObject) and the Image that wrote the value; be suspicious unless it is a GPO process such as svchost.exe or gpupdate.",
+        "Review the writing process's command line and ParentImage; reg.exe, powershell.exe or wscript.exe spawned from Office or a document is a strong signal.",
+        "Check whether %APPDATA%\\Microsoft\\Outlook\\VbaProject.OTM exists or changed recently for that profile; hash it and inspect its content.",
+        "On the same host within +/- 15 minutes, look for other Outlook key changes (LoadMacroProviderOnBoot, rules, forms, Home Page) and .OTM file creation.",
+        "Review child processes of OUTLOOK.EXE after the change (cmd.exe, powershell.exe, rundll32.exe) and unusual network connections.",
+        "Check earlier alerts for the same user and host, and confirm with IT whether a GPO or approved change sets this level."
+      ],
+      "false_positives": [
+        "Unlikely, per the rule.",
+        "Misconfigured GPO or configuration management tool setting the Outlook macro security level to 1.",
+        "Documented, approved lab testing or VBA add-in development on developer workstations."
+      ],
+      "response_steps": [
+        "Confirm with the user and IT whether the change was authorized before acting.",
+        "If unauthorized, isolate the endpoint and preserve VbaProject.OTM, Outlook registry keys and process telemetry.",
+        "Reset Level to a safe value (for example 4, or via GPO) and remove the malicious VbaProject.OTM after backing it up.",
+        "Reset the user's credentials, review mailbox rules, and hunt for the same hash or OTM on other hosts.",
+        "Enforce Outlook macro policy through GPO so users cannot change it."
+      ],
+      "severity_rationale": "High fits because silently enabling all Outlook macros is rarely legitimate and directly enables email-based persistence."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "reg.exe launched by PowerShell sets Outlook 16.0 security level to enable all macros",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Office\\16.0\\Outlook\\Security\\Level",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\jperez"
+        }
+      },
+      {
+        "description": "PowerShell writes the policy-hive Outlook security level to 1",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0207.andes.example.com",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1188\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Security\\Level",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\mrojas"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "GPO sets Outlook security level to 4 (disable macros), value does not contain 0x00000001",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Security\\Level",
+          "Details": "DWORD (0x00000004)",
+          "User": "NT AUTHORITY\\SYSTEM"
+        }
+      },
+      {
+        "description": "Different Outlook security value set to 1; TargetObject does not end with \\Outlook\\Security\\Level",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+          "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Office\\16.0\\Outlook\\Security\\MarkInternalAsUnsafe",
+          "Details": "DWORD (0x00000001)",
+          "User": "ANDES\\jperez"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

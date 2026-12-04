@@ -1,0 +1,141 @@
+{
+  "rule": {
+    "id": "f8be3e82-46a3-4e4e-ada5-8e538ae8b9c9",
+    "title": "Credential Dumping Activity By Python Based Tool",
+    "level": "high",
+    "status": "stable",
+    "author": "Bhabesh Raj, Jonhnathan Ribeiro",
+    "path": "windows/process_access/proc_access_win_lsass_python_based_tool.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/process_access/proc_access_win_lsass_python_based_tool.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso basado en Python abrió LSASS con acceso total (0x1FFFFF), con un call stack que pasa por _ctypes y una DLL de Python. Esto indica con fuerza un volcado de credenciales con herramientas como Pypykatz o LaZagne.",
+      "what_it_detects": "Eventos de acceso a procesos de Sysmon (Event ID 10) en los que TargetImage termina en \\lsass.exe, GrantedAccess es 0x1FFFFF (PROCESS_ALL_ACCESS) y CallTrace contiene _ctypes.pyd, KERNELBASE.dll, ntdll.dll y python27.dll o python3*.dll. En conjunto, muestran código Python que invoca directamente APIs de Windows contra LSASS.",
+      "why_it_matters": "LSASS guarda material de credenciales en memoria: hashes NTLM, tickets Kerberos y, a veces, contraseñas en texto claro. Volcarlo (ATT&CK T1003.001, memoria de LSASS; LaZagne es S0349) permite reutilizar esas credenciales para movimiento lateral y escalamiento de privilegios.",
+      "triage_steps": [
+        "Identifique SourceImage, SourceProcessId, SourceUser y Computer. Verifique si el origen es python.exe o un ejecutable empaquetado (PyInstaller) en una carpeta de usuario, temporal o inusual.",
+        "Revise el CallTrace completo para confirmar la versión de la DLL de Python y las rutas desde donde se cargó, como C:\\Python3x o %TEMP%\\_MEI*.",
+        "Obtenga la creación del proceso de origen: CommandLine, ParentImage y la cadena de procesos padre. Busque argumentos como pypykatz, lazagne, 'live lsa' o 'all'.",
+        "Busque en el mismo host, +/- 15 minutos, la creación de archivos .dmp o de salidas como archivos de texto o JSON con credenciales.",
+        "Revise cómo inició sesión el usuario y sus privilegios: sesiones elevadas o como SYSTEM, RDP desde orígenes inusuales, inicios de sesión administrativos recientes.",
+        "Pivotee por el hash y el nombre del binario en todos los endpoints, y revise alertas previas del mismo host y usuario.",
+        "Después del momento del acceso, busque nuevos inicios de sesión de las cuentas activas en este host, sobre todo inicios de sesión de red desde él."
+      ],
+      "false_positives": [
+        "La regla no indica falsos positivos conocidos. Los casos posibles son pruebas autorizadas de red team o pentest, o herramientas internas de seguridad o forense en Python que leen LSASS. Confírmelo con registros de cambios."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del activo si existe una prueba autorizada. Si no la hay, trate el evento como un intento confirmado de robo de credenciales.",
+        "Aísle el host mediante EDR y preserve primero la evidencia: memoria del proceso, el binario o script de origen y los archivos de volcado.",
+        "Restablezca las contraseñas de las cuentas con sesión en el host, incluidas las de servicio y administración. Si se expuso un administrador de dominio, evalúe rotar krbtgt dos veces.",
+        "Elimine las herramientas y cualquier persistencia. Luego busque movimiento lateral con las credenciales expuestas.",
+        "Habilite o verifique la protección de LSASS (RunAsPPL y Credential Guard) y las reglas ASR antes de devolver el host a producción."
+      ],
+      "severity_rationale": "El nivel alto corresponde porque solicitar acceso total a LSASS desde un call stack de Python casi no tiene usos legítimos y apunta directamente al robo de credenciales."
+    },
+    "en": {
+      "summary": "A Python-based process opened LSASS with full access (0x1FFFFF), with a call stack running through _ctypes and a Python DLL. This strongly suggests credential dumping with a tool such as Pypykatz or LaZagne.",
+      "what_it_detects": "Sysmon process access events (Event ID 10) where TargetImage ends in \\lsass.exe, GrantedAccess is 0x1FFFFF (PROCESS_ALL_ACCESS), and CallTrace contains _ctypes.pyd, KERNELBASE.dll, ntdll.dll and python27.dll or python3*.dll. Together, these show Python code calling Windows APIs directly against LSASS.",
+      "why_it_matters": "LSASS holds credential material in memory, including NTLM hashes, Kerberos tickets and sometimes cleartext passwords. Dumping it (ATT&CK T1003.001, LSASS Memory; LaZagne is S0349) lets an attacker reuse those credentials for lateral movement and privilege escalation.",
+      "triage_steps": [
+        "Identify SourceImage, SourceProcessId, SourceUser and Computer. Note whether the source is python.exe or a packaged executable (PyInstaller) in a user, temp or unusual directory.",
+        "Review the full CallTrace to confirm the Python DLL version and the paths it loaded from, such as C:\\Python3x or a %TEMP%\\_MEI* folder.",
+        "Pull process creation for the source process: CommandLine, ParentImage and parent chain. Look for pypykatz, lazagne, 'live lsa' or 'all' arguments.",
+        "Check file creation on the host within +/- 15 minutes for .dmp files or output files such as credential text or JSON files.",
+        "Check how the user logged on and their privileges: elevated or SYSTEM sessions, RDP from unusual sources, recent admin logons.",
+        "Pivot on the source hash and file name across all endpoints, and review earlier alerts for this host and user.",
+        "After the access time, look for new logons by accounts that were active on this host, especially network logons from it."
+      ],
+      "false_positives": [
+        "The rule lists none known. Possible cases are authorized red team or penetration tests, or internal Python security or forensic tooling that reads LSASS. Confirm through change records."
+      ],
+      "response_steps": [
+        "Confirm with the asset owner whether there is an authorized test. If there is none, treat this as a confirmed credential theft attempt.",
+        "Isolate the host through EDR and preserve evidence first: process memory, the source binary or script, and any dump files.",
+        "Reset passwords for accounts with sessions on the host, including service and admin accounts. Consider resetting krbtgt twice if a domain admin was exposed.",
+        "Remove the tools and any persistence. Then hunt for lateral movement that uses the exposed credentials.",
+        "Enable or verify LSASS protection (RunAsPPL and Credential Guard) and ASR rules before returning the host to service."
+      ],
+      "severity_rationale": "High fits because requesting full access to LSASS from a Python call stack has almost no legitimate use and points directly to credential theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "python.exe running pypykatz opens lsass.exe with PROCESS_ALL_ACCESS; the call stack shows python311.dll and _ctypes.pyd",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 14:03:12.481",
+          "SourceProcessId": 6120,
+          "SourceImage": "C:\\Users\\jperez\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Users\\jperez\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\_ctypes.pyd+1253c|C:\\Users\\jperez\\AppData\\Local\\Programs\\Python\\Python311\\python311.dll+5a8f1|C:\\Users\\jperez\\AppData\\Local\\Programs\\Python\\Python311\\python311.dll+7b210"
+        }
+      },
+      {
+        "description": "LaZagne built with PyInstaller on Python 2.7, running from %TEMP%\\_MEI, opens lsass.exe with full access",
+        "event": {
+          "EventID": 10,
+          "Computer": "SRV-FS02.andes.example.com",
+          "UtcTime": "2024-03-12 15:20:44.102",
+          "SourceProcessId": 4388,
+          "SourceImage": "C:\\Users\\Public\\laz.exe",
+          "SourceUser": "ANDES\\adm.rgomez",
+          "TargetProcessId": 668,
+          "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+a0c14|C:\\Windows\\System32\\KERNELBASE.dll+29f8e|C:\\Users\\ADM~1.RGO\\AppData\\Local\\Temp\\_MEI43882\\_ctypes.pyd+c3e1|C:\\Users\\ADM~1.RGO\\AppData\\Local\\Temp\\_MEI43882\\python27.dll+8a17c|C:\\Users\\Public\\laz.exe+4a2b"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "A Python monitoring script (psutil) queries lsass.exe with only limited query rights (0x1000), so GrantedAccess does not match",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 09:15:02.330",
+          "SourceProcessId": 5012,
+          "SourceImage": "C:\\Program Files\\Python311\\python.exe",
+          "SourceUser": "ANDES\\svc-monitor",
+          "TargetProcessId": 712,
+          "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+          "GrantedAccess": "0x1000",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Program Files\\Python311\\DLLs\\_ctypes.pyd+1253c|C:\\Program Files\\Python311\\python311.dll+5a8f1"
+        }
+      },
+      {
+        "description": "A Python process opens explorer.exe with full access; the target is not lsass.exe",
+        "event": {
+          "EventID": 10,
+          "Computer": "WS-0142.andes.example.com",
+          "UtcTime": "2024-03-12 10:41:57.004",
+          "SourceProcessId": 7220,
+          "SourceImage": "C:\\Program Files\\Python311\\python.exe",
+          "SourceUser": "ANDES\\jperez",
+          "TargetProcessId": 3904,
+          "TargetImage": "C:\\Windows\\explorer.exe",
+          "GrantedAccess": "0x1FFFFF",
+          "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\Program Files\\Python311\\DLLs\\_ctypes.pyd+1253c|C:\\Program Files\\Python311\\python311.dll+5a8f1"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

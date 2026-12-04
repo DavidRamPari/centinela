@@ -1,0 +1,123 @@
+{
+  "rule": {
+    "id": "c61daa90-3c1e-4f18-af62-8f288b5c9aaf",
+    "title": "Uncommon File Creation By Mysql Daemon Process",
+    "level": "high",
+    "status": "test",
+    "author": "Joseph Kamau",
+    "path": "windows/file/file_event/file_event_win_mysqld_uncommon_file_creation.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_mysqld_uncommon_file_creation.yml",
+    "license": "DRL-1.1",
+    "techniques": [],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "El proceso del servidor MySQL (mysqld.exe o mysqld-nt.exe) creó un archivo con extensión ejecutable o de script. Puede indicar abuso de User Defined Functions (UDF) para colocar o descargar malware.",
+      "what_it_detects": "Eventos de creación de archivos (Sysmon EventID 11) donde Image termina en \\mysqld.exe o \\mysqld-nt.exe y TargetFilename termina en .bat, .dat, .dll, .exe, .ps1, .psm1, .vbe o .vbs.",
+      "why_it_matters": "Un atacante con acceso SQL privilegiado puede escribir una DLL con SELECT ... INTO DUMPFILE, registrarla como UDF y ejecutar comandos del sistema. Así se descarga malware usando un proceso de base de datos confiable para pasar desapercibido.",
+      "triage_steps": [
+        "Revisar TargetFilename: ruta, nombre y extensión. Las DLL en el directorio lib\\plugin y los ejecutables o scripts en carpetas temporales son especialmente sospechosos.",
+        "Obtener el hash del archivo creado y consultarlo en reputación interna y externa; conservar una copia en cuarentena para análisis.",
+        "Revisar los logs generales y de consultas de MySQL en +/- 15 minutos buscando INTO DUMPFILE, INTO OUTFILE, CREATE FUNCTION ... SONAME o SELECT sys_exec.",
+        "Identificar la cuenta de MySQL y la IP de origen de esas sesiones; validar si la cuenta es root o tiene privilegio FILE y si la IP es esperada.",
+        "Buscar procesos hijos de mysqld.exe (cmd.exe, powershell.exe, certutil.exe, bitsadmin.exe) y conexiones salientes del mismo host en la misma ventana.",
+        "Verificar si el puerto 3306 está expuesto a Internet y revisar intentos de fuerza bruta o alertas previas para el host y la IP de origen."
+      ],
+      "false_positives": [
+        "Instalaciones o actualizaciones de MySQL y plugins legítimos que escriben DLL en el directorio de plugins; confirmar con el control de cambios.",
+        "Archivos .dat generados por la base de datos o por exportaciones legítimas con INTO OUTFILE; validar contenido y responsable."
+      ],
+      "response_steps": [
+        "Confirmar con el DBA si la creación del archivo fue planificada antes de actuar.",
+        "Si es malicioso, aislar el endpoint de la red y bloquear la IP de origen de la sesión MySQL.",
+        "Eliminar las UDF maliciosas (DROP FUNCTION), poner en cuarentena el archivo y matar los procesos hijos sospechosos tras preservar evidencia.",
+        "Rotar las credenciales de MySQL comprometidas, retirar el privilegio FILE innecesario y restringir secure_file_priv.",
+        "Limitar el acceso a 3306 solo a hosts autorizados y buscar el mismo hash o patrón en otros servidores."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque un servidor MySQL rara vez crea ejecutables o scripts, y hacerlo suele implicar ejecución de código con los privilegios del servicio."
+    },
+    "en": {
+      "summary": "The MySQL server process (mysqld.exe or mysqld-nt.exe) created a file with an executable or script extension. This may indicate User Defined Function (UDF) abuse to drop or download malware.",
+      "what_it_detects": "File creation events (Sysmon EventID 11) where Image ends with \\mysqld.exe or \\mysqld-nt.exe and TargetFilename ends with .bat, .dat, .dll, .exe, .ps1, .psm1, .vbe or .vbs.",
+      "why_it_matters": "An attacker with privileged SQL access can write a DLL via SELECT ... INTO DUMPFILE, register it as a UDF and run OS commands. Malware is then fetched through a trusted database process to evade attention.",
+      "triage_steps": [
+        "Review TargetFilename: path, name and extension. DLLs in lib\\plugin and executables or scripts in temp folders are especially suspicious.",
+        "Hash the created file, check internal and external reputation, and keep a quarantined copy for analysis.",
+        "Review MySQL general and query logs within +/- 15 minutes for INTO DUMPFILE, INTO OUTFILE, CREATE FUNCTION ... SONAME or SELECT sys_exec.",
+        "Identify the MySQL account and source IP of those sessions; check whether it is root or holds FILE privilege and whether the IP is expected.",
+        "Look for child processes of mysqld.exe (cmd.exe, powershell.exe, certutil.exe, bitsadmin.exe) and outbound connections from the host in the same window.",
+        "Check whether port 3306 is Internet-exposed and review brute-force attempts or earlier alerts for the host and source IP."
+      ],
+      "false_positives": [
+        "MySQL or legitimate plugin installs and upgrades writing DLLs to the plugin directory; confirm against change records.",
+        ".dat files produced by the database or legitimate INTO OUTFILE exports; validate content and owner."
+      ],
+      "response_steps": [
+        "Confirm with the DBA whether the file creation was planned before acting.",
+        "If malicious, isolate the endpoint and block the source IP of the MySQL session.",
+        "Drop malicious UDFs (DROP FUNCTION), quarantine the file and kill suspicious child processes after preserving evidence.",
+        "Rotate compromised MySQL credentials, remove unneeded FILE privilege and restrict secure_file_priv.",
+        "Restrict port 3306 to authorized hosts and hunt for the same hash or pattern on other servers."
+      ],
+      "severity_rationale": "High fits because a MySQL server rarely creates executables or scripts, and doing so usually means code execution with the service's privileges."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "mysqld.exe writes a UDF DLL into the plugin directory",
+        "event": {
+          "EventID": 11,
+          "Computer": "DB-SRV-07.andes.example.com",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Image": "C:\\Program Files\\MySQL\\MySQL Server 5.7\\bin\\mysqld.exe",
+          "TargetFilename": "C:\\Program Files\\MySQL\\MySQL Server 5.7\\lib\\plugin\\udf_sys.dll",
+          "ProcessId": 2148
+        }
+      },
+      {
+        "description": "Legacy mysqld-nt.exe drops a VBScript into the temp folder",
+        "event": {
+          "EventID": 11,
+          "Computer": "DB-LEGACY-02",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\mysql\\bin\\mysqld-nt.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\dl.vbs",
+          "ProcessId": 1320
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "mysqld.exe creates a normal InnoDB table file",
+        "event": {
+          "EventID": 11,
+          "Computer": "DB-SRV-07.andes.example.com",
+          "User": "NT AUTHORITY\\NETWORK SERVICE",
+          "Image": "C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysqld.exe",
+          "TargetFilename": "C:\\ProgramData\\MySQL\\MySQL Server 8.0\\Data\\ventas\\pedidos.ibd",
+          "ProcessId": 2148
+        }
+      },
+      {
+        "description": "MySQL installer (not mysqld) writes a DLL during an upgrade",
+        "event": {
+          "EventID": 11,
+          "Computer": "DB-SRV-07.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetFilename": "C:\\Program Files\\MySQL\\MySQL Server 8.0\\lib\\plugin\\component_validate_password.dll",
+          "ProcessId": 5012
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

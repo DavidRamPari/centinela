@@ -1,0 +1,128 @@
+{
+  "rule": {
+    "id": "c0e0bdec-3e3d-47aa-9974-05539c999c89",
+    "title": "Registry Modification for OCI DLL Redirection",
+    "level": "high",
+    "status": "experimental",
+    "author": "Swachchhanda Shrawan Poudel (Nextron Systems)",
+    "path": "windows/registry/registry_set/registry_set_potential_oci_dll_redirection.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/registry/registry_set/registry_set_potential_oci_dll_redirection.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1112",
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso modificó el valor de registro OracleOciLib u OracleOciLibPath de MSDTC con algo distinto del nombre oci.dll o la ruta %SystemRoot%\\System32\\ predeterminados. Esto puede hacer que el servicio MSDTC cargue una DLL controlada por un atacante.",
+      "what_it_detects": "Eventos de escritura en HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLib cuyo Details no contiene 'oci.dll', o en OracleOciLibPath cuyo Details no contiene '%SystemRoot%\\System32\\'.",
+      "why_it_matters": "MSDTC intenta cargar oci.dll, que normalmente no existe. Redirigir el nombre o la ruta permite ejecutar una DLL dentro de msdtc.exe para persistencia y ejecución sigilosa (T1112 modificación del registro, T1574.001 secuestro de DLL).",
+      "triage_steps": [
+        "Revise TargetObject y Details: anote el nuevo nombre de DLL o directorio y si apunta a rutas escribibles por usuarios como Temp, ProgramData o AppData.",
+        "Identifique el Image y el User que hicieron el cambio; reg.exe, powershell.exe o binarios desconocidos son más sospechosos que un instalador de Oracle.",
+        "Verifique si la DLL referida existe; obtenga hash, firma, fecha de creación y proceso creador.",
+        "Revise eventos de carga de imágenes de msdtc.exe con esa DLL y reinicios del servicio MSDTC en el host.",
+        "Pivotee en el mismo host +/- 15 minutos: archivos creados, cambios de servicios, uso de privilegios y conexiones de red de msdtc.exe.",
+        "Busque el mismo valor de Details o hash en toda la flota y revise alertas previas del host y del usuario."
+      ],
+      "false_positives": [
+        "La regla indica que es improbable; raras instalaciones legítimas de cliente Oracle que configuran un nombre de librería OCI o ruta de Oracle home personalizados.",
+        "Administradores o scripts que escriben la ruta expandida C:\\Windows\\System32\\ en lugar de %SystemRoot%\\System32\\."
+      ],
+      "response_steps": [
+        "Confirme con el responsable del sistema si había un cambio planificado de configuración de Oracle/MSDTC.",
+        "Si no está autorizado, aísle el host y preserve la DLL, el valor de registro y el árbol de procesos.",
+        "Restaure los valores predeterminados (oci.dll, %SystemRoot%\\System32\\) y elimine la DLL maliciosa después de recolectar evidencia.",
+        "Reinicie MSDTC, busque otra persistencia y restablezca las credenciales de la cuenta que hizo el cambio."
+      ],
+      "severity_rationale": "Alta es adecuada porque esta clave casi nunca cambia legítimamente y su modificación permite ejecutar código dentro de un servicio de Windows."
+    },
+    "en": {
+      "summary": "A process changed the MSDTC OracleOciLib or OracleOciLibPath registry value to something other than the default oci.dll name or %SystemRoot%\\System32\\ path. This can make the MSDTC service load an attacker-controlled DLL.",
+      "what_it_detects": "Registry set events on HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLib where Details does not contain 'oci.dll', or on OracleOciLibPath where Details does not contain '%SystemRoot%\\System32\\'.",
+      "why_it_matters": "MSDTC tries to load oci.dll, which is usually missing. Redirecting the name or path lets an attacker run a DLL inside msdtc.exe for persistence and stealthy execution (T1112 registry modification, T1574.001 DLL hijacking).",
+      "triage_steps": [
+        "Read TargetObject and Details: note the new DLL name or directory and whether it points to user-writable locations such as Temp, ProgramData or AppData.",
+        "Identify the Image and User that made the change; reg.exe, powershell.exe or unknown binaries are more suspicious than an Oracle installer.",
+        "Check whether the referenced DLL exists; collect its hash, signature, creation time and creator process.",
+        "Review image load events for msdtc.exe loading that DLL, and MSDTC service restarts on the host.",
+        "Pivot on the same host +/- 15 minutes for file drops, service changes, privilege use and network connections from msdtc.exe.",
+        "Search the fleet for the same Details value or DLL hash, and check earlier alerts for this host and user."
+      ],
+      "false_positives": [
+        "Rule lists unlikely; rare legitimate Oracle client installations configuring a custom OCI library name or Oracle home path.",
+        "Admins or scripts writing the expanded path C:\\Windows\\System32\\ instead of %SystemRoot%\\System32\\."
+      ],
+      "response_steps": [
+        "Confirm with the system owner whether an Oracle/MSDTC configuration change was planned.",
+        "If unauthorized, isolate the host and preserve the DLL, registry value and process tree.",
+        "Restore the default values (oci.dll, %SystemRoot%\\System32\\) and remove the malicious DLL after evidence is collected.",
+        "Restart MSDTC, hunt for other persistence and reset credentials of the account that made the change."
+      ],
+      "severity_rationale": "High fits because this registry key has almost no legitimate reason to change and a change enables code execution inside a Windows service."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "OracleOciLib redirected to a non-oci.dll name via reg.exe",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\reg.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLib",
+          "Details": "msupdate.dll"
+        }
+      },
+      {
+        "description": "OracleOciLibPath redirected to C:\\Windows\\Temp\\ by PowerShell",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "SRV-DB-02.andes.example.com",
+          "User": "ANDES\\svc-backup",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLibPath",
+          "Details": "C:\\Windows\\Temp\\"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "OracleOciLibPath set to the default %SystemRoot%\\System32\\ path",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "SRV-DB-02.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLibPath",
+          "Details": "%SystemRoot%\\System32\\"
+        }
+      },
+      {
+        "description": "OracleOciLib keeps the default oci.dll value",
+        "event": {
+          "EventID": 13,
+          "EventType": "SetValue",
+          "ComputerName": "WS-0142.andes.example.com",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\MSDTC\\MTxOCI\\OracleOciLib",
+          "Details": "oci.dll"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

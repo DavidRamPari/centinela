@@ -1,0 +1,141 @@
+{
+  "rule": {
+    "id": "252902e3-5830-4cf6-bf21-c22083dfd5cf",
+    "title": "Possible Impacket SecretDump Remote Activity",
+    "level": "high",
+    "status": "test",
+    "author": "Samir Bousseaden, wagga",
+    "path": "windows/builtin/security/win_security_impacket_secretdump.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_impacket_secretdump.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.002",
+      "T1003.003",
+      "T1003.004"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un cliente remoto accedió a un archivo .tmp dentro de SYSTEM32 a través del recurso administrativo ADMIN$. Esto coincide con la forma en que Impacket secretsdump guarda de manera remota los hives del registro (SAM, SYSTEM, SECURITY) y luego los descarga.",
+      "what_it_detects": "El evento de seguridad 5145 (acceso detallado a recursos compartidos) con ShareName \\\\*\\ADMIN$ y un RelativeTargetName que contiene tanto 'SYSTEM32\\' como '.tmp'. secretsdump guarda los hives en archivos .tmp con nombre aleatorio en System32 y los descarga por SMB.",
+      "why_it_matters": "Con credenciales de administrador, el atacante puede extraer los hashes de la SAM local, los secretos LSA y las credenciales de dominio en caché (T1003.002, T1003.004, T1003.005). En controladores de dominio suele acompañarse de la extracción de NTDS (T1003.003). Las credenciales robadas permiten el movimiento lateral y el compromiso del dominio.",
+      "triage_steps": [
+        "Revise Computer, SubjectUserName, SubjectDomainName e IpAddress en el evento 5145. ¿El origen es una estación o un servidor de administración conocido?",
+        "Revise RelativeTargetName: nombres aleatorios de 8 caracteres, como SYSTEM32\\XyZaBcDe.tmp, sugieren fuertemente secretsdump. Verifique en AccessMask que haya acceso de lectura.",
+        "En el equipo destino, dentro de +/- 15 minutos: busque un 4624 de tipo 3 desde IpAddress, un 4672 de privilegios especiales y eventos 7045/7036 que muestren el inicio de RemoteRegistry.",
+        "Busque otros eventos 5145 del mismo origen sobre IPC$ con winreg o svcctl. Estos named pipes indican uso remoto del registro o del control de servicios.",
+        "Si el destino es un controlador de dominio, busque acceso a NTDS.dit, creación de shadow copies (VSS) o replicación DRSUAPI (4662) desde el mismo origen.",
+        "Pivotee por la cuenta y la IP de origen. Revise alertas previas y actividad 5145 similar contra otros equipos que pueda indicar un barrido."
+      ],
+      "false_positives": [
+        "La regla indica Unknown. Pruebas de penetración o ejercicios de red team autorizados que usan Impacket.",
+        "Herramientas de respaldo o administración que guardan hives del registro de forma remota en archivos .tmp de System32 vía ADMIN$. Verifique el proveedor y el host de origen."
+      ],
+      "response_steps": [
+        "Confirme con el dueño de la cuenta y los registros de cambios si la actividad estaba autorizada. Si no lo estaba, escálela como incidente de robo de credenciales.",
+        "Aísle el host de origen si está comprometido. Deshabilite o restablezca la cuenta usada y revoque sus sesiones.",
+        "Asuma que las credenciales del destino están expuestas: rote las contraseñas de administrador local (LAPS), las cuentas de servicio y las credenciales de dominio en caché. En un DC, restablezca KRBTGT dos veces.",
+        "Recolecte evidencia antes de limpiar: los archivos .tmp, los logs Security y System, y el historial del servicio RemoteRegistry. Busque reutilización de las credenciales extraídas."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque el patrón es muy específico del volcado remoto de hives y apunta a un robo de credenciales con privilegios de administrador que puede llevar al compromiso del dominio."
+    },
+    "en": {
+      "summary": "A remote client accessed a .tmp file under SYSTEM32 through the ADMIN$ administrative share. This matches how Impacket secretsdump saves registry hives (SAM, SYSTEM, SECURITY) remotely and then downloads them.",
+      "what_it_detects": "Security event 5145 (detailed file share access) where ShareName is \\\\*\\ADMIN$ and RelativeTargetName contains both 'SYSTEM32\\' and '.tmp'. secretsdump saves hives to randomly named .tmp files in System32 and fetches them over SMB.",
+      "why_it_matters": "With admin credentials, an attacker can dump local SAM hashes, LSA secrets and cached domain credentials (T1003.002, T1003.004, T1003.005). On domain controllers it often comes with NTDS extraction (T1003.003). Stolen credentials allow lateral movement and domain compromise.",
+      "triage_steps": [
+        "Check Computer, SubjectUserName, SubjectDomainName and IpAddress in the 5145 event. Is the source a known admin workstation or management server?",
+        "Review RelativeTargetName: random 8-character names such as SYSTEM32\\XyZaBcDe.tmp strongly suggest secretsdump. Check AccessMask for read access.",
+        "On the target, within +/- 15 minutes: look for a 4624 logon type 3 from IpAddress, 4672 special privileges, and 7045/7036 events showing RemoteRegistry being started.",
+        "Look for other 5145 events from the same source on IPC$ with winreg or svcctl. These named pipes indicate remote registry or service control.",
+        "If the target is a domain controller, look for NTDS.dit access, VSS shadow copy creation, or DRSUAPI replication (4662) from the same source.",
+        "Pivot on the account and source IP. Check earlier alerts and similar 5145 activity against other hosts that could indicate a sweep."
+      ],
+      "false_positives": [
+        "The rule lists Unknown. Authorized penetration tests or red team exercises that use Impacket.",
+        "Backup or management tools that remotely save registry hives to System32 .tmp files over ADMIN$. Verify the vendor and source host."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and change records whether the activity was authorized. If not, escalate it as a credential theft incident.",
+        "Isolate the source host if it is compromised. Disable or reset the account used, and revoke its sessions.",
+        "Assume the target's credentials are exposed: rotate local admin passwords (LAPS), service accounts and cached domain credentials. On a DC, reset KRBTGT twice.",
+        "Collect evidence before cleanup: the .tmp files, Security and System logs, and RemoteRegistry service history. Hunt for reuse of the dumped credentials."
+      ],
+      "severity_rationale": "High fits because the pattern is very specific to remote hive dumping and points to admin-level credential theft that can lead to domain compromise."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "secretsdump reads a randomly named saved hive from System32 over ADMIN$",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-FILE01.andes.example.com",
+          "SubjectUserName": "svc_backup",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "198.51.100.23",
+          "IpPort": "50412",
+          "ShareName": "\\\\*\\ADMIN$",
+          "ShareLocalPath": "\\??\\C:\\Windows",
+          "RelativeTargetName": "SYSTEM32\\kTqWzLpa.tmp",
+          "AccessMask": "0x120089"
+        }
+      },
+      {
+        "description": "Same pattern in lowercase against a domain controller",
+        "event": {
+          "EventID": 5145,
+          "Computer": "DC01.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "203.0.113.45",
+          "IpPort": "49833",
+          "ShareName": "\\\\*\\ADMIN$",
+          "ShareLocalPath": "\\??\\C:\\Windows",
+          "RelativeTargetName": "system32\\RxBnMoQe.tmp",
+          "AccessMask": "0x100081"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Software deployment writes a .tmp file under Temp, not System32, on ADMIN$",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "sccm_push",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.10",
+          "IpPort": "51020",
+          "ShareName": "\\\\*\\ADMIN$",
+          "ShareLocalPath": "\\??\\C:\\Windows",
+          "RelativeTargetName": "Temp\\setup_4411.tmp",
+          "AccessMask": "0x12019f"
+        }
+      },
+      {
+        "description": "Access to a System32 .tmp file on the C$ share instead of ADMIN$",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "IpAddress": "192.0.2.15",
+          "IpPort": "52211",
+          "ShareName": "\\\\*\\C$",
+          "ShareLocalPath": "\\??\\C:\\",
+          "RelativeTargetName": "Windows\\SYSTEM32\\inv_cache.tmp",
+          "AccessMask": "0x120089"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

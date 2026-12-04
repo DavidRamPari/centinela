@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "id": "f6de6525-4509-495a-8a82-1f8b0ed73a00",
+    "title": "Remote Task Creation via ATSVC Named Pipe",
+    "level": "medium",
+    "status": "test",
+    "author": "Samir Bousseaden",
+    "path": "windows/builtin/security/win_security_atsvc_task.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/builtin/security/win_security_atsvc_task.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1053.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un cliente remoto abrió el named pipe ATSVC a través de IPC$ con permiso de escritura, que es el mecanismo que usan at.exe y la API AT/ATSVC para crear tareas en un host remoto. Normalmente indica un intento de ejecutar un comando remoto como tarea programada.",
+      "what_it_detects": "Evento de seguridad 5145 (auditoría detallada de recursos compartidos) con ShareName \\\\*\\IPC$, RelativeTargetName atsvc y AccessList que contiene WriteData; es decir, un cliente escribió en el pipe RPC heredado ATSVC del Programador de tareas.",
+      "why_it_matters": "La creación remota de tareas programadas (ATT&CK T1053.002, At) permite que un atacante con credenciales válidas ejecute código como SYSTEM en otro equipo, lo que sirve para movimiento lateral, ejecución y persistencia. Herramientas como at.exe y atexec de Impacket usan este pipe.",
+      "triage_steps": [
+        "Registre IpAddress de origen, SubjectUserName, SubjectDomainName y SubjectLogonId del evento 5145, además del Computer de destino.",
+        "Busque el inicio de sesión 4624 (tipo 3) con el mismo LogonId y confirme el paquete de autenticación, la estación de origen y si la cuenta administra normalmente este host.",
+        "En el destino, en +/- 15 minutos, busque eventos 4698, eventos 106/200/201 de TaskScheduler Operational y archivos At*.job o tareas nuevas en C:\\Windows\\System32\\Tasks.",
+        "Revise creación de procesos hijos del servicio Schedule (svchost.exe), sobre todo cmd.exe /C con salida redirigida a archivos en %windir%\\Temp.",
+        "En el host de origen, busque at.exe, schtasks.exe, Python u otras herramientas que se conectaron al destino en ese momento.",
+        "Pivotee por el mismo usuario e IP de origen hacia otros eventos 5145 (svcctl, srvsvc, ADMIN$) y alertas previas que sugieran movimiento lateral más amplio."
+      ],
+      "false_positives": [
+        "Scripts o herramientas de administración heredadas que aún usan at.exe o la API ATSVC para programar trabajos remotos.",
+        "Pruebas de penetración o ejercicios de red team autorizados."
+      ],
+      "response_steps": [
+        "Confirme con el dueño de la cuenta o con el registro de cambios si la tarea remota era esperada.",
+        "Si no está autorizada, aísle los hosts de origen y destino y deshabilite o restablezca las credenciales usadas.",
+        "Tras preservarla como evidencia, elimine la tarea maliciosa y los archivos dejados, y busque la misma actividad en otros hosts.",
+        "Restaure los sistemas afectados, revise los privilegios administrativos y limite el acceso SMB/RPC a estaciones de administración."
+      ],
+      "severity_rationale": "El nivel medio es adecuado porque la creación remota de tareas AT es poco común y está muy ligada al movimiento lateral, aunque herramientas administrativas heredadas también pueden generarla."
+    },
+    "en": {
+      "summary": "A remote client opened the ATSVC named pipe over IPC$ with write access, which is how at.exe and the AT/ATSVC scheduling API create tasks on a remote host. This usually means someone tried to run a command remotely as a scheduled task.",
+      "what_it_detects": "Security event 5145 (detailed file share audit) where ShareName is \\\\*\\IPC$, RelativeTargetName is atsvc and AccessList contains WriteData, meaning a client wrote to the Task Scheduler's legacy ATSVC RPC pipe.",
+      "why_it_matters": "Remote scheduled task creation (ATT&CK T1053.002, At) lets an attacker with valid credentials run code as SYSTEM on another host, so it serves lateral movement, execution and persistence. Tools such as at.exe and Impacket's atexec use this pipe.",
+      "triage_steps": [
+        "Record the source IpAddress, SubjectUserName, SubjectDomainName and SubjectLogonId from the 5145 event, plus the target Computer.",
+        "Find the matching 4624 logon (type 3) with the same LogonId and confirm the authentication package, source workstation and whether the account normally administers this host.",
+        "On the target, within +/- 15 minutes, look for 4698 task creation, TaskScheduler Operational events 106/200/201 and new At*.job or task files under C:\\Windows\\System32\\Tasks.",
+        "Check process creation on the target for children of the Schedule service (svchost.exe), especially cmd.exe /C with output redirected to files in %windir%\\Temp.",
+        "On the source host, look for at.exe, schtasks.exe, Python or other tooling that connected to the target around the same time.",
+        "Pivot on the same user and source IP for other 5145 events (svcctl, srvsvc, ADMIN$) and earlier alerts that suggest wider lateral movement."
+      ],
+      "false_positives": [
+        "Legacy administration scripts or management tools that still use at.exe or the ATSVC API to schedule jobs remotely.",
+        "Authorized penetration tests or red-team exercises."
+      ],
+      "response_steps": [
+        "Confirm with the account owner or change records whether the remote task was expected.",
+        "If unauthorized, isolate the target and source hosts and disable or reset the credentials used.",
+        "After capturing it as evidence, remove the malicious task and any dropped files, then hunt for the same activity on other hosts.",
+        "Restore affected systems, review admin rights, and restrict SMB/RPC access to admin workstations only."
+      ],
+      "severity_rationale": "Medium fits because remote AT task creation is rare and strongly tied to lateral movement, but legitimate legacy admin tooling can still produce it."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "Remote client writes to the atsvc pipe over IPC$ to create a scheduled task on WS-0142.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "File",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50312",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "atsvc",
+          "AccessMask": "0x12019f",
+          "AccessList": "%%1538 %%1541 %%4416 %%4417 %%4418 %%4419 %%4420 %%4423 %%4424 ReadData (or ListDirectory) WriteData (or AddFile) AppendData (or AddSubdirectory or CreatePipeInstance)"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "Same client writes to the svcctl pipe instead of atsvc; RelativeTargetName does not match.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "WS-0142.andes.example.com",
+          "SubjectUserName": "jperez",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x3E7A21",
+          "ObjectType": "File",
+          "IpAddress": "192.0.2.45",
+          "IpPort": "50318",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "svcctl",
+          "AccessMask": "0x12019f",
+          "AccessList": "ReadData (or ListDirectory) WriteData (or AddFile) AppendData (or AddSubdirectory or CreatePipeInstance)"
+        }
+      },
+      {
+        "description": "Access to the atsvc pipe with read-only rights; AccessList lacks WriteData.",
+        "event": {
+          "EventID": 5145,
+          "Computer": "SRV-FS01.andes.example.com",
+          "SubjectUserName": "svc_monitor",
+          "SubjectDomainName": "ANDES",
+          "SubjectLogonId": "0x5B1C02",
+          "ObjectType": "File",
+          "IpAddress": "198.51.100.20",
+          "IpPort": "49822",
+          "ShareName": "\\\\*\\IPC$",
+          "ShareLocalPath": "",
+          "RelativeTargetName": "atsvc",
+          "AccessMask": "0x120089",
+          "AccessList": "ReadData (or ListDirectory) ReadEA ReadAttributes READ_CONTROL SYNCHRONIZE"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

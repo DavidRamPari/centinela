@@ -1,0 +1,124 @@
+{
+  "rule": {
+    "id": "11b1ed55-154d-4e82-8ad7-83739298f720",
+    "title": "NTDS.DIT Creation By Uncommon Process",
+    "level": "high",
+    "status": "test",
+    "author": "Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_ntds_dit_uncommon_process.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_ntds_dit_uncommon_process.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1003.002",
+      "T1003.003"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso de scripting o shell, o un binario que se ejecuta desde una carpeta en la que el usuario puede escribir (AppData, Temp, Public, PerfLogs), creó un archivo llamado ntds.dit. Esto suele indicar una copia de la base de datos de Active Directory para extraer hashes de contraseñas.",
+      "what_it_detects": "Eventos de creación de archivos donde TargetFilename termina en \\ntds.dit y la Image es cmd.exe, PowerShell, pwsh, cscript, wscript, mshta, regsvr32, rundll32, wsl o wt, o se ejecuta desde \\AppData\\, \\Temp\\, \\Public\\ o \\PerfLogs\\.",
+      "why_it_matters": "ntds.dit guarda los hashes de contraseñas de todas las cuentas del dominio. Con una copia, el atacante puede descifrarlos o usarlos fuera de línea para suplantar a cualquier usuario, incluidos los administradores del dominio (T1003.003 NTDS, relacionada con T1003.002).",
+      "triage_steps": [
+        "Anote el host, el usuario, la Image y el TargetFilename. Confirme si el host es un controlador de dominio y si la ruta está fuera de C:\\Windows\\NTDS.",
+        "Obtenga el árbol de procesos de la Image: proceso padre, CommandLine e hijos. Busque ntdsutil 'ifm', vssadmin, diskshadow, esentutl o copias que usen una ruta de shadow copy.",
+        "En el mismo host, busque en +/- 15 minutos exportaciones de las colmenas SYSTEM o SECURITY (reg save), creación de shadow copies o compresores que generen archivos .zip o .7z.",
+        "Verifique si el usuario es un administrador de AD autorizado y si existe un ticket de cambio para un respaldo o para crear medios IFM.",
+        "Busque transferencias salientes o copias por SMB del archivo, y también inicios de sesión del mismo usuario desde IP de origen inusuales.",
+        "Revise las alertas anteriores del host y del usuario, sobre todo las de acceso a credenciales o movimiento lateral."
+      ],
+      "false_positives": [
+        "Un administrador que ejecuta ntdsutil IFM o respaldos de AD con scripts desde PowerShell o cmd. La regla no indica falsos positivos conocidos, así que verifique cada caso.",
+        "Herramientas de respaldo o migración que usan scripts o se ejecutan desde Temp o AppData y generan una copia de ntds.dit."
+      ],
+      "response_steps": [
+        "Confirme con el responsable de la cuenta y con los registros de cambios. Guarde el archivo y los datos del proceso como evidencia antes de eliminar cualquier cosa.",
+        "Si la actividad no está autorizada, aísle el host, deshabilite o restablezca la cuenta involucrada y bloquee las vías de exfiltración.",
+        "Considere expuestas todas las credenciales del dominio: restablezca dos veces la contraseña de krbtgt y luego las cuentas privilegiadas y de servicio.",
+        "Elimine las copias no autorizadas, retire cualquier persistencia y busque la misma actividad en los demás controladores de dominio."
+      ],
+      "severity_rationale": "El nivel alto se justifica porque copiar la base de AD con un shell o una herramienta de scripting casi siempre implica robo de credenciales con impacto en todo el dominio."
+    },
+    "en": {
+      "summary": "A file named ntds.dit was written by a scripting or shell process, or by a binary running from a user-writable folder (AppData, Temp, Public, PerfLogs). This often means someone is copying the Active Directory database so they can extract password hashes.",
+      "what_it_detects": "File creation events where TargetFilename ends with \\ntds.dit and Image is either cmd.exe, PowerShell, pwsh, cscript, wscript, mshta, regsvr32, rundll32, wsl or wt, or runs from \\AppData\\, \\Temp\\, \\Public\\ or \\PerfLogs\\.",
+      "why_it_matters": "ntds.dit holds the password hashes of every domain account. If an attacker gets a copy, they can crack the hashes or use them offline to impersonate any user, including domain admins (T1003.003 NTDS, related to T1003.002).",
+      "triage_steps": [
+        "Record the host, user, Image and TargetFilename. Check whether the host is a domain controller and whether the path is outside C:\\Windows\\NTDS.",
+        "Get the process tree for Image: parent, command line and children. Look for ntdsutil 'ifm', vssadmin, diskshadow, esentutl or copy commands that use a shadow copy path.",
+        "On the same host, search +/- 15 minutes for a SYSTEM or SECURITY hive export (reg save), shadow copy creation, or archive tools creating .zip or .7z files.",
+        "Check whether the user is an approved AD administrator and whether a change ticket covers a backup or IFM media creation.",
+        "Look for outbound transfers or SMB copies of the file to other hosts, and for logons by the same user from unusual source IPs.",
+        "Review earlier alerts for this host and user, especially credential-access or lateral-movement alerts."
+      ],
+      "false_positives": [
+        "An administrator running scripted ntdsutil IFM or AD backup jobs from PowerShell or cmd. The rule lists none, so verify each case.",
+        "Backup or migration tools that use scripts or run from Temp or AppData and write an ntds.dit copy."
+      ],
+      "response_steps": [
+        "Confirm with the account owner and the change records. Keep the file and the process details as evidence before you remove anything.",
+        "If it is not authorized, isolate the host, disable or reset the account involved, and block exfiltration paths.",
+        "Treat all domain credentials as exposed: reset the krbtgt password twice, then reset privileged and service accounts.",
+        "Delete the rogue copies, remove any persistence, and hunt across other domain controllers for the same activity."
+      ],
+      "severity_rationale": "High fits because copying the AD database with a shell or script tool almost always means credential theft that can affect the whole domain."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "PowerShell writes a copy of ntds.dit from a shadow copy into a staging folder on a domain controller",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "User": "ANDES\\jperez",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Users\\jperez\\Documents\\loot\\ntds.dit",
+          "ProcessId": 4120
+        }
+      },
+      {
+        "description": "Unknown binary running from the Public folder creates ntds.dit",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-02.andes.example.com",
+          "User": "ANDES\\svc_backup",
+          "Image": "C:\\Users\\Public\\tools\\copier.exe",
+          "TargetFilename": "C:\\Users\\Public\\ntds.dit",
+          "ProcessId": 6644
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "ntdsutil.exe in System32 creates IFM media; this process is not listed and does not run from a suspicious path",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "User": "ANDES\\adm_mrojas",
+          "Image": "C:\\Windows\\System32\\ntdsutil.exe",
+          "TargetFilename": "C:\\IFM\\Active Directory\\ntds.dit",
+          "ProcessId": 3300
+        }
+      },
+      {
+        "description": "PowerShell writes a different file (ntds.dit.bak), which does not end with \\ntds.dit",
+        "event": {
+          "EventID": 11,
+          "Computer": "DC-01.andes.example.com",
+          "User": "ANDES\\adm_mrojas",
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "TargetFilename": "C:\\Backups\\notes\\ntds.dit.bak",
+          "ProcessId": 5120
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

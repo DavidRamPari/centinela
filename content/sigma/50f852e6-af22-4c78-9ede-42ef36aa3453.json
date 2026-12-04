@@ -1,0 +1,134 @@
+{
+  "rule": {
+    "id": "50f852e6-af22-4c78-9ede-42ef36aa3453",
+    "title": "Potential Azure Browser SSO Abuse",
+    "level": "low",
+    "status": "test",
+    "author": "Den Iuzvyk",
+    "path": "windows/image_load/image_load_dll_azure_microsoft_account_token_provider_dll_load.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/image_load/image_load_dll_azure_microsoft_account_token_provider_dll_load.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1574.001"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Un proceso que no está en la lista de componentes estándar de Microsoft permitidos por la regla cargó MicrosoftAccountTokenProvider.dll. Esto puede indicar que una herramienta está solicitando tokens de SSO de navegador de Azure AD (cookies PRT o refresh tokens) del usuario que inició sesión.",
+      "what_it_detects": "Eventos de carga de imagen de Sysmon (Event ID 7) en los que ImageLoaded es C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll e Image no es BackgroundTaskHost.exe, devenv.exe de Visual Studio, Internet Explorer, Edge/EdgeWebView, OneDrive ni un valor vacío.",
+      "why_it_matters": "En equipos unidos a Azure AD, esta DLL da acceso al flujo de tokens de SSO del navegador. Un atacante que se ejecuta como el usuario puede obtener tokens para iniciar sesión en Azure AD como ese usuario desde otro navegador, sin contraseña ni MFA. La regla lo asocia con ATT&CK T1574.001 (secuestro de DLL).",
+      "triage_steps": [
+        "Revise el campo Image: ruta, firmante, hash y qué tan común es en el entorno. Los binarios en rutas que el usuario puede escribir (AppData, Temp, Public, Downloads) son sospechosos.",
+        "Revise la línea de comandos del proceso, el proceso padre y los procesos hijos en los eventos de creación de procesos con el mismo ProcessId en este host.",
+        "Determine si el proceso es un navegador conocido o una aplicación que maneja autenticación (Chrome, Teams, Office), o bien un binario desconocido o renombrado, un intérprete de scripts o rundll32.",
+        "Revise el mismo host en un rango de ±15 minutos para detectar descargas, ejecutables nuevos, PowerShell o conexiones de red de ese proceso.",
+        "En los registros de inicio de sesión de Azure AD, busque inicios de sesión del mismo usuario desde IP, dispositivos o user agents poco comunes poco después de la alerta.",
+        "Busque alertas anteriores para este host y este usuario, y verifique si el mismo Image carga esta DLL en otros endpoints."
+      ],
+      "false_positives": [
+        "La regla solo observa la carga de la DLL, así que aplicaciones legítimas que usan SSO de cuentas web de Windows (navegadores de terceros, Office, Teams, otras apps de Microsoft) pueden activarla.",
+        "Visual Studio, Edge u OneDrive instalados en rutas no estándar que los filtros no cubren.",
+        "Herramientas de desarrollo o administración que usan WAM (Web Account Manager) para autenticarse en Azure."
+      ],
+      "response_steps": [
+        "Confirme la legitimidad con el usuario y con el responsable del software. Si el binario está aprobado, ajuste la regla con una exclusión acotada por ruta y firmante.",
+        "Si es sospechoso, aísle el endpoint y recolecte el binario, su memoria y su árbol de procesos antes de eliminar cualquier cosa.",
+        "Revoque las sesiones y los refresh tokens del usuario en Azure AD y restablezca sus credenciales si es necesario. Revise los inicios de sesión y los tokens emitidos después de la alerta.",
+        "Elimine el binario malicioso y cualquier mecanismo de persistencia. Si se confirma el compromiso, reinstale el equipo y vigile nuevos inicios de sesión de la cuenta."
+      ],
+      "severity_rationale": "El nivel bajo es adecuado porque la carga de la DLL por sí sola es común en software legítimo y requiere correlación con otra actividad antes de indicar robo de tokens."
+    },
+    "en": {
+      "summary": "A process that is not on the rule's allowlist of standard Microsoft components loaded MicrosoftAccountTokenProvider.dll. This can mean a tool is requesting Azure AD browser SSO tokens (PRT cookies or refresh tokens) for the logged-on user.",
+      "what_it_detects": "Sysmon image load events (Event ID 7) where ImageLoaded is C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll and Image is not BackgroundTaskHost.exe, Visual Studio devenv.exe, Internet Explorer, Edge/EdgeWebView, OneDrive, or empty.",
+      "why_it_matters": "On Azure AD-joined machines, this DLL gives access to the browser SSO token flow. An attacker running as the user can get tokens that let them sign in to Azure AD from another browser as that user, without the password or MFA. The rule maps this to ATT&CK T1574.001 (DLL hijacking).",
+      "triage_steps": [
+        "Check the Image field: its path, signer, hash and how prevalent it is in the environment. Binaries in user-writable paths (AppData, Temp, Public, Downloads) are suspicious.",
+        "Check the process command line, parent process and child processes in process creation events for the same ProcessId on this host.",
+        "Find out whether the process is a known browser or an authentication-aware app (Chrome, Teams, Office), or an unknown or renamed binary, script host or rundll32.",
+        "Check the same host within ±15 minutes for downloads, new executables, PowerShell, or network connections from that process.",
+        "In Azure AD sign-in logs, look for sign-ins by the same user from unfamiliar IPs, devices or user agents shortly after the alert.",
+        "Look for earlier alerts on this host and user, and check whether the same Image loads this DLL on other endpoints."
+      ],
+      "false_positives": [
+        "The rule only looks at a DLL load, so legitimate apps that use Windows web account SSO (third-party browsers, Office, Teams, other Microsoft apps) can trigger it.",
+        "Visual Studio, Edge or OneDrive installed in non-standard paths that the filters do not cover.",
+        "Developer or admin tools that use WAM/Web Account Manager to authenticate to Azure."
+      ],
+      "response_steps": [
+        "Confirm legitimacy with the user and the software owner. If the binary is approved, tune with a narrow path and signer exclusion.",
+        "If it is suspicious, isolate the endpoint and collect the binary, its memory and its process tree before removing anything.",
+        "Revoke the user's Azure AD sessions and refresh tokens, and reset credentials if needed. Review sign-ins and tokens issued after the alert.",
+        "Remove the malicious binary and any persistence, then reimage if compromise is confirmed and monitor the account for new sign-ins."
+      ],
+      "severity_rationale": "Low fits because the DLL load alone is common for legitimate software and needs correlation with other activity before it points to token theft."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "An unsigned binary in the Public user folder loads the token provider DLL.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 6612,
+          "Image": "C:\\Users\\Public\\Documents\\tokreq.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows",
+          "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      },
+      {
+        "description": "PowerShell loads the token provider DLL, which fits a script calling the browser SSO interface.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0207.andes.example.com",
+          "User": "ANDES\\mrodriguez",
+          "ProcessId": 4120,
+          "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "The legitimate BackgroundTaskHost.exe in System32 loads the DLL, so filter_main_bgtaskhost excludes it.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 3304,
+          "Image": "C:\\Windows\\System32\\backgroundTaskHost.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Windows"
+        }
+      },
+      {
+        "description": "Edge installed in its standard path loads the DLL, so filter_optional_edge_1 excludes it.",
+        "event": {
+          "EventID": 7,
+          "Computer": "WS-0142.andes.example.com",
+          "User": "ANDES\\jperez",
+          "ProcessId": 7720,
+          "Image": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          "ImageLoaded": "C:\\Windows\\System32\\MicrosoftAccountTokenProvider.dll",
+          "Signed": "true",
+          "Signature": "Microsoft Corporation"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}

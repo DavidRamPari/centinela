@@ -1,0 +1,125 @@
+{
+  "rule": {
+    "id": "3ab79e90-9fab-4cdf-a7b2-6522bc742adb",
+    "title": "HackTool - RemoteKrbRelay SMB Relay Secrets Dump Module Indicators",
+    "level": "high",
+    "status": "test",
+    "author": "Nasreddine Bencherchali (Nextron Systems)",
+    "path": "windows/file/file_event/file_event_win_hktl_krbrelay_remote_ioc.yml",
+    "url": "https://github.com/SigmaHQ/sigma/blob/05d1031f537e830b76da53bae2400c5814c89165/rules/windows/file/file_event/file_event_win_hktl_krbrelay_remote_ioc.yml",
+    "license": "DRL-1.1",
+    "techniques": [
+      "T1219.002"
+    ],
+    "folder": "rules"
+  },
+  "playbook": {
+    "es": {
+      "summary": "Se creó un archivo sam.tmp, sec.tmp o sys.tmp en C:\\Windows\\Temp. El módulo de volcado de secretos por SMB relay de RemoteKrbRelay usa exactamente esos nombres al guardar hives del registro en un equipo objetivo.",
+      "what_it_detects": "Eventos de creación de archivo cuyo TargetFilename termina en :\\windows\\temp\\sam.tmp, sec.tmp o sys.tmp. En el módulo RemoteRegistry de RemoteKrbRelay, estos archivos contienen los volcados de los hives SAM, SECURITY y SYSTEM.",
+      "why_it_matters": "En conjunto, estos hives contienen hashes de cuentas locales, secretos LSA, credenciales de dominio en caché y el secreto de la cuenta de equipo. Pueden obtenerse de forma remota mediante una autenticación Kerberos retransmitida. La regla está etiquetada como T1219.002 (comando y control). La conducta en sí es robo de credenciales desde hives.",
+      "triage_steps": [
+        "Revise TargetFilename e Image. Los guardados de registro remoto suelen escribirse desde svchost.exe, que aloja RemoteRegistry. Anote cualquier otro proceso.",
+        "Busque los otros dos archivos .tmp en el mismo host en un rango de ±15 minutos. Si aparecen los tres, es muy probable que se trate de un volcado completo.",
+        "Revise los inicios de sesión de red (4624 tipo 3) y los eventos Kerberos del host en ese intervalo. Identifique la cuenta y la IP de origen.",
+        "Verifique si el servicio RemoteRegistry se inició de forma inesperada (System 7036/7040) y si hubo acceso al pipe winreg (5145 en IPC$).",
+        "Busque lecturas SMB de los archivos .tmp a través de C$/ADMIN$ (5145) e identifique el cliente que los leyó.",
+        "Investigue el host de origen en busca de RemoteKrbRelay u otras herramientas de relay, actividad DCOM inusual y alertas previas."
+      ],
+      "false_positives": [
+        "Poco probable, según la regla.",
+        "En casos raros, un script de administración o respaldo podría usar reg save con esos mismos nombres en C:\\Windows\\Temp. Confírmelo con el responsable del script."
+      ],
+      "response_steps": [
+        "Recolecte los archivos, sus hashes y los logs relacionados. Después, elimine los .tmp una vez preservados como evidencia.",
+        "Aísle los hosts objetivo y de origen si no existe una justificación legítima confirmada.",
+        "Considere comprometidas las cuentas locales, los secretos LSA, las credenciales en caché y la cuenta de equipo. Rote las contraseñas de administrador local y restablezca la cuenta de equipo.",
+        "Busque uso posterior de las credenciales volcadas, como pass-the-hash o movimiento lateral desde la IP de origen.",
+        "Mitigue el relay: exija firma SMB y firma LDAP con channel binding, y restrinja RemoteRegistry."
+      ],
+      "severity_rationale": "El nivel alto es adecuado porque estos nombres exactos casi no tienen uso legítimo e indican el volcado de hives de credenciales mediante un ataque de relay."
+    },
+    "en": {
+      "summary": "A file named sam.tmp, sec.tmp or sys.tmp was created in C:\\Windows\\Temp. RemoteKrbRelay's SMB relay secrets dump module uses these exact names when it saves registry hives on a target.",
+      "what_it_detects": "File creation events where TargetFilename ends with :\\windows\\temp\\sam.tmp, sec.tmp or sys.tmp. In the RemoteKrbRelay RemoteRegistry module, these files hold dumps of the SAM, SECURITY and SYSTEM hives.",
+      "why_it_matters": "Together, these hives hold local account hashes, LSA secrets, cached domain credentials and the machine account secret. A relayed Kerberos authentication can produce them remotely. The rule is tagged T1219.002 (command and control). The behavior itself is credential theft from registry hives.",
+      "triage_steps": [
+        "Check TargetFilename and Image. Remote registry saves are often written by svchost.exe, which hosts RemoteRegistry. Note any other process.",
+        "Find the other two .tmp files on the same host within ±15 minutes. Finding all three strongly suggests a full secrets dump.",
+        "Review network logons (4624 type 3) and Kerberos events on the host around that time. Identify the authenticating account and source IP.",
+        "Check whether the RemoteRegistry service started unexpectedly (System 7036/7040) and look for winreg named-pipe access (5145 on IPC$).",
+        "Look for SMB reads of the .tmp files through C$/ADMIN$ (5145) and the client that read them.",
+        "Investigate the source host for RemoteKrbRelay or other relay tooling, unusual DCOM activity, and earlier alerts."
+      ],
+      "false_positives": [
+        "Unlikely, according to the rule.",
+        "Rarely, an admin or backup script might use reg save with these exact names in C:\\Windows\\Temp. Confirm with the script owner."
+      ],
+      "response_steps": [
+        "Collect the files, their hashes and the related logs. Then delete the .tmp files after recording them as evidence.",
+        "Isolate the target and source hosts if there is no confirmed legitimate explanation.",
+        "Treat local accounts, LSA secrets, cached credentials and the machine account as compromised. Rotate local admin passwords and reset the computer account.",
+        "Hunt for later use of the dumped credentials, such as pass-the-hash or lateral movement from the source IP.",
+        "Harden against relay: enforce SMB signing and LDAP signing/channel binding, and restrict RemoteRegistry."
+      ],
+      "severity_rationale": "High fits because these exact filenames have almost no legitimate use and point to credential hive dumping through a relay attack."
+    }
+  },
+  "fixtures": {
+    "positive": [
+      {
+        "description": "svchost.exe (RemoteRegistry) writes the SAM hive dump to C:\\Windows\\Temp\\sam.tmp",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\system32\\svchost.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\sam.tmp",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "CreationUtcTime": "2024-07-02 14:03:12.481"
+        }
+      },
+      {
+        "description": "SECURITY hive dump written as sec.tmp, upper-case path",
+        "event": {
+          "EventID": 11,
+          "Computer": "SRV-FS01.andes.example.com",
+          "Image": "C:\\Windows\\System32\\svchost.exe",
+          "TargetFilename": "C:\\WINDOWS\\TEMP\\SEC.TMP",
+          "User": "NT AUTHORITY\\LOCAL SERVICE",
+          "CreationUtcTime": "2024-07-02 14:03:13.102"
+        }
+      }
+    ],
+    "negative": [
+      {
+        "description": "sam.tmp in a user's temp folder, which does not end with :\\windows\\temp\\sam.tmp",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Program Files\\ExampleApp\\app.exe",
+          "TargetFilename": "C:\\Users\\jperez\\AppData\\Local\\Temp\\sam.tmp",
+          "User": "ANDES\\jperez",
+          "CreationUtcTime": "2024-07-02 09:15:40.220"
+        }
+      },
+      {
+        "description": "Similar name with an extra suffix in C:\\Windows\\Temp",
+        "event": {
+          "EventID": 11,
+          "Computer": "WS-0142.andes.example.com",
+          "Image": "C:\\Windows\\System32\\msiexec.exe",
+          "TargetFilename": "C:\\Windows\\Temp\\sys.tmp.log",
+          "User": "NT AUTHORITY\\SYSTEM",
+          "CreationUtcTime": "2024-07-02 10:22:05.610"
+        }
+      }
+    ]
+  },
+  "generated": {
+    "tool": "content-pack/1",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-02T19:01:10+00:00",
+    "review": "unreviewed",
+    "notice": "AI-generated content. Review it before relying on it. Fixtures are validated by Centinela's engine in session S7."
+  }
+}
