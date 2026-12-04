@@ -15,6 +15,7 @@ import { createAlertsRouter } from './alerts.js';
 import { createAttackRouter } from './attack.js';
 import { createEventsRouter } from './events.js';
 import { createHealthRouter } from './health.js';
+import { createHostsRouter } from './hosts.js';
 import { createNotImplementedRouter } from './not-implemented.js';
 import { createRulesRouter } from './rules.js';
 import { createStatsRouter } from './stats.js';
@@ -36,6 +37,7 @@ export function createApiRouter(deps: AppDeps, auth: Auth): Router {
   router.use(createPlaybookRouter(deps));
   router.use(createStatsRouter(deps));
   router.use(createAttackRouter(deps));
+  router.use(createHostsRouter(deps));
   router.use(auth.trackStreams, createStreamRouter(deps));
   router.use(auth.adminRouter);
   router.use(createNotImplementedRouter());

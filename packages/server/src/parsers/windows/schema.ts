@@ -1,5 +1,5 @@
 /**
- * The three JSON shapes a Windows event may take (ARCHITECTURE §4.4), validated with zod:
+ * The four JSON shapes a Windows event may take (ARCHITECTURE §4.4), validated with zod:
  *
  * - nested, as Windows event exports and SigmaHQ's regression samples write it:
  *   `{"Event": {"System": {"Provider": {"#attributes": {"Name": "..."}}, "EventID": 4625,
@@ -8,7 +8,13 @@
  *   `EventData` for some events;
  * - flat: `{"EventID": 1, "Computer": "...", "Channel": "...", "UtcTime": "...", ...}`;
  * - Winlogbeat's: `{"@timestamp": "...", "winlog": {"event_id": "4625", "channel":
- *   "Security", "provider_name": "...", "computer_name": "...", "event_data": {...}}}`.
+ *   "Security", "provider_name": "...", "computer_name": "...", "event_data": {...}}}`;
+ * - Fluent Bit's (its `winevtlog` input): flat like the second, with the event data in
+ *   `EventData` (`event_data_as_map`) or, without names, in `StringInserts`:
+ *   `{"ProviderName": "...", "ProviderGuid": "{...}", "EventID": 4625, "Keywords":
+ *   "0x8010000000000000", "TimeCreated": "2026-10-21 09:03:12 -0500", "EventRecordID":
+ *   1234, "Channel": "Security", "Computer": "...", "UserID": "...", "Message": "...",
+ *   "EventData": {...}}`.
  *
  * Only the envelope is typed; event data stays a record of unknown values and is turned
  * into fields in `fields.ts`. zod's records drop `__proto__` keys, so attacker-chosen
@@ -87,3 +93,29 @@ export const winlogbeatEventSchema = z.object({
   }),
 });
 export type WinlogbeatEvent = z.infer<typeof winlogbeatEventSchema>;
+
+/**
+ * Fluent Bit's record (`winevtlog`): the flat envelope plus `EventData`, a map of the
+ * event's named data (`event_data_as_map`), or `StringInserts`, the same values without
+ * their names. `TimeCreated` is local time with its offset, to the second.
+ */
+export const fluentBitEventSchema = flatEnvelopeSchema.extend({
+  /** `0x` text, or the integer 0 that `pack.c` writes when the event has no keywords. */
+  Keywords: z.union([z.string(), z.literal(0).transform(() => undefined)]).optional(),
+  EventData: dataSchema.nullish(),
+  StringInserts: z.array(z.unknown()).nullish(),
+});
+export type FluentBitEvent = z.infer<typeof fluentBitEventSchema>;
+
+/**
+ * Whether a flat record came from Fluent Bit: its envelope always carries `ProviderGuid`
+ * and `EventRecordID`, and its data is nested under `EventData` or `StringInserts`
+ * instead of beside the envelope.
+ */
+export function isFluentBitRecord(value: Readonly<Record<string, unknown>>): boolean {
+  return (
+    Object.hasOwn(value, 'EventData') ||
+    Object.hasOwn(value, 'StringInserts') ||
+    (Object.hasOwn(value, 'ProviderGuid') && Object.hasOwn(value, 'EventRecordID'))
+  );
+}

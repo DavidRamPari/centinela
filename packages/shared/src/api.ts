@@ -12,6 +12,7 @@ import {
   levelSchema,
   LEVELS,
   ALERT_STATUSES,
+  monitorMetaSchema,
   resolutionSchema,
   techniqueIdSchema,
 } from './alerts.js';
@@ -232,6 +233,8 @@ export const alertDetailResponseSchema = z.object({
   alert: alertSchema,
   /** Null when the rule is no longer loaded (for example, removed from `rules/`). */
   rule: ruleMetaSchema.nullable(),
+  /** The monitor of a `system` alert (S14); null for alerts raised by rules. */
+  monitor: monitorMetaSchema.nullable().default(null),
   events: z.array(normalizedEventSchema).max(MAX_ALERT_DETAIL_EVENTS),
 });
 export type AlertDetailResponse = z.infer<typeof alertDetailResponseSchema>;

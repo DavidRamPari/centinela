@@ -1,5 +1,14 @@
-/** Audit log, newest first, filterable by action; every value is rendered as text. */
-import { AUDIT_ACTIONS, auditActionSchema, type AuditEntry } from '@centinela/shared';
+/**
+ * Audit log, newest first, filterable by action; every value is rendered as text. An
+ * action this version does not know (written by a newer one, before a rollback) is shown
+ * as it is stored, never dropped (S14-R10).
+ */
+import {
+  AUDIT_ACTIONS,
+  auditActionSchema,
+  isAuditAction,
+  type AuditEntry,
+} from '@centinela/shared';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -42,7 +51,12 @@ export function AuditLogCard() {
     {
       id: 'action',
       header: t('auth.audit.action'),
-      cell: (entry) => t(`auth.audit.actions.${actionKey(entry.action)}`),
+      cell: (entry) =>
+        isAuditAction(entry.action) ? (
+          t(`auth.audit.actions.${actionKey(entry.action)}`)
+        ) : (
+          <Truncate text={entry.action} mono className="max-w-[11rem]" />
+        ),
       className: 'w-48',
     },
     {

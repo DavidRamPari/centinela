@@ -8,6 +8,7 @@ import {
 } from '@centinela/shared';
 import { describe, expect, it } from 'vitest';
 import { HOSTILE, createMockDb, sigmaSource } from '../src/mocks/fixtures/build';
+import { mockMonitor } from '../src/mocks/fixtures/monitors';
 import { SIGMAHQ_FIXTURE_RULES } from '../src/mocks/fixtures/sigma-rules';
 import { uuidv7, mulberry32 } from '../src/mocks/prng';
 import { attackMatrix, decodeCursor, encodeCursor, listEvents } from '../src/mocks/queries';
@@ -30,7 +31,9 @@ describe('mock fixtures', () => {
     expect(new Set(db.alerts.map((a) => a.status))).toEqual(new Set(ALERT_STATUSES));
     expect(new Set(db.events.map((e) => e.source))).toEqual(new Set(SOURCE_TYPES));
     expect(new Set(db.alerts.flatMap((a) => a.techniques)).size).toBeGreaterThanOrEqual(15);
-    expect(new Set(db.alerts.map((a) => a.ruleType))).toEqual(new Set(['sigma', 'correlation']));
+    expect(new Set(db.alerts.map((a) => a.ruleType))).toEqual(
+      new Set(['sigma', 'correlation', 'system']),
+    );
   });
 
   it('contain hostile strings and a line cut at 8,192 characters', () => {
@@ -42,8 +45,14 @@ describe('mock fixtures', () => {
     expect(db.alerts.some((a) => a.entities.users.includes(HOSTILE.img))).toBe(true);
   });
 
-  it('link every alert to existing events and rules', () => {
+  it('link every alert to existing events and rules, and a system alert to its monitor', () => {
     for (const alert of db.alerts) {
+      if (alert.ruleType === 'system') {
+        // A monitor raises it from the absence of events (S14).
+        expect(db.alertEvents.get(alert.id)).toEqual([]);
+        expect(mockMonitor(alert.ruleId)).not.toBeNull();
+        continue;
+      }
       const ids = db.alertEvents.get(alert.id) ?? [];
       expect(ids.length).toBeGreaterThan(0);
       for (const id of ids) expect(db.events.some((e) => e.id === id)).toBe(true);

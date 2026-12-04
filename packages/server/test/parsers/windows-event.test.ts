@@ -1,5 +1,5 @@
 /**
- * `windows_event` parser (S13, ARCHITECTURE §4.4): the three shapes, the Sysmon table, the
+ * `windows_event` parser (S13, S14, ARCHITECTURE §4.4): the four shapes, the Sysmon table, the
  * Security log, PowerShell script blocks and other channels, and the logsources that
  * reading an event back from the database rebuilds.
  */
@@ -249,6 +249,143 @@ describe('windows_event: the three shapes', () => {
     expect(
       rejection(winlogbeat(4624, FAILED_LOGON).replace('"2026-10-22T02:14:07.512Z"', '"soon"')),
     ).toBe('invalid timestamp');
+  });
+});
+
+interface FluentBitOptions {
+  provider?: string;
+  channel?: string;
+  keywords?: string;
+  timeCreated?: string;
+  /** `StringInserts` instead of `EventData`, as with `event_data_as_map` off. */
+  inserts?: boolean;
+}
+
+/**
+ * Fluent Bit's `winevtlog` record for the same event, keys in the order its `pack.c`
+ * writes them: data values keep their Windows types (`UInt32` as a number, `HexInt64` as
+ * `0x` text, SIDs as text), `TimeCreated` is local time with its offset, to the second.
+ */
+function fluentBit(eventId: number, data: Record<string, unknown>, options: FluentBitOptions = {}) {
+  return JSON.stringify({
+    ProviderName: options.provider ?? SECURITY.provider,
+    ProviderGuid: SECURITY.guid,
+    Qualifiers: '',
+    EventID: eventId,
+    Version: 0,
+    Level: 0,
+    Task: 12544,
+    Opcode: 0,
+    Keywords: options.keywords ?? '0x8020000000000000',
+    TimeCreated: options.timeCreated ?? '2026-10-21 21:14:07 -0500',
+    EventRecordID: 98213,
+    ActivityID: '',
+    RelatedActivityID: '',
+    ProcessID: 652,
+    ThreadID: 4120,
+    Channel: options.channel ?? 'Security',
+    Computer: 'ws-0187',
+    UserID: 'NT AUTHORITY\\SYSTEM',
+    Message: 'An account failed to log on.',
+    ...(options.inserts ? { StringInserts: Object.values(data) } : { EventData: data }),
+  });
+}
+
+/** 4625's data as Fluent Bit types it (`LogonType` and `KeyLength` are `UInt32`). */
+const FAILED_LOGON_TYPED = { ...FAILED_LOGON, LogonType: 3, KeyLength: 0 };
+const SYSMON_PROCESS_TYPED = { ...SYSMON_PROCESS, ProcessId: 7412, ParentProcessId: 5120 };
+
+describe("windows_event: Fluent Bit's shape", () => {
+  it('parses a record into the same event as its nested form', () => {
+    const cases = [
+      [
+        nested(4625, FAILED_LOGON_TYPED, {
+          keywords: '0x8010000000000000',
+          systemTime: '2026-10-22T02:14:07Z',
+        }),
+        fluentBit(4625, FAILED_LOGON_TYPED, { keywords: '0x8010000000000000' }),
+      ],
+      [
+        nested(1, SYSMON_PROCESS_TYPED, SYSMON),
+        fluentBit(1, SYSMON_PROCESS_TYPED, { ...SYSMON, keywords: '0x8000000000000000' }),
+      ],
+    ] as const;
+    for (const [nestedLine, fluentBitLine] of cases) {
+      const fromNested = parse(nestedLine);
+      const fromFluentBit = parse(fluentBitLine);
+      expect(fromFluentBit.message).toBe(fluentBitLine);
+      expect({ ...fromFluentBit, message: '' }).toEqual({ ...fromNested, message: '' });
+    }
+  });
+
+  it('reads a failed sign-in with its typed values as the Security log maps it', () => {
+    const event = parse(fluentBit(4625, FAILED_LOGON_TYPED, { keywords: '0x8010000000000000' }));
+    expect(event).toMatchObject({
+      ts: '2026-10-22T02:14:07.000Z',
+      host: 'ws-0187',
+      action: 'windows_logon',
+      outcome: 'failure',
+      user: 'administrador',
+      srcIp: '198.51.100.77',
+      srcPort: 51234,
+    });
+    expect(event.fields).toMatchObject({ LogonType: 3, Status: '0xc000006d', EventID: 4625 });
+  });
+
+  it('keeps the record envelope out of the fields: only EventData is the event', () => {
+    const event = parse(fluentBit(4625, FAILED_LOGON_TYPED));
+    for (const key of ['Message', 'UserID', 'Qualifiers', 'EventRecordID', 'ProcessID', 'Task']) {
+      expect(event.fields[key]).toBeUndefined();
+    }
+  });
+
+  it('reads TimeCreated in any offset, and prefers Sysmon UtcTime', () => {
+    const at = (timeCreated: string) =>
+      parse(fluentBit(4624, FAILED_LOGON_TYPED, { timeCreated })).ts;
+    expect(at('2026-10-21 21:14:07 -0500')).toBe('2026-10-22T02:14:07.000Z');
+    expect(at('2026-10-22 07:44:07 +0530')).toBe('2026-10-22T02:14:07.000Z');
+    expect(at('2026-10-22 02:14:07 +0000')).toBe('2026-10-22T02:14:07.000Z');
+    expect(
+      parse(
+        fluentBit(1, SYSMON_PROCESS_TYPED, { ...SYSMON, timeCreated: '2026-10-21 21:00:00 -0500' }),
+      ).ts,
+    ).toBe('2026-10-22T02:14:07.501Z');
+  });
+
+  it('classifies a record whose data came without names, and keeps no data field', () => {
+    const event = parse(
+      fluentBit(4625, FAILED_LOGON_TYPED, { inserts: true, keywords: '0x8010000000000000' }),
+    );
+    expect(event).toMatchObject({ action: 'windows_logon', outcome: 'failure', host: 'ws-0187' });
+    expect(event.user).toBeUndefined();
+    expect(event.fields.TargetUserName).toBeUndefined();
+    expect(event.fields.EventID).toBe(4625);
+  });
+
+  it('reads a record whose Keywords Fluent Bit wrote as the number 0 (none in the event)', () => {
+    // pack.c writes a null Keywords variant as the integer 0, not as `0x` text.
+    const record = JSON.parse(fluentBit(4625, FAILED_LOGON_TYPED)) as Record<string, unknown>;
+    const line = JSON.stringify({ ...record, Keywords: 0 });
+    expect(parse(line)).toMatchObject({
+      action: 'windows_logon',
+      outcome: 'failure',
+      user: 'administrador',
+      host: 'ws-0187',
+    });
+    expect(parse(line).fields.EventID).toBe(4625);
+  });
+
+  it('rejects a record whose envelope or data is not what Fluent Bit writes', () => {
+    const record = JSON.parse(fluentBit(4625, FAILED_LOGON_TYPED)) as Record<string, unknown>;
+    expect(rejection(JSON.stringify({ ...record, EventID: 'x' }))).toBe(
+      'not a Windows event (EventID or EventData missing or invalid)',
+    );
+    expect(rejection(JSON.stringify({ ...record, EventData: 'x' }))).toBe(
+      'not a Windows event (EventID or EventData missing or invalid)',
+    );
+    expect(rejection(JSON.stringify({ ...record, TimeCreated: '2026-10-21 21:14:07 -05' }))).toBe(
+      'invalid timestamp',
+    );
   });
 });
 

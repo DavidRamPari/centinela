@@ -1,4 +1,4 @@
-import { LEVELS, type Level } from '@centinela/shared';
+import { LEVELS, isMonitorId, type Level } from '@centinela/shared';
 import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -222,7 +222,15 @@ export default function OverviewPage() {
                   count: row.count,
                 }))}
                 renderLabel={(item) => (
-                  <Link to={`/rules/${item.key}`} className={linkClass}>
+                  <Link
+                    // A monitor's alerts (S14) have no rule page: list them instead.
+                    to={
+                      isMonitorId(item.key)
+                        ? withRange('/alerts', { ruleId: item.key })
+                        : `/rules/${item.key}`
+                    }
+                    className={linkClass}
+                  >
                     {item.label}
                   </Link>
                 )}
