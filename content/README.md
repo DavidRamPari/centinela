@@ -36,4 +36,14 @@ Each file keeps the rule's author, link and license (Detection Rule License 1.1)
 
 ### Rules without content
 
-None: since the second run, every vendored SigmaHQ rule and every Centinela rule has a file.
+Since the second run, every SigmaHQ rule vendored up to S13 and every Centinela rule has a file. The seven FortiGate rules vendored in S16 have none yet; the next run covers them:
+
+| Rule | File |
+| --- | --- |
+| FortiGate - New Administrator Account Created | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_admin_account_created.yml` |
+| FortiGate - Firewall Address Object Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_firewall_address_object.yml` |
+| FortiGate - New Firewall Policy Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_firewall_policy_added.yml` |
+| FortiGate - New Local User Created | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_local_user_created.yml` |
+| FortiGate - New VPN SSL Web Portal Added | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_new_vpn_ssl_web_portal.yml` |
+| FortiGate - User Group Modified | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_user_group_modified.yml` |
+| FortiGate - VPN SSL Settings Modified | `rules/sigma/network/fortinet/fortigate/fortinet_fortigate_vpn_ssl_settings_modified.yml` |
