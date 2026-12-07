@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs, the Windows event log (Security, Sysmon and PowerShell) and syslog from network devices such as FortiGate firewalls, detects attacks with 2,579 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
+Centinela is a small open-source SIEM: it ingests Linux auth logs, the systemd journal and Sysmon for Linux, web server access logs, the Windows event log (Security, Sysmon and PowerShell), syslog from network devices such as FortiGate firewalls and, as an experiment, Microsoft 365's audit log, detects attacks with 2,579 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
 
 ![The Overview: new alerts by severity and the ones to start with](docs/screenshots/overview.png)
 
@@ -12,7 +12,7 @@ Centinela is a small open-source SIEM: it ingests Linux auth logs, web server ac
 
 ## What it is, and what it is not
 
-Centinela is a learning project that implements the core of a SIEM end to end: ingestion, parsing into normalized events, Sigma detection with correlation, alert triage, ATT&CK mapping and bilingual playbooks. It does not compete with Wazuh, Elastic or Splunk: there are no agents, no clustering and no per-analyst accounts, and it reads three log formats. What it tries to do well is be correct, explainable and safe with hostile input, and prove it with tests.
+Centinela is a learning project that implements the core of a SIEM end to end: ingestion, parsing into normalized events, Sigma detection with correlation, alert triage, ATT&CK mapping and bilingual playbooks. It does not compete with Wazuh, Elastic or Splunk: there are no agents, no clustering and no per-analyst accounts, and it reads ten kinds of log. What it tries to do well is be correct, explainable and safe with hostile input, and prove it with tests.
 
 ## Highlights
 
@@ -32,7 +32,7 @@ Centinela is a learning project that implements the core of a SIEM end to end: i
 
 The operator's guide is [docs/SECURITY.md](docs/SECURITY.md).
 
-**Engineering practice.** TypeScript in strict mode with zod at every boundary; 2,192 tests in 138 files (Vitest, Supertest against a real PostgreSQL, React Testing Library); CI on every pull request (lint, typecheck, migrations, tests, build); and a decision record for every session ([docs/decisions](docs/decisions)).
+**Engineering practice.** TypeScript in strict mode with zod at every boundary; 2,596 tests in 156 files (Vitest, Supertest against a real PostgreSQL, React Testing Library); CI on every pull request (lint, typecheck, migrations, tests, build); and a decision record for every session ([docs/decisions](docs/decisions)).
 
 **A public dataset.** The same generator covered every rule folder of SigmaHQ (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance` and `rules-placeholder`): [DavidRamPari/sigma-playbooks](https://github.com/DavidRamPari/sigma-playbooks) holds bilingual playbooks for **3,784 of 3,804 rules**; Centinela's engine checked their test events wherever it supports the rule, and **14,660 of 14,661 fixtures pass (99.9%)**. The one that fails exposed a SigmaHQ rule that no event can match; SigmaHQ merged the fix ([SigmaHQ/sigma#6546](https://github.com/SigmaHQ/sigma/pull/6546)).
 
@@ -120,7 +120,7 @@ npm run dev                            # API on :3000 (watch mode), dashboard on
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint and Prettier check · `tsc` for every package · Prettier write |
 | `npm run db:migrate` | apply pending migrations to `DATABASE_URL` |
 | `npm run demo [-- --reset]` | generate, ingest and detect the demo data set, then check it against the ground truth |
-| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`, `syslog`, `fortigate`) |
+| `npm run ingest -- --source <type> --host <name> --file <path>` | ingest a log file through the pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`, `syslog`, `fortigate`, `sysmon_linux`, `journald`, `m365_audit`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | write the demo logs and `ground-truth.json` (default `samples/`) |
 | `npm run rules:report` · `npm run bench` | rule loading report ([docs/rules-report.md](docs/rules-report.md)) · engine benchmark |
 | `npm run content:validate` | run every content-pack fixture through the engine and write the report |
@@ -168,7 +168,7 @@ docker compose up -d --wait postgres
 npm run lint && npm run typecheck && npm run db:migrate && npm test && npm run build
 ```
 
-`npm test` runs 2,192 tests in 138 files across the five packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 24 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
+`npm test` runs 2,596 tests in 156 files across the five packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 24 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Roadmap and known gaps
 
@@ -183,7 +183,7 @@ Known gaps, from the session decision records:
 - **Firefox** was not reviewed; Chromium and WebKit were ([S7b-18](docs/decisions/S7b.md)).
 - One admin account without a second factor, and detection state in one process ([threat model](docs/THREAT_MODEL.md#residual-risks)).
 
-Next steps: the [roadmap](docs/ROADMAP.md) is the path to version 1.0. Its first phase, real ingestion, is well along: events shipped by Fluent Bit, syslog from network devices, detection on events that arrive out of order and the Windows Security log are in; Sysmon for Linux, journald and Microsoft 365 come next.
+Next steps: the [roadmap](docs/ROADMAP.md) is the path to version 1.0. Its first phase, real ingestion, is built: events shipped by Fluent Bit, syslog from network devices, detection on events that arrive out of order, the Windows Security log, Sysmon for Linux, journald and, as an experiment, Microsoft 365. What closes the phase is still to do: seven days of real events from a Windows machine, a Linux server and a third source.
 
 ## Repository guide
 
