@@ -271,6 +271,60 @@ export async function recordFailure(
   );
 }
 
+/**
+ * How long the id of a stored record is kept (S17-R15): longer than Microsoft keeps
+ * content, seven days, so a record the feed repeats while it can still be read is known.
+ */
+export const RECORD_MEMORY_MS = 9 * 24 * 60 * 60_000;
+
+/** Which of these record ids (GUIDs in lower case) the connector stored before. */
+export async function storedRecordIds(
+  db: Queryable,
+  connectorId: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await db.query<{ record_id: string }>(
+    `SELECT record_id FROM connector_records
+      WHERE tenant_id = $1 AND connector_id = $2 AND record_id = ANY($3::uuid[])`,
+    [DEFAULT_TENANT_ID, connectorId, ids],
+  );
+  return new Set(rows.map((row) => row.record_id));
+}
+
+/**
+ * Remember the records a chunk stores. The connector runs it in the chunk's transaction,
+ * after the position, so the ids are kept exactly when the events are.
+ */
+export async function rememberRecords(
+  db: Queryable,
+  connectorId: string,
+  ids: readonly string[],
+  at: Date,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await db.query(
+    `INSERT INTO connector_records (tenant_id, connector_id, record_id, stored_at)
+     SELECT $1, $2, record_id, $4 FROM unnest($3::uuid[]) AS record_id
+     ON CONFLICT DO NOTHING`,
+    [DEFAULT_TENANT_ID, connectorId, ids, at],
+  );
+}
+
+/** Forget the records a connector stored before `before`; answers how many. */
+export async function forgetRecords(
+  db: Queryable,
+  connectorId: string,
+  before: Date,
+): Promise<number> {
+  const { rowCount } = await db.query(
+    `DELETE FROM connector_records
+      WHERE tenant_id = $1 AND connector_id = $2 AND stored_at < $3`,
+    [DEFAULT_TENANT_ID, connectorId, before],
+  );
+  return rowCount ?? 0;
+}
+
 /** Events each connector stored, by name, as its delivery streams count them. */
 export async function eventsStoredByName(db: Queryable): Promise<Map<string, number>> {
   const { rows } = await db.query<{ host: string; accepted: string }>(
