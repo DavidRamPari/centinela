@@ -111,7 +111,7 @@ async function readJson(res: Response): Promise<unknown> {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   params?: QueryParams;
   json?: unknown;
   text?: string;

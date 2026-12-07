@@ -236,6 +236,13 @@ interface SyslogMessageInput {
   peer: string;
 }
 
+interface M365SigninInput {
+  ts: number;
+  connector: string;
+  user: string;
+  ip: string;
+}
+
 interface FortigateVpnInput {
   ts: number;
   host: string;
@@ -548,6 +555,51 @@ class EventFactory {
           'syslog.product': 'linux',
           'syslog.transport': 'tls',
           'syslog.peer': input.peer,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  /** A failed Microsoft 365 sign-in read by the connector (S17). */
+  m365SigninFailure(input: M365SigninInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const record = {
+      CreationTime: ts.slice(0, 19),
+      Id: '00000000-0000-4000-9000-00000000a001',
+      Operation: 'UserLoginFailed',
+      OrganizationId: '00000000-0000-4000-8000-00000000aaaa',
+      RecordType: 15,
+      ResultStatus: 'Failed',
+      UserType: 0,
+      Workload: 'AzureActiveDirectory',
+      UserId: input.user,
+      ActorIpAddress: input.ip,
+      ErrorCode: '50126',
+      LogonError: 'InvalidUserNameOrPassword',
+    };
+    return this.push(
+      {
+        ts,
+        source: 'm365_audit',
+        host: input.connector,
+        logsources: [{ product: 'm365', service: 'audit' }],
+        category: 'authentication',
+        action: 'm365_signin',
+        outcome: 'failure',
+        user: input.user,
+        srcIp: input.ip,
+        message: truncate(JSON.stringify(record)),
+        fields: compact({
+          'event.action': 'm365_signin',
+          'event.outcome': 'failure',
+          'event.category': 'authentication',
+          'host.name': input.connector,
+          'user.name': input.user,
+          'source.ip': input.ip,
+          'event.provider': 'AzureActiveDirectory',
+          'event.code': '15',
+          ...record,
         }),
       },
       input.ts,
@@ -1348,6 +1400,15 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
       peer: '10.20.0.1',
     });
   }
+
+  // Microsoft 365 (S17): a failed sign-in the connector read. Built after the others, so
+  // every earlier event keeps its id.
+  f.m365SigninFailure({
+    ts: ago(130),
+    connector: 'm365-andes',
+    user: 'ana@example.org',
+    ip: '203.0.113.88',
+  });
 
   // A host that stopped sending (S14): a system alert from a monitor, with no events.
   // Outside the default 24 hours, so the lists the other tests read do not change. The

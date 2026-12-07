@@ -23,6 +23,7 @@ import {
 import { http, HttpResponse } from 'msw';
 import type { z } from 'zod';
 import { createAuthHandlers, resetAuthMock } from '../features/auth/mocks';
+import { createConnectorsHandlers, resetConnectorsMock } from '../features/connectors/mocks';
 import { createHostsHandlers, resetHostsMock } from '../features/hosts/mocks';
 import { mockPlaybook } from '../features/alerts/playbook/mock';
 import { createMockDb, type MockDb } from './fixtures/build';
@@ -125,6 +126,7 @@ export function createHandlers(getDb: () => MockDb) {
   return [
     ...createAuthHandlers(),
     ...createHostsHandlers(),
+    ...createConnectorsHandlers(),
 
     http.get('/api/health', () =>
       HttpResponse.json<HealthResponse>({ status: 'ok', db: 'ok', version: '0.1.0-mock' }),
@@ -263,6 +265,7 @@ export function resetMockDb(): void {
   current = undefined;
   resetAuthMock();
   resetHostsMock();
+  resetConnectorsMock();
 }
 
 export const handlers = createHandlers(mockDb);

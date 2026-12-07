@@ -15,6 +15,7 @@ const pages = [
   { link: 'Rules', heading: 'Rules', path: '/rules' },
   { link: 'Ingest', heading: 'Ingest', path: '/ingest' },
   { link: 'Hosts', heading: 'Hosts', path: '/hosts' },
+  { link: 'Connectors', heading: 'Connectors', path: '/connectors' },
 ];
 
 describe('app shell', () => {
