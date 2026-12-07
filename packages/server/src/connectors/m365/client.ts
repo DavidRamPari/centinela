@@ -21,7 +21,7 @@
  */
 import type { M365ContentType, M365Credentials, M365Settings } from '@centinela/shared';
 import { z } from 'zod';
-import { SourceError, readJson, retryAfterMs, send, type Fetch } from '../http.js';
+import { SourceError, readJson, readText, retryAfterMs, send, type Fetch } from '../http.js';
 
 export const LOGIN_HOST = 'login.microsoftonline.com';
 export const MANAGE_HOST = 'manage.office.com';
@@ -33,6 +33,15 @@ export const REQUEST_TIMEOUT_MS = 60_000;
 export const MAX_LISTING_BYTES = 8 * 1024 * 1024;
 /** Largest content blob; a larger one is passed over and counted as lost. */
 export const MAX_BLOB_BYTES = 64 * 1024 * 1024;
+/**
+ * Most values a content blob may hold: every array, object and member of one counts. The
+ * byte limit bounds the text, not what parsing makes of it: 64 MiB of `{},` is twenty
+ * million objects, more than the heap holds, and running out of heap ends the process,
+ * again after every restart (S17-R03). 64 MiB of records as Microsoft documents them hold
+ * about as many values as this allows; an answer that holds more is passed over and
+ * counted as lost, like one that is too large.
+ */
+export const MAX_BLOB_VALUES = 4_000_000;
 /** Most pages one listing follows; more means a loop, not content. */
 export const MAX_LISTING_PAGES = 500;
 /** A token is renewed this long before it expires. */
@@ -99,6 +108,32 @@ function createdOf(text: string): string | undefined {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z?$/.test(text)) return undefined;
   const ms = Date.parse(text.endsWith('Z') ? text : `${text}Z`);
   return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
+
+/**
+ * Whether a JSON text holds more than `limit` values, read once from left to right and
+ * without parsing it: outside strings, every value follows a `[`, a `{` or a `,`. For a
+ * text that is not JSON the count means nothing and parsing refuses it afterwards.
+ */
+export function holdsMoreValuesThan(text: string, limit: number): boolean {
+  // A value takes at least one character: a shorter text cannot hold more.
+  if (text.length <= limit) return false;
+  let count = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (inString) {
+      // A backslash escapes the next character, a quote included.
+      if (code === 0x5c) i += 1;
+      else if (code === 0x22) inString = false;
+    } else if (code === 0x22) {
+      inString = true;
+    } else if (code === 0x5b || code === 0x7b || code === 0x2c) {
+      count += 1;
+      if (count > limit) return true;
+    }
+  }
+  return false;
 }
 
 /** `startTime` and `endTime` as the reference writes them: `YYYY-MM-DDTHH:MM:SS`, UTC. */
@@ -337,15 +372,24 @@ export function createM365Client(options: M365ClientOptions): M365Client {
 
     async fetchContent(uri) {
       const response = await feed('content', 'GET', checkFeedUrl(uri, tenant));
-      let json: unknown;
+      let text: string;
       try {
-        json = await readJson(response, MAX_BLOB_BYTES, 'content');
+        text = await readText(response, MAX_BLOB_BYTES, 'content');
       } catch (err) {
-        // Too large or not JSON: the same blob fails the same way every time.
+        // Too large: the same blob fails the same way every time.
         if (err instanceof SourceError && err.code === 'invalid_response') {
           throw new ContentLostError(err.message);
         }
         throw err;
+      }
+      if (holdsMoreValuesThan(text, MAX_BLOB_VALUES)) {
+        throw new ContentLostError(`content: the answer holds more than ${MAX_BLOB_VALUES} values`);
+      }
+      let json: unknown;
+      try {
+        json = JSON.parse(text) as unknown;
+      } catch {
+        throw new ContentLostError('content: the answer is not JSON');
       }
       if (!Array.isArray(json)) throw new ContentLostError('content: the answer is not a list');
       const records: Array<Record<string, unknown>> = [];

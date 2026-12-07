@@ -8,9 +8,11 @@ import { SourceError, retryAfterMs, type Fetch } from '../../src/connectors/http
 import {
   ContentLostError,
   MAX_BLOB_BYTES,
+  MAX_BLOB_VALUES,
   checkFeedUrl,
   createM365Client,
   feedTime,
+  holdsMoreValuesThan,
 } from '../../src/connectors/m365/client.js';
 import { ACCESS_TOKEN, CLIENT_SECRET } from './fake-m365.js';
 import { CLIENT_ID, DOMAINS, TENANT_ID } from './m365-records.js';
@@ -331,6 +333,51 @@ describe('Microsoft 365 client', () => {
       records: [{ Id: 'a' }, { Id: 'b' }],
       skipped: 3,
     });
+  });
+
+  it('passes a blob that holds more values than the heap should be asked for (S17-R03)', async () => {
+    // Eight megabytes of text that would become four million and one numbers; 64 MiB of
+    // `{},` would become twenty million objects and end the process.
+    const tiny = `[${'0,'.repeat(MAX_BLOB_VALUES)}0]`;
+    const { m365 } = client((url) =>
+      url.hostname === 'login.microsoftonline.com' ? token() : new Response(tiny, { status: 200 }),
+    );
+    const error = await failure(m365.fetchContent(`${FEED}/audit/c1`));
+    expect(error).toBeInstanceOf(ContentLostError);
+    expect(error.message).toBe(`content: the answer holds more than ${MAX_BLOB_VALUES} values`);
+
+    // As many values as allowed are read: the array, the numbers and the record.
+    const most = `[${'0,'.repeat(MAX_BLOB_VALUES - 2)}{"Id":"a"}]`;
+    const full = client((url) =>
+      url.hostname === 'login.microsoftonline.com' ? token() : new Response(most, { status: 200 }),
+    );
+    expect(await full.m365.fetchContent(`${FEED}/audit/c1`)).toEqual({
+      records: [{ Id: 'a' }],
+      skipped: MAX_BLOB_VALUES - 2,
+    });
+  });
+
+  it('counts the values of a JSON text without parsing it', () => {
+    const over = (text: string, limit: number) => holdsMoreValuesThan(text.padEnd(64, ' '), limit);
+    // What is counted: each `[`, `{` and `,` outside a string, one per array, object or member.
+    expect(over('[1,2,3]', 3)).toBe(false);
+    expect(over('[1,2,3]', 2)).toBe(true);
+    expect(over('[{"a":1,"b":[2,3]},{}]', 7)).toBe(false);
+    expect(over('[{"a":1,"b":[2,3]},{}]', 6)).toBe(true);
+    // What looks like structure inside a string is text, whatever is escaped in it.
+    const strings = String.raw`["[,{,[,{,", "a\\", "\"[,[,[,", "\\\"[,[,"]`;
+    expect(JSON.parse(strings)).toHaveLength(4);
+    expect(over(strings, 4)).toBe(false);
+    expect(over(strings, 3)).toBe(true);
+    // A text shorter than the limit cannot hold more values, and is not read.
+    expect(holdsMoreValuesThan('[[[[[[[[', 8)).toBe(false);
+    // Text that is not JSON is counted the same way; parsing refuses it afterwards.
+    expect(over('[[[[[[[[', 7)).toBe(true);
+    expect(over('"never closed [,[,[,[,', 1)).toBe(false);
+    // Linear: 64 MiB of commas is counted in well under the time the answer took to arrive.
+    const started = performance.now();
+    expect(holdsMoreValuesThan(' '.repeat(32 * 1024 * 1024), 1_000_000)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('writes listing times as the reference does', () => {
