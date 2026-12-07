@@ -95,14 +95,28 @@ export interface ContentBlob {
 }
 
 /**
- * A blob that can never be read: gone (expired after seven days, or never existed), larger
- * than `MAX_BLOB_BYTES`, or not a JSON list. Trying again would fail the same way forever,
- * so the connector passes it and counts it as lost (S17-05).
+ * A blob that can never be read: gone (Microsoft says it expired after seven days, or
+ * never existed), larger than `MAX_BLOB_BYTES` or holding more than `MAX_BLOB_VALUES`.
+ * Trying again would fail the same way forever, so the connector passes it and counts it
+ * as lost (S17-05).
  */
 export class ContentLostError extends SourceError {
   constructor(reason: string) {
     super('invalid_response', reason);
     this.name = 'ContentLostError';
+  }
+}
+
+/**
+ * A blob answered with `200` and something that is not a list of records. It may be the
+ * blob; it may be what stood in its place for a moment, such as a proxy's page. One
+ * such moment while a backlog is read would pass every blob asked for during it, for
+ * good (S17-R07), so the connector asks again for a while before it passes one (`run.ts`).
+ */
+export class ContentUnreadableError extends SourceError {
+  constructor(reason: string) {
+    super('invalid_response', reason);
+    this.name = 'ContentUnreadableError';
   }
 }
 
@@ -205,7 +219,10 @@ export interface M365Client {
   startSubscription(contentType: M365ContentType): Promise<void>;
   /** Every blob made available in `[start, end)`, following the pages. */
   listContent(contentType: M365ContentType, start: Date, end: Date): Promise<ContentBlob[]>;
-  /** The records of a blob: the JSON objects of its array. */
+  /**
+   * The records of a blob: the JSON objects of its array. `ContentLostError` for a blob
+   * that can never be read, `ContentUnreadableError` for one that could not be this time.
+   */
   fetchContent(uri: string): Promise<{ records: Array<Record<string, unknown>>; skipped: number }>;
   /** The token held now, to keep for the next run of the same credentials. */
   cachedToken(): { value: string; expiresAt: number } | undefined;
@@ -408,9 +425,11 @@ export function createM365Client(options: M365ClientOptions): M365Client {
       try {
         json = JSON.parse(text) as unknown;
       } catch {
-        throw new ContentLostError('content: the answer is not JSON');
+        throw new ContentUnreadableError('content: the answer is not JSON');
       }
-      if (!Array.isArray(json)) throw new ContentLostError('content: the answer is not a list');
+      if (!Array.isArray(json)) {
+        throw new ContentUnreadableError('content: the answer is not a list');
+      }
       const records: Array<Record<string, unknown>> = [];
       let skipped = 0;
       for (const entry of json as unknown[]) {

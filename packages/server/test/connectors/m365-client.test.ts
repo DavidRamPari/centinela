@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { SourceError, retryAfterMs, type Fetch } from '../../src/connectors/http.js';
 import {
   ContentLostError,
+  ContentUnreadableError,
   MAX_BLOB_BYTES,
   MAX_BLOB_VALUES,
   checkFeedUrl,
@@ -356,30 +357,54 @@ describe('Microsoft 365 client', () => {
     }
   });
 
-  it('passes a blob it can never read: too large, not JSON, not a list', async () => {
-    const answers: Array<() => Response> = [
-      () =>
-        new Response('[]', {
-          status: 200,
-          headers: { 'Content-Length': String(MAX_BLOB_BYTES + 1) },
-        }),
-      () =>
-        new Response(
-          new ReadableStream({
-            pull(controller) {
-              controller.enqueue(new Uint8Array(16 * 1024 * 1024));
-            },
+  it('tells a blob it can never read (too large) from one it could not read this time', async () => {
+    const answers: Array<[() => Response, typeof SourceError, string]> = [
+      [
+        () =>
+          new Response('[]', {
+            status: 200,
+            headers: { 'Content-Length': String(MAX_BLOB_BYTES + 1) },
           }),
-          { status: 200 },
-        ),
-      () => new Response('[{"Id": 1', { status: 200 }),
-      () => json(200, { records: [] }),
+        ContentLostError,
+        `content: the answer is larger than ${MAX_BLOB_BYTES} bytes`,
+      ],
+      [
+        () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.enqueue(new Uint8Array(16 * 1024 * 1024));
+              },
+            }),
+            { status: 200 },
+          ),
+        ContentLostError,
+        `content: the answer is larger than ${MAX_BLOB_BYTES} bytes`,
+      ],
+      // A 200 that is not records may be a moment's answer in the blob's place (S17-R07).
+      [
+        () => new Response('[{"Id": 1', { status: 200 }),
+        ContentUnreadableError,
+        'content: the answer is not JSON',
+      ],
+      [
+        () => new Response('<html>Sign in to continue</html>', { status: 200 }),
+        ContentUnreadableError,
+        'content: the answer is not JSON',
+      ],
+      [
+        () => json(200, { records: [] }),
+        ContentUnreadableError,
+        'content: the answer is not a list',
+      ],
     ];
-    for (const answer of answers) {
+    for (const [answer, kind, message] of answers) {
       const { m365 } = client((url) =>
         url.hostname === 'login.microsoftonline.com' ? token() : answer(),
       );
-      await expect(m365.fetchContent(`${FEED}/audit/c1`)).rejects.toBeInstanceOf(ContentLostError);
+      const error = await failure(m365.fetchContent(`${FEED}/audit/c1`));
+      expect(error).toBeInstanceOf(kind);
+      expect([error.code, error.message]).toEqual(['invalid_response', message]);
     }
     const mixed = client((url) =>
       url.hostname === 'login.microsoftonline.com'

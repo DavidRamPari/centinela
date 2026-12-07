@@ -447,7 +447,7 @@ describe('Microsoft 365 connector', () => {
     await expectEachOnce();
   });
 
-  it('passes content that is gone or unreadable, counts it, and stores the rest', async () => {
+  it('passes content that is gone at once, and content it cannot read after an hour of asking', async () => {
     const { connectors } = process();
     await addConnector(connectors);
     fake.fail((r) => r.url.pathname.endsWith(encodeURI(blobId(2))), {
@@ -457,10 +457,112 @@ describe('Microsoft 365 connector', () => {
     const broken = fake.blobs.find((b) => b.id === blobId(5));
     if (broken) broken.body = '{"not":"a list"}';
     await connectors.runDue();
-    const connector = await state();
-    expect(connector).toMatchObject({ failures: 0, lastError: null });
-    expect(readPosition(connector.position).lost).toBe(2);
+    // Microsoft said the first is gone: passed and counted. The second answered 200 with
+    // something that is not records: asked for again, the run fails and says why.
+    let connector = await state();
+    expect(connector).toMatchObject({
+      failures: 1,
+      lastError: { code: 'invalid_response', message: 'content: the answer is not a list' },
+    });
+    expect(readPosition(connector.position)).toMatchObject({
+      lost: 1,
+      types: {
+        'Audit.Exchange': {
+          current: { id: blobId(5), stored: 0, unreadableSince: NOW.toISOString() },
+        },
+      },
+    });
     await expectEachOnce(14 + 2500);
+
+    // It stays unreadable: asked for after 1, 2, 4, 8, 16 and 32 minutes, and passed by
+    // the first run that finds it so an hour after the first.
+    const asked: number[] = [];
+    while (connector.lastError !== null) {
+      clock = connector.nextRunAt ?? clock;
+      await connectors.runDue();
+      asked.push((clock.getTime() - NOW.getTime()) / 60_000);
+      connector = await state();
+      expect(asked.length).toBeLessThan(10);
+    }
+    expect(asked).toEqual([1, 3, 7, 15, 31, 63]);
+    expect(connector.failures).toBe(0);
+    expect(readPosition(connector.position)).toMatchObject({
+      lost: 2,
+      types: { 'Audit.Exchange': { current: null, listedTo: clock.toISOString() } },
+    });
+    await expectEachOnce(14 + 2500);
+  });
+
+  it('loses nothing to a page that answers in place of the content for a moment (S17-R07)', async () => {
+    const { connectors } = process();
+    await addConnector(connectors);
+    // A proxy's sign-in page, with 200, for the blobs asked for during one bad moment:
+    // each of the five once.
+    for (const n of [1, 2, 3, 4, 5]) {
+      fake.fail((r) => r.url.pathname.endsWith(encodeURI(blobId(n))), {
+        status: 200,
+        body: '<html><body>Sign in to continue</body></html>',
+      });
+    }
+    await connectors.runDue();
+    let connector = await state();
+    expect(connector.lastError).toMatchObject({
+      code: 'invalid_response',
+      message: 'content: the answer is not a list',
+    });
+    expect(readPosition(connector.position).lost).toBe(0);
+    expect((await storedCounts()).size).toBe(0);
+
+    // The page is gone a minute later. Each run reads on until the next blob it answered
+    // for; none of them is passed over.
+    for (let run = 0; run < 6 && connector.lastError !== null; run += 1) {
+      clock = connector.nextRunAt ?? clock;
+      await connectors.runDue();
+      connector = await state();
+    }
+    expect(connector).toMatchObject({ failures: 0, lastError: null });
+    expect(readPosition(connector.position).lost).toBe(0);
+    await expectEachOnce();
+  });
+
+  it('reads on in a blob that was unreadable for a while in the middle of it', async () => {
+    let calls = 0;
+    const first = process({
+      wrap: (pipeline) => ({
+        ...pipeline,
+        ingest: async (lines, ctx) => {
+          const summary = await pipeline.ingest(lines, ctx);
+          calls += 1;
+          // The process dies after the first chunk of the 2,500-record blob.
+          if (calls === 3) throw new Error('the process died here');
+          return summary;
+        },
+      }),
+    });
+    await addConnector(first.connectors, ['Audit.AzureActiveDirectory']);
+    await first.connectors.runDue();
+    await first.connectors.stop();
+    expect(
+      readPosition((await state()).position).types['Audit.AzureActiveDirectory']?.current,
+    ).toMatchObject({ id: blobId(3), stored: 1000 });
+
+    const second = process();
+    fake.fail((r) => r.url.pathname.endsWith(encodeURI(blobId(3))), {
+      status: 200,
+      body: 'Service unavailable',
+    });
+    clock = new Date(NOW.getTime() + 60_000);
+    await second.connectors.runNow(CONNECTOR_ID);
+    expect(
+      readPosition((await state()).position).types['Audit.AzureActiveDirectory']?.current,
+    ).toMatchObject({ id: blobId(3), stored: 1000, unreadableSince: clock.toISOString() });
+    clock = new Date(NOW.getTime() + 120_000);
+    await second.connectors.runNow(CONNECTOR_ID);
+    expect(await state()).toMatchObject({ failures: 0, lastError: null });
+    expect(
+      readPosition((await state()).position).types['Audit.AzureActiveDirectory']?.current,
+    ).toBeNull();
+    await expectEachOnce(14 + 2 + 2500);
   });
 
   it('stores a record nested too deep to write whole, and the records around it (S17-R04)', async () => {

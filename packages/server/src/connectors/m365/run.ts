@@ -7,7 +7,8 @@
  * - `listedTo`: content made available before this time was listed and stored. The next
  *   run lists again from an hour earlier (`OVERLAP_MS`), in case a blob is listed late;
  * - `done`: the blobs of that last hour already stored, which the overlap skips;
- * - `current`: the blob being stored and how many of its records are stored already.
+ * - `current`: the blob being stored and how many of its records are stored already; and,
+ *   for a blob whose answer could not be read as records, since when (`unreadableSince`).
  *
  * Records of a blob are put in one fixed order, by `CreationTime` and then `Id`, and
  * stored in chunks of at most one pipeline batch. Each chunk's events and the position
@@ -26,7 +27,12 @@ import {
 } from '@centinela/shared';
 import { z } from 'zod';
 import { SourceError } from '../http.js';
-import { ContentLostError, type ContentBlob, type M365Client } from './client.js';
+import {
+  ContentLostError,
+  ContentUnreadableError,
+  type ContentBlob,
+  type M365Client,
+} from './client.js';
 import { recordText } from './envelope.js';
 
 export type AuditRecordJson = Record<string, unknown>;
@@ -41,6 +47,12 @@ export const RETENTION_MS = 7 * 24 * 60 * 60_000 - 10 * 60_000;
 export const WINDOW_MS = 24 * 60 * 60_000;
 /** Records per ingest call: one batch of the pipeline, so one transaction. */
 export const CHUNK_RECORDS = 1000;
+/**
+ * How long a blob that answers `200` with something that is not records is asked for
+ * again before it is passed and counted as lost (S17-R07). Long enough for a proxy's page
+ * or a bad deployment to go away; while it lasts, the runs fail on that blob and say why.
+ */
+export const UNREADABLE_GIVE_UP_MS = 60 * 60_000;
 /** Blobs remembered as stored, at most; enough for the busiest hour of a large tenant. */
 export const MAX_DONE = 20_000;
 
@@ -53,7 +65,12 @@ const typePositionSchema = z.object({
   listedTo: z.iso.datetime().nullable(),
   done: z.array(blobRefSchema).max(MAX_DONE),
   current: blobRefSchema
-    .extend({ uri: z.string().min(1).max(4096), stored: z.number().int().nonnegative() })
+    .extend({
+      uri: z.string().min(1).max(4096),
+      stored: z.number().int().nonnegative(),
+      /** Since when its answers cannot be read as records; absent while they can. */
+      unreadableSince: z.iso.datetime().optional(),
+    })
     .nullable(),
 });
 export type TypePosition = z.infer<typeof typePositionSchema>;
@@ -175,7 +192,7 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
   async function storeBlob(
     type: M365ContentType,
     start: TypePosition,
-    blob: ContentBlob & { stored: number },
+    blob: ContentBlob & { stored: number; unreadableSince?: string | undefined },
   ): Promise<TypePosition> {
     let typePosition = start;
     const finished = (state: TypePosition): TypePosition => ({
@@ -189,7 +206,31 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
       records = inStoringOrder(fetched.records.filter(isRecord));
       stats.skippedEntries += fetched.skipped + (fetched.records.length - records.length);
     } catch (err) {
-      if (!(err instanceof ContentLostError)) throw err;
+      if (err instanceof ContentUnreadableError) {
+        // Maybe the blob, maybe a moment's answer in its place: ask again, run after run,
+        // and pass it only once it stayed that way for `UNREADABLE_GIVE_UP_MS`.
+        const at = ctx.now();
+        const since = blob.unreadableSince ?? at.toISOString();
+        if (at.getTime() - Date.parse(since) < UNREADABLE_GIVE_UP_MS) {
+          if (blob.unreadableSince === undefined) {
+            typePosition = {
+              ...typePosition,
+              current: {
+                id: blob.id,
+                created: blob.created,
+                uri: blob.uri,
+                stored: blob.stored,
+                unreadableSince: since,
+              },
+            };
+            position = withType(type, typePosition);
+            await ctx.savePosition(position);
+          }
+          throw err;
+        }
+      } else if (!(err instanceof ContentLostError)) {
+        throw err;
+      }
       typePosition = finished(typePosition);
       stats.lost += 1;
       position = { ...withType(type, typePosition), lost: position.lost + 1 };
