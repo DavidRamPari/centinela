@@ -176,7 +176,7 @@ describe('events the database refuses (S16-R09)', () => {
     const { store, kept } = refusingStore();
     const { detector, seen } = actionDetector();
     const gone = new Error('the log is gone');
-    const background: unknown[] = [];
+    const background: Array<[unknown, string]> = [];
     const pipeline = createPipeline({
       parsers: new Map([['linux_auth', fakeParser()]]),
       eventStore: store,
@@ -184,7 +184,7 @@ describe('events the database refuses (S16-R09)', () => {
       onEventWriteError: () => {
         throw gone;
       },
-      onBackgroundError: (err) => background.push(err),
+      onBackgroundError: (err, work) => background.push([err, work]),
     });
     // The call used to fail here, after the store: alice was stored, never handed to the
     // reorder buffer, and so never evaluated, by this call or by any later one.
@@ -196,7 +196,7 @@ describe('events the database refuses (S16-R09)', () => {
     ).resolves.toMatchObject({ accepted: 1, rejected: 1, alertsCreated: 1 });
     expect(kept.map((event) => event.user)).toEqual(['alice']);
     expect(seen.map((event) => event.user)).toEqual(['alice']);
-    expect(background).toEqual([gone]);
+    expect(background).toEqual([[gone, 'event-refusal-report']]);
   });
 
   it('still fails the call when the store fails for anything else, and stores nothing of it', async () => {

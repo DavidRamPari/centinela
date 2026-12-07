@@ -293,7 +293,7 @@ describe('the pipeline around a failed write', () => {
 
   it('a live view that cannot be told does not make written alerts look unwritten', async () => {
     const sink = createMemoryAlertSink();
-    const background: unknown[] = [];
+    const background: Array<[unknown, string]> = [];
     const writeFailures: AlertWriteFailure[] = [];
     let calls = 0;
     const pipeline = createOrchestrator(
@@ -311,7 +311,7 @@ describe('the pipeline around a failed write', () => {
       },
       {
         reorder: { windowMs: 10_000, idleMs: Number.POSITIVE_INFINITY },
-        onBackgroundError: (err) => background.push(err),
+        onBackgroundError: (err, work) => background.push([err, work]),
         onAlertWriteError: (failure) => writeFailures.push(failure),
       },
     );
@@ -328,7 +328,9 @@ describe('the pipeline around a failed write', () => {
       [['carol'], 1],
     ]);
     expect(writeFailures).toEqual([]);
-    expect(String(background[0])).toContain('live view is gone');
+    expect(background).toHaveLength(1);
+    expect(String(background[0]?.[0])).toContain('live view is gone');
+    expect(background[0]?.[1]).toBe('alert-publish');
     expect(calls).toBe(2);
     await pipeline.drain();
     expect(sink.list()).toHaveLength(2);
