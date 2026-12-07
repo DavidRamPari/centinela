@@ -229,7 +229,7 @@ describe('connectors API', () => {
     expect(connectorTestResultSchema.parse(test.body).ok).toBe(true);
   });
 
-  it('refuses changes to a connector that does not exist, or that say nothing', async () => {
+  it('refuses changes to a connector that does not exist, that say nothing or that move it to another tenant', async () => {
     const created = await create();
     const unknown = '01930f6e-8a4b-7c2d-9e1f-0000000000ff';
     await request(app).patch(`/api/connectors/${unknown}`).send({ enabled: false }).expect(404);
@@ -238,7 +238,28 @@ describe('connectors API', () => {
     await request(app).patch(`/api/connectors/${created.id}`).send({}).expect(400);
     await request(app).patch(`/api/connectors/${created.id}`).send({ name: 'renamed' }).expect(400);
     await request(app).patch('/api/connectors/not-a-uuid').send({ enabled: false }).expect(400);
-    expect((await auditRows()).map((r) => r.action)).toEqual(['connector.create']);
+    // Another tenant is another source: its position would skip that tenant's last day.
+    const otherTenant = '00000000-0000-4000-8000-00000000cccc';
+    const moved = await request(app)
+      .patch(`/api/connectors/${created.id}`)
+      .send({ settings: { ...body().settings, tenantId: otherTenant } })
+      .expect(409);
+    expect(problemSchema.parse(moved.body).detail).toBe(
+      'The tenant of a connector cannot change; add another connector for the other tenant',
+    );
+    // The same tenant written in capitals is the same tenant.
+    await request(app)
+      .patch(`/api/connectors/${created.id}`)
+      .send({ settings: { ...body().settings, tenantId: TENANT_ID.toUpperCase() } })
+      .expect(200);
+    const { rows } = await db.pool.query<{ tenant: string }>(
+      "SELECT settings->>'tenantId' AS tenant FROM connectors",
+    );
+    expect(rows).toEqual([{ tenant: TENANT_ID }]);
+    expect((await auditRows()).map((r) => r.action)).toEqual([
+      'connector.create',
+      'connector.update',
+    ]);
   });
 
   it('removes a connector and audits it; its events stay', async () => {

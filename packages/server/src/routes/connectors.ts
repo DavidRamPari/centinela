@@ -46,6 +46,12 @@ import { validate } from '../http/validate.js';
 import { clientIp } from '../security/client-ip.js';
 
 const KEY_MISSING = 'Connectors are off on this server: set CONNECTOR_SECRET_KEY and restart';
+/**
+ * A connector's position belongs to its tenant's feed: pointed at another tenant it would
+ * start from the old tenant's place and skip the new one's last day (S17-12).
+ */
+const TENANT_FIXED =
+  'The tenant of a connector cannot change; add another connector for the other tenant';
 
 /** What the audit log keeps of settings: all of them, since none is secret. */
 function settingsDetails(settings: M365Settings): Record<string, JsonValue> {
@@ -133,6 +139,9 @@ export function createConnectorsRouter({ pool, connectors }: AppDeps): Router {
     }
     const existing = await getConnector(pool, id);
     if (existing === undefined) throw new HttpError(404, 'Connector not found');
+    if (body.settings !== undefined && body.settings.tenantId !== existing.settings.tenantId) {
+      throw new HttpError(409, TENANT_FIXED);
+    }
     const sealed =
       body.credentials === undefined || connectors === undefined
         ? undefined
