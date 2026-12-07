@@ -23,6 +23,7 @@ import {
 import { http, HttpResponse } from 'msw';
 import type { z } from 'zod';
 import { createAuthHandlers, resetAuthMock } from '../features/auth/mocks';
+import { createConnectorsHandlers, resetConnectorsMock } from '../features/connectors/mocks';
 import { createHostsHandlers, resetHostsMock } from '../features/hosts/mocks';
 import { mockPlaybook } from '../features/alerts/playbook/mock';
 import { createMockDb, type MockDb } from './fixtures/build';
@@ -86,7 +87,10 @@ export function mockIngest(source: string, text: string): IngestSummary {
   const looksValid =
     source === 'linux_auth'
       ? (line: string) => /^\S+\s+\S+\s+\S+[^:]*:/.test(line)
-      : source === 'sysmon' || source === 'windows_event' || source === 'journald'
+      : source === 'sysmon' ||
+          source === 'windows_event' ||
+          source === 'journald' ||
+          source === 'm365_audit'
         ? (line: string) => line.trimStart().startsWith('{')
         : source === 'syslog' || source === 'fortigate'
           ? (line: string) => /^\s*[<{]/.test(line)
@@ -127,6 +131,7 @@ export function createHandlers(getDb: () => MockDb) {
   return [
     ...createAuthHandlers(),
     ...createHostsHandlers(),
+    ...createConnectorsHandlers(),
 
     http.get('/api/health', () =>
       HttpResponse.json<HealthResponse>({ status: 'ok', db: 'ok', version: '0.1.0-mock' }),
@@ -265,6 +270,7 @@ export function resetMockDb(): void {
   current = undefined;
   resetAuthMock();
   resetHostsMock();
+  resetConnectorsMock();
 }
 
 export const handlers = createHandlers(mockDb);

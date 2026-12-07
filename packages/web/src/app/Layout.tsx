@@ -2,6 +2,7 @@ import { clsx } from 'clsx';
 import {
   Activity,
   Bell,
+  Cable,
   FileUp,
   Grid3x3,
   KeyRound,
@@ -26,7 +27,15 @@ import { LiveIndicator } from '../features/live/LiveIndicator';
 import { LiveUpdates } from '../features/live/LiveUpdates';
 
 type NavKey =
-  'overview' | 'alerts' | 'events' | 'attack' | 'rules' | 'ingest' | 'hosts' | 'security';
+  | 'overview'
+  | 'alerts'
+  | 'events'
+  | 'attack'
+  | 'rules'
+  | 'ingest'
+  | 'hosts'
+  | 'connectors'
+  | 'security';
 
 const NAV_ITEMS: ReadonlyArray<{ to: string; key: NavKey; icon: LucideIcon }> = [
   { to: '/', key: 'overview', icon: LayoutDashboard },
@@ -36,6 +45,7 @@ const NAV_ITEMS: ReadonlyArray<{ to: string; key: NavKey; icon: LucideIcon }> = 
   { to: '/rules', key: 'rules', icon: ScrollText },
   { to: '/ingest', key: 'ingest', icon: FileUp },
   { to: '/hosts', key: 'hosts', icon: Server },
+  { to: '/connectors', key: 'connectors', icon: Cable },
   { to: '/security', key: 'security', icon: KeyRound },
 ];
 

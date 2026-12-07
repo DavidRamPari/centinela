@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { Config } from './config.js';
+import type { Connectors } from './connectors/index.js';
 import type { Logger } from './logger.js';
 import type { Pipeline } from './pipeline/orchestrator.js';
 import type { RuleCatalog } from './pipeline/rule-catalog.js';
@@ -15,4 +16,6 @@ export interface AppDeps {
   rules: RuleCatalog;
   /** Live alert stream; also the pipeline's publisher. */
   hub: SseHub;
+  /** Connectors (S17); absent, they are off as without `CONNECTOR_SECRET_KEY`. */
+  connectors?: Connectors;
 }

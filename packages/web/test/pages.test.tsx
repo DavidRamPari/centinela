@@ -83,6 +83,12 @@ const cases: PageCase[] = [
     heading: 'Hosts',
     ready: () => screen.findByRole('table', { name: 'Hosts, by name' }),
   },
+  {
+    name: 'connectors',
+    path: () => '/connectors',
+    heading: 'Connectors',
+    ready: () => screen.findByRole('article', { name: 'm365-andes' }),
+  },
 ];
 
 describe('every page renders with mocks', () => {

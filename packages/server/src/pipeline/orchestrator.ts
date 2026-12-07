@@ -543,7 +543,8 @@ export function createOrchestrator(
     if (parsed.length > 0) {
       // Array.prototype.sort is stable, so equal timestamps keep their line order.
       const stored = [...parsed].sort((a, b) => a.item.time - b.item.time);
-      const refused = await eventStore.insertMany(
+      // A connector stores its events with its position, in one transaction (S17).
+      const refused = await (ctx.store ?? eventStore).insertMany(
         stored.map(({ item }) => item.event),
         { streamId: state.streamId },
       );

@@ -37,6 +37,7 @@ const DEFAULT_HOST: Readonly<Record<SourceType, string>> = {
   fortigate: 'fw-01',
   sysmon_linux: 'app-01',
   journald: 'app-01',
+  m365_audit: 'm365-andes',
 };
 
 export default function IngestPage() {

@@ -19,6 +19,7 @@ export const SOURCE_TYPES = [
   'fortigate',
   'sysmon_linux',
   'journald',
+  'm365_audit',
 ] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPES);
 export type SourceType = z.infer<typeof sourceTypeSchema>;

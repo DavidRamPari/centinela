@@ -36,6 +36,12 @@ export interface IngestContext {
    * them. An event outside is rejected with `host not allowed for this token`.
    */
   acceptsHost?: (host: string) => boolean;
+  /**
+   * Where this call's events are stored instead of the pipeline's own store (S17): a
+   * connector's, which writes its position in the same transaction as the events it
+   * covers. A call with one holds at most one batch of lines, so one transaction.
+   */
+  store?: EventStore;
 }
 
 export const STREAM_KINDS = ['token', 'upload', 'cli', 'collector', 'connector'] as const;

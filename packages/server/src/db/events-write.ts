@@ -106,6 +106,23 @@ async function storeGroup(
   await client.query('RELEASE SAVEPOINT events_group');
 }
 
+/**
+ * Store events inside the caller's transaction (S17): a connector's position commits with
+ * them, or neither does. Returns the events PostgreSQL refuses, which are not stored, as
+ * `insertMany` does; any other error is thrown and the caller rolls back.
+ */
+export async function insertEventsInTransaction(
+  client: PoolClient,
+  events: readonly NormalizedEvent[],
+  streamId: string | null,
+): Promise<RefusedEvent[]> {
+  const refused: RefusedEvent[] = [];
+  for (let start = 0; start < events.length; start += INSERT_CHUNK_SIZE) {
+    await storeGroup(client, events.slice(start, start + INSERT_CHUNK_SIZE), streamId, refused);
+  }
+  return refused;
+}
+
 export function createEventStore(pool?: Pool): EventStore {
   return {
     async insertMany(events, meta) {

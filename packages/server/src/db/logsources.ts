@@ -8,6 +8,7 @@ import {
   fortigateLogsources,
   journaldLogsources,
   linuxAuthLogsources,
+  m365Logsources,
   syslogLogsources,
   sysmonLinuxLogsources,
   windowsLogsources,
@@ -45,5 +46,7 @@ export function logsourcesFor(
       return sysmonLinuxLogsources(fields);
     case 'journald':
       return journaldLogsources(action, fields);
+    case 'm365_audit':
+      return m365Logsources();
   }
 }

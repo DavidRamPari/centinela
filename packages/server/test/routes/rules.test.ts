@@ -115,9 +115,11 @@ describe('rules API', () => {
       expect(await all('supported=false')).toEqual([]);
     });
 
-    it('lists the twenty Centinela rules with their names', async () => {
+    it('lists the twenty-seven Centinela rules with their names', async () => {
       const names = (await all('origin=centinela')).map((r) => r.name).sort();
-      expect(names).toHaveLength(20);
+      // Twenty until S17 added seven for Microsoft 365.
+      expect(names).toHaveLength(27);
+      expect(names).toContain('centinela-m365-bruteforce-success');
       expect(names).toContain('centinela-win-bruteforce-success');
       expect(names).toContain('centinela-ssh-bruteforce-success');
       expect(names).toContain('centinela-win-lolbin-network-connection');
