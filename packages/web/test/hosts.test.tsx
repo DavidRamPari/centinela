@@ -201,6 +201,49 @@ describe('hosts page', () => {
     expect(
       screen.getByText(/tendría cada inicio de sesión guardado y contado dos veces/),
     ).toBeInTheDocument();
+    // Read with the group, not only printed under it (S14b-R02).
+    expect(screen.getByRole('group', { name: 'Qué recolectar' })).toHaveAccessibleDescription(
+      /Elige uno de los dos/,
+    );
+  });
+
+  it('chooses the journal from the keyboard alone, told beforehand that it clears auth.log (S14b-R02)', async () => {
+    const user = userEvent.setup();
+    const bodies = captureBodies('POST', '/api/hosts');
+    renderApp({ path: '/hosts', language: 'en' });
+    await user.type(await screen.findByLabelText('Host name'), 'app-02');
+    // Ticking one box clears another, which nothing announces: the sentence that says so
+    // is the group's description, so a screen reader reads it on entering the group.
+    const group = screen.getByRole('group', { name: 'What to collect' });
+    expect(group).toHaveAccessibleDescription(/Choose one of the two/);
+    const authLog = within(group).getByRole('checkbox', { name: 'Linux auth.log' });
+    const journal = within(group).getByRole('checkbox', { name: 'journald (systemd journal)' });
+    authLog.focus();
+    await user.tab();
+    expect(journal).toHaveFocus();
+    await user.keyboard(' ');
+    expect(journal).toBeChecked();
+    expect(authLog).not.toBeChecked();
+    // Back to the auth log, and the journal is cleared in turn; focus stays where it was.
+    await user.tab({ shift: true });
+    expect(authLog).toHaveFocus();
+    await user.keyboard(' ');
+    expect(authLog).toBeChecked();
+    expect(journal).not.toBeChecked();
+    expect(authLog).toHaveFocus();
+    await user.tab();
+    await user.keyboard(' ');
+    screen.getByLabelText(/Centinela's address/).focus();
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText('app-02 is ready to send')).toBeInTheDocument();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({
+      name: 'app-02',
+      system: 'linux',
+      sources: ['journald'],
+      serverUrl: window.location.origin,
+    });
   });
 
   it('adds a Windows host with the channels chosen, from the keyboard alone', async () => {

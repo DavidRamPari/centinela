@@ -17,7 +17,7 @@ import {
   type WindowsChannel,
 } from '@centinela/shared';
 import { Download, Plus, Server } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button';
 import { CodeBlock } from '../../components/ui/CodeBlock';
@@ -71,6 +71,7 @@ function AddHostForm({
   const [channels, setChannels] = useState<WindowsChannel[]>([...WINDOWS_CHANNELS]);
   const [serverUrl, setServerUrl] = useState(defaultServerUrl);
   const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const sourcesHintId = useId();
 
   function chooseSystem(next: ShipperSystem) {
     setSystem(next);
@@ -140,7 +141,9 @@ function AddHostForm({
         <CodeBlock text={hostNameCommand(system, sources)} />
       </div>
       {system === 'linux' ? (
-        <fieldset className="flex flex-col gap-2">
+        // Ticking the journal clears the auth log and the other way round, which nothing
+        // announces: the hint that says so is read with the group, not only printed under it.
+        <fieldset className="flex flex-col gap-2" aria-describedby={sourcesHintId}>
           <legend className="mb-1 font-semibold text-fg">{t('hosts.add.sources')}</legend>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             {SHIPPER_SOURCES.linux.map((source) => (
@@ -152,7 +155,9 @@ function AddHostForm({
               />
             ))}
           </div>
-          <p className="max-w-prose text-small text-muted">{t('hosts.add.sourcesHint')}</p>
+          <p id={sourcesHintId} className="max-w-prose text-small text-muted">
+            {t('hosts.add.sourcesHint')}
+          </p>
         </fieldset>
       ) : (
         <fieldset className="flex flex-col gap-2">
