@@ -27,6 +27,7 @@ import {
 import { z } from 'zod';
 import { SourceError } from '../http.js';
 import { ContentLostError, type ContentBlob, type M365Client } from './client.js';
+import { recordText } from './envelope.js';
 
 export type AuditRecordJson = Record<string, unknown>;
 
@@ -93,7 +94,7 @@ export interface RunStats {
   records: number;
   /** Blobs or periods passed over in this run. */
   lost: number;
-  /** Array entries of a blob that were not objects. */
+  /** Array entries of a blob that were not records: not objects, or without a time or an id. */
   skippedEntries: number;
 }
 
@@ -110,21 +111,32 @@ export interface M365RunContext {
   onGap?(contentType: M365ContentType, from: Date, to: Date): void;
 }
 
-/** A total order on records: `CreationTime`, `Id`, then the text for records without them. */
-function recordKey(record: AuditRecordJson): [string, string, string] {
-  const time = typeof record['CreationTime'] === 'string' ? record['CreationTime'] : '';
-  const id = typeof record['Id'] === 'string' ? record['Id'] : '';
-  return [time, id, time === '' || id === '' ? JSON.stringify(record) : ''];
+/**
+ * Whether an entry of a blob can be a record at all: the common schema's `CreationTime`
+ * and `Id`, as text. The parser refuses anything else, so an entry without them is counted
+ * and left out before the records are ordered and sent on.
+ */
+export function isRecord(entry: AuditRecordJson): boolean {
+  return typeof entry['CreationTime'] === 'string' && typeof entry['Id'] === 'string';
 }
 
+const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * A total order on records: `CreationTime`, `Id`, then their text, which is only written
+ * for records that share both (Microsoft's feed can hold the same record twice).
+ */
 export function inStoringOrder(records: readonly AuditRecordJson[]): AuditRecordJson[] {
-  const keyed = records.map((record) => ({ record, key: recordKey(record) }));
-  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  keyed.sort(
+  const key = (record: AuditRecordJson, name: string): string => {
+    const value = record[name];
+    return typeof value === 'string' ? value : '';
+  };
+  return [...records].sort(
     (a, b) =>
-      compare(a.key[0], b.key[0]) || compare(a.key[1], b.key[1]) || compare(a.key[2], b.key[2]),
+      compareText(key(a, 'CreationTime'), key(b, 'CreationTime')) ||
+      compareText(key(a, 'Id'), key(b, 'Id')) ||
+      compareText(recordText(a), recordText(b)),
   );
-  return keyed.map(({ record }) => record);
 }
 
 /** Whole seconds: the listing takes `YYYY-MM-DDTHH:MM:SS`. */
@@ -174,8 +186,8 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
     let records: AuditRecordJson[];
     try {
       const fetched = await ctx.client.fetchContent(blob.uri);
-      records = inStoringOrder(fetched.records);
-      stats.skippedEntries += fetched.skipped;
+      records = inStoringOrder(fetched.records.filter(isRecord));
+      stats.skippedEntries += fetched.skipped + (fetched.records.length - records.length);
     } catch (err) {
       if (!(err instanceof ContentLostError)) throw err;
       typePosition = finished(typePosition);

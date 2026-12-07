@@ -463,6 +463,103 @@ describe('Microsoft 365 connector', () => {
     await expectEachOnce(14 + 2500);
   });
 
+  it('stores a record nested too deep to write whole, and the records around it (S17-R04)', async () => {
+    const { connectors } = process();
+    await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+    const good = Array.from({ length: 4 }, (_, i) =>
+      signin({
+        at: new Date(at('10:00:00').getTime() + i * 1000),
+        user: 'ana@example.org',
+        ip: '203.0.113.9',
+        failed: false,
+      }),
+    );
+    // Parsing takes any depth; writing a value 20,000 levels deep uses up the stack.
+    const deep = `{"CreationTime":"2026-12-07T10:10:00","Id":"deep-1","Operation":"UserLoggedIn","RecordType":15,"UserId":"ana@example.org","Deep":${'['.repeat(20_000)}${']'.repeat(20_000)}}`;
+    // The same record twice in one blob, as Microsoft's feed can hold it, and as deep.
+    const body = `[${good.map((record) => JSON.stringify(record)).join(',')},${deep},${deep}]`;
+    fake.blobs = [
+      {
+        contentType: 'Audit.AzureActiveDirectory',
+        id: blobId(1),
+        created: at('11:10:00'),
+        records: [],
+        body,
+      },
+      {
+        contentType: 'Audit.AzureActiveDirectory',
+        id: blobId(2),
+        created: at('11:20:00'),
+        records: [
+          signin({
+            at: at('11:00:00'),
+            user: 'luis@example.org',
+            ip: '203.0.113.9',
+            failed: false,
+          }),
+        ],
+      },
+    ];
+    await connectors.runDue();
+    expect(await state()).toMatchObject({ failures: 0, lastError: null });
+    const counts = await storedCounts();
+    expect(counts.get('deep-1')).toBe(2);
+    expect(counts.size).toBe(4 + 1 + 1);
+    const { rows } = await db.pool.query<{ deep: string | null; action: string }>(
+      `SELECT fields->>'Deep' AS deep, action FROM events WHERE fields->>'Id' = 'deep-1'`,
+    );
+    // The part no parser reads is gone; the record is the sign-in it says it is.
+    expect(rows).toEqual([
+      { deep: null, action: 'm365_signin' },
+      { deep: null, action: 'm365_signin' },
+    ]);
+  });
+
+  it('leaves out entries of a blob that cannot be records, and counts them', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const pipeline = createPipeline({ pool: db.pool, detector: noDetection });
+    pipelines.push(pipeline);
+    const connectors = createConnectors({
+      pool: db.pool,
+      pipeline,
+      secretKey: KEY,
+      fetch: fake.fetch,
+      now: () => clock,
+      log: {
+        info: (details) => seen.push(details),
+        warn: () => undefined,
+        error: () => undefined,
+      },
+    });
+    services.push(connectors);
+    await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+    const record = signin({
+      at: at('11:00:00'),
+      user: 'ana@example.org',
+      ip: '203.0.113.9',
+      failed: false,
+    });
+    fake.blobs = [
+      {
+        contentType: 'Audit.AzureActiveDirectory',
+        id: blobId(1),
+        created: at('11:10:00'),
+        records: [],
+        body: `[{}, {"Id":"no-time"}, {"CreationTime":"2026-12-07T10:00:00"}, {"Id":7,"CreationTime":8}, 5, null, ${JSON.stringify(record)}]`,
+      },
+    ];
+    await connectors.runDue();
+    await expectEachOnce(1);
+    expect(seen).toEqual([
+      expect.objectContaining({ connector: 'm365-andes', records: 1, skippedEntries: 6 }),
+    ]);
+    // None of them reached the pipeline: the stream counts one line, accepted.
+    const { rows } = await db.pool.query<{ accepted: string; rejected: string }>(
+      'SELECT accepted, rejected FROM ingest_streams',
+    );
+    expect(rows).toEqual([{ accepted: '1', rejected: '0' }]);
+  });
+
   it('never sends the token to a URL outside the tenant feed', async () => {
     const { connectors } = process();
     await addConnector(connectors);
