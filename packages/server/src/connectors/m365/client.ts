@@ -21,6 +21,7 @@
  */
 import type { M365ContentType, M365Credentials, M365Settings } from '@centinela/shared';
 import { z } from 'zod';
+import { toWellFormed } from '../../parsers/common.js';
 import { SourceError, readJson, readText, retryAfterMs, send, type Fetch } from '../http.js';
 
 export const LOGIN_HOST = 'login.microsoftonline.com';
@@ -72,6 +73,13 @@ const subscriptionSchema = z.object({
   status: z.string().max(64).nullish(),
 });
 
+/**
+ * A content id is kept in the position, which is jsonb: PostgreSQL takes neither a NUL
+ * nor half a surrogate pair there, and an id with one would fail every write of the
+ * position, as a storage error, until the blob expired (S17-R06).
+ */
+const storable = (text: string) => !text.includes('\u0000') && toWellFormed(text) === text;
+
 const contentSchema = z.object({
   contentType: z.string().min(1).max(64),
   contentId: z.string().min(1).max(512),
@@ -100,6 +108,11 @@ export class ContentLostError extends SourceError {
 
 /** `AF20051`: content older than seven days; `AF20050`: content that does not exist. */
 const GONE_CODES: ReadonlySet<string> = new Set(['AF20050', 'AF20051']);
+/**
+ * `AF429`: too many requests. The reference lists the code; the troubleshooting page shows
+ * it answered with HTTP 403, not 429 (S17-R08).
+ */
+const THROTTLED_CODE = 'AF429';
 /** `AF20022`: no subscription for the content type; `AF20023`: the subscription was disabled. */
 const SUBSCRIPTION_CODES: ReadonlySet<string> = new Set(['AF20022', 'AF20023']);
 
@@ -272,10 +285,10 @@ export function createM365Client(options: M365ClientOptions): M365Client {
     const parsed = feedErrorSchema.safeParse(json);
     const code = parsed.success ? parsed.data.error.code : undefined;
     const detail = code === undefined ? '' : ` ${code}`;
-    if (response.status === 429) {
+    if (response.status === 429 || code === THROTTLED_CODE) {
       throw new SourceError(
         'throttled',
-        `${what} throttled (HTTP 429${detail})`,
+        `${what} throttled (HTTP ${response.status}${detail})`,
         retryAfterMs(response.headers.get('retry-after'), options.now()),
       );
     }
@@ -347,7 +360,9 @@ export function createM365Client(options: M365ClientOptions): M365Client {
         }
         seen.add(url.toString());
         const response = await feed('content listing', 'GET', url);
-        const next = response.headers.get('nextpageuri');
+        // `NextPageUri` in the reference, `NextPageUrl` in the troubleshooting page: a page
+        // whose header went unread would be content never listed, without a word (S17-R09).
+        const next = response.headers.get('nextpageuri') ?? response.headers.get('nextpageurl');
         const parsed = z
           .array(contentSchema)
           .safeParse(await readJson(response, MAX_LISTING_BYTES, 'content listing'));
@@ -356,7 +371,11 @@ export function createM365Client(options: M365ClientOptions): M365Client {
         }
         for (const entry of parsed.data) {
           const created = createdOf(entry.contentCreated);
-          if (created === undefined || entry.contentType !== contentType) {
+          if (
+            created === undefined ||
+            entry.contentType !== contentType ||
+            !storable(entry.contentId)
+          ) {
             throw new SourceError('invalid_response', 'content listing: unexpected entry');
           }
           blobs.push({

@@ -175,6 +175,14 @@ describe('Microsoft 365 client', () => {
         'throttled',
         'subscription list throttled (HTTP 429 AF429)',
       ],
+      // Microsoft's troubleshooting page shows throttling answered as 403 with AF429 (S17-R08).
+      [
+        403,
+        { error: { code: 'AF429', message: 'Too many requests. Method=GetBlob, PublisherId=x' } },
+        {},
+        'throttled',
+        'subscription list throttled (HTTP 403 AF429)',
+      ],
       [
         500,
         { error: { code: 'AF50000' } },
@@ -273,6 +281,26 @@ describe('Microsoft 365 client', () => {
     expect(paged.seen[1]?.url.searchParams.get('startTime')).toBe('2026-12-07T10:00:00');
     expect(paged.seen[1]?.url.searchParams.get('endTime')).toBe('2026-12-07T12:00:00');
 
+    // Microsoft's troubleshooting page calls the header NextPageUrl; the reference,
+    // NextPageUri. Whichever a tenant sends, its pages are followed (S17-R09).
+    const renamed = client((url) => {
+      if (url.hostname === 'login.microsoftonline.com') return token();
+      return url.searchParams.get('nextPage') === null
+        ? json(200, [entry(1)], {
+            NextPageUrl: `${FEED}/subscriptions/content?nextPage=2`,
+          })
+        : json(200, [entry(2)]);
+    });
+    expect(
+      (
+        await renamed.m365.listContent(
+          'Audit.AzureActiveDirectory',
+          new Date('2026-12-07T10:00:00Z'),
+          new Date('2026-12-07T12:00:00Z'),
+        )
+      ).map((b) => b.id),
+    ).toEqual(['c1', 'c2']);
+
     const looping = client((url) =>
       url.hostname === 'login.microsoftonline.com'
         ? token()
@@ -297,6 +325,35 @@ describe('Microsoft 365 client', () => {
         )
       ).code,
     ).toBe('invalid_response');
+  });
+
+  it('refuses a content id the position could not be stored with (S17-R06)', async () => {
+    // PostgreSQL's jsonb takes neither a NUL nor half a surrogate pair, and the id of a
+    // blob goes into the position: listed, such an id would fail every write of it. The
+    // ids are JSON escapes in the answer, as text can carry them.
+    for (const contentId of [
+      String.raw`nul-\u0000-id`,
+      String.raw`half-\ud83d-pair`,
+      String.raw`\udc00`,
+    ]) {
+      const body = `[{"contentType":"Audit.AzureActiveDirectory","contentId":"${contentId}","contentUri":"${FEED}/audit/c1","contentCreated":"2026-12-07T11:00:00.000Z"}]`;
+      const { m365 } = client((url) =>
+        url.hostname === 'login.microsoftonline.com'
+          ? token()
+          : new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+      const error = await failure(
+        m365.listContent(
+          'Audit.AzureActiveDirectory',
+          new Date('2026-12-07T10:00:00Z'),
+          new Date('2026-12-07T12:00:00Z'),
+        ),
+      );
+      expect([error.code, error.message]).toEqual([
+        'invalid_response',
+        'content listing: unexpected entry',
+      ]);
+    }
   });
 
   it('passes a blob it can never read: too large, not JSON, not a list', async () => {

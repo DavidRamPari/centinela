@@ -624,6 +624,33 @@ describe('Microsoft 365 connector', () => {
     });
   });
 
+  it('stores content once that a listing names twice (S17-R06)', async () => {
+    const { connectors } = process();
+    await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+    fake.enabled.add('Audit.AzureActiveDirectory');
+    const feed = `https://manage.office.com/api/v1.0/${TENANT_ID}/activity/feed`;
+    const entry = (contentId: string, blob: number, contentCreated: string) => ({
+      contentType: 'Audit.AzureActiveDirectory',
+      contentId,
+      contentUri: `${feed}/audit/${blobId(blob)}`,
+      contentCreated,
+    });
+    // Blob 1 twice with two times, with blob 2 between them, and once more under another id.
+    fake.fail((r) => r.url.pathname.endsWith('subscriptions/content'), {
+      status: 200,
+      body: [
+        entry(blobId(1), 1, '2026-12-07T11:10:00.000Z'),
+        entry(blobId(2), 2, '2026-12-07T11:20:00.000Z'),
+        entry(blobId(1), 1, '2026-12-07T11:30:00.000Z'),
+        entry('another-id-for-the-same-address', 1, '2026-12-07T11:40:00.000Z'),
+      ],
+    });
+    await connectors.runDue();
+    expect(await state()).toMatchObject({ failures: 0, lastError: null });
+    await expectEachOnce(14 + 2);
+    expect(fake.seen('audit/')).toHaveLength(2);
+  });
+
   it('never sends the token to a URL outside the tenant feed', async () => {
     const { connectors } = process();
     await addConnector(connectors);

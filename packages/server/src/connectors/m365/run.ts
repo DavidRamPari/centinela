@@ -254,10 +254,19 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
     for (let windowStart = floorSecond(from); windowStart < end;) {
       const windowEnd = new Date(Math.min(windowStart.getTime() + WINDOW_MS, end.getTime()));
       const blobs = await ctx.client.listContent(type, windowStart, windowEnd);
-      const done = new Set(typePosition.done.map((ref) => ref.id));
-      const pending = blobs.filter((blob) => !done.has(blob.id)).sort(compareBlobs);
-      const unique = pending.filter((blob, i) => i === 0 || blob.id !== pending[i - 1]?.id);
-      for (const blob of unique) {
+      // A listing can name the same content twice: on two pages, when content arrives
+      // while they are read, or, in an answer that is wrong, with two times or under two
+      // ids. Each id and each address is read once, at its earliest time (S17-R06).
+      const ids = new Set(typePosition.done.map((ref) => ref.id));
+      const addresses = new Set<string>();
+      const pending: ContentBlob[] = [];
+      for (const blob of [...blobs].sort(compareBlobs)) {
+        if (ids.has(blob.id) || addresses.has(blob.uri)) continue;
+        ids.add(blob.id);
+        addresses.add(blob.uri);
+        pending.push(blob);
+      }
+      for (const blob of pending) {
         typePosition = await storeBlob(type, typePosition, { ...blob, stored: 0 });
       }
       const keepFrom = windowEnd.getTime() - OVERLAP_MS;
