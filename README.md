@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and the Windows event log (Security, Sysmon and PowerShell), detects attacks with 2,436 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
+Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and the Windows event log (Security, Sysmon and PowerShell), detects attacks with 2,443 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
 
 ![The Overview: new alerts by severity and the ones to start with](docs/screenshots/overview.png)
 
@@ -16,7 +16,7 @@ Centinela is a learning project that implements the core of a SIEM end to end: i
 
 ## Highlights
 
-**A Sigma engine written from scratch.** It compiles all 2,416 vendored SigmaHQ rules and Centinela's 20 own rules ([rules report](docs/rules-report.md)): value modifiers from `contains` to `windash`, `base64offset`, `re`, `cidr`, `fieldref` and numeric comparisons, the full condition grammar, logsource routing, and Sigma correlations (`event_count`, `value_count`, `temporal`, `temporal_ordered`, chaining). It lacks the `expand` modifier, aggregation conditions, `near` and range or absence conditions in correlations, and reports any rule that uses them as unsupported. Rule regexes run on RE2, in linear time. With a literal index and a prefilter it evaluates **85,255 events/s** on a Linux/web mix and **5,956 events/s** on Windows process creation, where each event meets 1,193 rules (one thread, 4-vCPU Intel Xeon @ 2.10 GHz cloud VM, Node.js 22.22.0). Design, semantics and benchmark: [docs/DETECTION.md](docs/DETECTION.md).
+**A Sigma engine written from scratch.** It compiles all 2,416 vendored SigmaHQ rules and Centinela's 27 own rules ([rules report](docs/rules-report.md)): value modifiers from `contains` to `windash`, `base64offset`, `re`, `cidr`, `fieldref` and numeric comparisons, the full condition grammar, logsource routing, and Sigma correlations (`event_count`, `value_count`, `temporal`, `temporal_ordered`, chaining). It lacks the `expand` modifier, aggregation conditions, `near` and range or absence conditions in correlations, and reports any rule that uses them as unsupported. Rule regexes run on RE2, in linear time. With a literal index and a prefilter it evaluates **85,255 events/s** on a Linux/web mix and **5,956 events/s** on Windows process creation, where each event meets 1,193 rules (one thread, 4-vCPU Intel Xeon @ 2.10 GHz cloud VM, Node.js 22.22.0). Design, semantics and benchmark: [docs/DETECTION.md](docs/DETECTION.md).
 
 **Detection quality measured against ground truth.** A seeded generator writes three days of logs for a fictional company with 23 labeled attack scenarios (brute force, password spraying, SQL injection, Log4Shell probes, a webshell, encoded PowerShell, LOLBins, credential dumping and more). The end-to-end test and `npm run demo` detect **23/23 scenarios**, and background traffic raises **no high or critical alert**. SigmaHQ's own regression samples: **459 of 471 events match, 438 of 441 files pass**, also through the full pipeline. How it is measured: [docs/DETECTION.md](docs/DETECTION.md#how-detection-quality-is-measured).
 
