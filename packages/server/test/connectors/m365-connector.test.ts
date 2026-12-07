@@ -333,6 +333,51 @@ describe('Microsoft 365 connector', () => {
     await expectEachOnce();
   });
 
+  it('loses its connection between the insert and the commit: nothing of the chunk stays, and the process goes on', async () => {
+    // The backend that writes the second chunk of the 2,500-record blob is ended inside
+    // the transaction, after the events were inserted and before the commit.
+    await db.pool.query(`
+      CREATE OR REPLACE FUNCTION end_backend() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.position::text LIKE '%"stored": 2000%'
+           AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'backend_was_ended') THEN
+          PERFORM pg_terminate_backend(pg_backend_pid());
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await db.pool.query(
+      'CREATE TRIGGER end_backend BEFORE UPDATE OF position ON connectors FOR EACH ROW EXECUTE FUNCTION end_backend()',
+    );
+    const uncaught: unknown[] = [];
+    const listener = (err: unknown) => uncaught.push(err);
+    globalThis.process.on('uncaughtException', listener);
+    try {
+      const { connectors } = process();
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      await connectors.runDue();
+      const failed = await state();
+      expect(failed.lastError).toMatchObject({
+        code: 'storage',
+        message: 'storing the records failed (SQLSTATE 57P01)',
+      });
+      expect((await storedCounts()).size).toBe(14 + 2 + 1000);
+      expect(
+        readPosition(failed.position).types['Audit.AzureActiveDirectory']?.current,
+      ).toMatchObject({ id: blobId(3), stored: 1000 });
+
+      await db.pool.query('CREATE TABLE backend_was_ended ()');
+      clock = failed.nextRunAt ?? clock;
+      await connectors.runDue();
+      expect(await state()).toMatchObject({ failures: 0, lastError: null });
+      await expectEachOnce(14 + 2 + 2500);
+      expect(uncaught).toEqual([]);
+    } finally {
+      globalThis.process.off('uncaughtException', listener);
+      await db.pool.query('DROP TRIGGER IF EXISTS end_backend ON connectors');
+      await db.pool.query('DROP TABLE IF EXISTS backend_was_ended');
+    }
+  });
+
   it('retries a page that failed: the run fails, waits, and the next one stores the rest once', async () => {
     const { connectors } = process();
     await addConnector(connectors);
