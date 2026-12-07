@@ -1,0 +1,263 @@
+/**
+ * One run of a Microsoft 365 connector (S17-04, S17-05): make sure the subscriptions are
+ * on, then for each content type finish the blob in progress, list what was made
+ * available since the last run and store every blob not stored yet.
+ *
+ * The position, per content type:
+ * - `listedTo`: content made available before this time was listed and stored. The next
+ *   run lists again from an hour earlier (`OVERLAP_MS`), in case a blob is listed late;
+ * - `done`: the blobs of that last hour already stored, which the overlap skips;
+ * - `current`: the blob being stored and how many of its records are stored already.
+ *
+ * Records of a blob are put in one fixed order, by `CreationTime` and then `Id`, and
+ * stored in chunks of at most one pipeline batch. Each chunk's events and the position
+ * that counts them are written in one transaction (`ingestChunk`), so a restart at any
+ * point resumes after the last chunk stored and never stores a record twice: the order
+ * does not depend on the order Microsoft returns a blob's records in, only on which
+ * records it holds. A run that fails keeps what it stored; the next one goes on from the
+ * position. The position is read from the database at the start of every run, never kept
+ * in memory between runs, so a commit whose answer was lost cannot mislead it.
+ */
+import {
+  M365_CONTENT_TYPES,
+  m365ContentTypeSchema,
+  type M365ContentType,
+  type M365Settings,
+} from '@centinela/shared';
+import { z } from 'zod';
+import { SourceError } from '../http.js';
+import { ContentLostError, type ContentBlob, type M365Client } from './client.js';
+
+export type AuditRecordJson = Record<string, unknown>;
+
+/** A new connector reads the last day. */
+export const INITIAL_LOOKBACK_MS = 24 * 60 * 60_000;
+/** Each run lists the last hour again, for blobs listed after their `contentCreated`. */
+export const OVERLAP_MS = 60 * 60_000;
+/** The API keeps content for seven days; a run never asks further back than this. */
+export const RETENTION_MS = 7 * 24 * 60 * 60_000 - 10 * 60_000;
+/** A listing covers at most 24 hours (the reference's limit). */
+export const WINDOW_MS = 24 * 60 * 60_000;
+/** Records per ingest call: one batch of the pipeline, so one transaction. */
+export const CHUNK_RECORDS = 1000;
+/** Blobs remembered as stored, at most; enough for the busiest hour of a large tenant. */
+export const MAX_DONE = 20_000;
+
+const blobRefSchema = z.object({
+  id: z.string().min(1).max(512),
+  created: z.iso.datetime(),
+});
+
+const typePositionSchema = z.object({
+  listedTo: z.iso.datetime().nullable(),
+  done: z.array(blobRefSchema).max(MAX_DONE),
+  current: blobRefSchema
+    .extend({ uri: z.string().min(1).max(4096), stored: z.number().int().nonnegative() })
+    .nullable(),
+});
+export type TypePosition = z.infer<typeof typePositionSchema>;
+
+export const m365PositionSchema = z.object({
+  version: z.literal(1),
+  types: z.partialRecord(m365ContentTypeSchema, typePositionSchema),
+  /** Blobs and periods passed over because they could not be read (S17-05). */
+  lost: z.number().int().nonnegative(),
+});
+export type M365Position = z.infer<typeof m365PositionSchema>;
+
+export function emptyPosition(): M365Position {
+  return { version: 1, types: {}, lost: 0 };
+}
+
+/** A stored position, checked; `null` (never ran) gives an empty one. */
+export function readPosition(stored: unknown): M365Position {
+  if (stored === null || stored === undefined) return emptyPosition();
+  const parsed = m365PositionSchema.safeParse(stored);
+  if (!parsed.success) {
+    // Starting over would store up to a day of records a second time: say so instead.
+    throw new SourceError(
+      'internal',
+      'the stored position cannot be read; remove the connector and add it again',
+    );
+  }
+  return parsed.data;
+}
+
+/** Content types in the order runs read them, whatever order the settings list. */
+function contentTypesOf(settings: M365Settings): M365ContentType[] {
+  return M365_CONTENT_TYPES.filter((type) => settings.contentTypes.includes(type));
+}
+
+export interface RunStats {
+  blobs: number;
+  records: number;
+  /** Blobs or periods passed over in this run. */
+  lost: number;
+  /** Array entries of a blob that were not objects. */
+  skippedEntries: number;
+}
+
+export interface M365RunContext {
+  settings: M365Settings;
+  position: M365Position;
+  client: M365Client;
+  now: () => Date;
+  /** Store the records' events and write `position` in the same transaction. */
+  ingestChunk(records: readonly AuditRecordJson[], position: M365Position): Promise<void>;
+  /** Write `position` alone (nothing to store with it). */
+  savePosition(position: M365Position): Promise<void>;
+  /** A period expired before it could be read (logged by the scheduler). */
+  onGap?(contentType: M365ContentType, from: Date, to: Date): void;
+}
+
+/** A total order on records: `CreationTime`, `Id`, then the text for records without them. */
+function recordKey(record: AuditRecordJson): [string, string, string] {
+  const time = typeof record['CreationTime'] === 'string' ? record['CreationTime'] : '';
+  const id = typeof record['Id'] === 'string' ? record['Id'] : '';
+  return [time, id, time === '' || id === '' ? JSON.stringify(record) : ''];
+}
+
+export function inStoringOrder(records: readonly AuditRecordJson[]): AuditRecordJson[] {
+  const keyed = records.map((record) => ({ record, key: recordKey(record) }));
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  keyed.sort(
+    (a, b) =>
+      compare(a.key[0], b.key[0]) || compare(a.key[1], b.key[1]) || compare(a.key[2], b.key[2]),
+  );
+  return keyed.map(({ record }) => record);
+}
+
+/** Whole seconds: the listing takes `YYYY-MM-DDTHH:MM:SS`. */
+function floorSecond(ms: number): Date {
+  return new Date(Math.floor(ms / 1000) * 1000);
+}
+
+function compareBlobs(a: ContentBlob, b: ContentBlob): number {
+  return a.created < b.created
+    ? -1
+    : a.created > b.created
+      ? 1
+      : a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : 0;
+}
+
+export async function runM365(ctx: M365RunContext): Promise<RunStats> {
+  const stats: RunStats = { blobs: 0, records: 0, lost: 0, skippedEntries: 0 };
+  let position: M365Position = ctx.position;
+  const types = contentTypesOf(ctx.settings);
+
+  const enabled = new Set(await ctx.client.enabledSubscriptions());
+  for (const type of types) {
+    if (!enabled.has(type)) await ctx.client.startSubscription(type);
+  }
+
+  const withType = (type: M365ContentType, typePosition: TypePosition): M365Position => ({
+    ...position,
+    types: { ...position.types, [type]: typePosition },
+  });
+
+  /** Store one blob from `current.stored` on; returns the type's position after it. */
+  async function storeBlob(
+    type: M365ContentType,
+    start: TypePosition,
+    blob: ContentBlob & { stored: number },
+  ): Promise<TypePosition> {
+    let typePosition = start;
+    const finished = (state: TypePosition): TypePosition => ({
+      ...state,
+      done: [...state.done, { id: blob.id, created: blob.created }].slice(-MAX_DONE),
+      current: null,
+    });
+    let records: AuditRecordJson[];
+    try {
+      const fetched = await ctx.client.fetchContent(blob.uri);
+      records = inStoringOrder(fetched.records);
+      stats.skippedEntries += fetched.skipped;
+    } catch (err) {
+      if (!(err instanceof ContentLostError)) throw err;
+      typePosition = finished(typePosition);
+      stats.lost += 1;
+      position = { ...withType(type, typePosition), lost: position.lost + 1 };
+      await ctx.savePosition(position);
+      return typePosition;
+    }
+    if (blob.stored >= records.length) {
+      typePosition = finished(typePosition);
+      position = withType(type, typePosition);
+      await ctx.savePosition(position);
+      stats.blobs += 1;
+      return typePosition;
+    }
+    for (let offset = blob.stored; offset < records.length; offset += CHUNK_RECORDS) {
+      const chunk = records.slice(offset, offset + CHUNK_RECORDS);
+      const stored = offset + chunk.length;
+      const next: TypePosition =
+        stored >= records.length
+          ? finished(typePosition)
+          : {
+              ...typePosition,
+              current: { id: blob.id, created: blob.created, uri: blob.uri, stored },
+            };
+      const nextPosition = withType(type, next);
+      await ctx.ingestChunk(chunk, nextPosition);
+      typePosition = next;
+      position = nextPosition;
+      stats.records += chunk.length;
+    }
+    stats.blobs += 1;
+    return typePosition;
+  }
+
+  for (const type of types) {
+    let typePosition: TypePosition = position.types[type] ?? {
+      listedTo: null,
+      done: [],
+      current: null,
+    };
+    if (typePosition.current !== null) {
+      typePosition = await storeBlob(type, typePosition, typePosition.current);
+    }
+
+    const now = ctx.now().getTime();
+    const end = floorSecond(now);
+    const oldest = now - RETENTION_MS;
+    let from: number;
+    if (typePosition.listedTo === null) {
+      from = now - INITIAL_LOOKBACK_MS;
+    } else {
+      const listedTo = Date.parse(typePosition.listedTo);
+      if (listedTo < oldest) {
+        // Down for longer than Microsoft keeps content: what was made available between
+        // then and the oldest content still kept cannot be read any more.
+        ctx.onGap?.(type, new Date(listedTo), new Date(oldest));
+        stats.lost += 1;
+        position = { ...position, lost: position.lost + 1 };
+      }
+      from = Math.max(listedTo - OVERLAP_MS, oldest);
+    }
+
+    for (let windowStart = floorSecond(from); windowStart < end;) {
+      const windowEnd = new Date(Math.min(windowStart.getTime() + WINDOW_MS, end.getTime()));
+      const blobs = await ctx.client.listContent(type, windowStart, windowEnd);
+      const done = new Set(typePosition.done.map((ref) => ref.id));
+      const pending = blobs.filter((blob) => !done.has(blob.id)).sort(compareBlobs);
+      const unique = pending.filter((blob, i) => i === 0 || blob.id !== pending[i - 1]?.id);
+      for (const blob of unique) {
+        typePosition = await storeBlob(type, typePosition, { ...blob, stored: 0 });
+      }
+      const keepFrom = windowEnd.getTime() - OVERLAP_MS;
+      typePosition = {
+        ...typePosition,
+        listedTo: windowEnd.toISOString(),
+        done: typePosition.done.filter((ref) => Date.parse(ref.created) >= keepFrom),
+      };
+      position = withType(type, typePosition);
+      await ctx.savePosition(position);
+      windowStart = windowEnd;
+    }
+  }
+  return stats;
+}

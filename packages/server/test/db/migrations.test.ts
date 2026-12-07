@@ -29,6 +29,7 @@ describe('migrations', () => {
       'alert_events',
       'alerts',
       'audit_log',
+      'connectors',
       'detector_checkpoints',
       'events',
       'hosts',
@@ -161,6 +162,48 @@ describe('migrations', () => {
     await db.pool.query('DELETE FROM ingest_streams');
   });
 
+  it('creates the connectors table with its checks (S17)', async () => {
+    expect(await columns('connectors')).toEqual({
+      tenant_id: 'uuid',
+      id: 'uuid',
+      kind: 'text',
+      name: 'text',
+      settings: 'jsonb',
+      credentials: 'bytea',
+      enabled: 'boolean',
+      position: 'jsonb',
+      last_run_at: 'timestamp with time zone',
+      last_success_at: 'timestamp with time zone',
+      last_error_code: 'text',
+      last_error: 'text',
+      last_error_at: 'timestamp with time zone',
+      failures: 'integer',
+      next_run_at: 'timestamp with time zone',
+      created_at: 'timestamp with time zone',
+      updated_at: 'timestamp with time zone',
+    });
+    const insert = (id: string, kind: string, name: string, credentials = Buffer.alloc(40, 1)) =>
+      db.pool.query(
+        `INSERT INTO connectors (id, kind, name, settings, credentials) VALUES ($1, $2, $3, '{}', $4)`,
+        [id, kind, name, credentials],
+      );
+    await insert('01930f6e-8a4b-7c2d-9e1f-0000000000c1', 'm365', 'm365-andes');
+    await expect(
+      insert('01930f6e-8a4b-7c2d-9e1f-0000000000c2', 'm365', 'm365-andes'),
+    ).rejects.toThrow(/connectors_tenant_id_name_key/);
+    for (const [kind, name, size] of [
+      ['gws', 'x', 40],
+      ['m365', 'Upper', 40],
+      ['m365', '-x', 40],
+      ['m365', 'x', 10],
+    ] as const) {
+      await expect(
+        insert('01930f6e-8a4b-7c2d-9e1f-0000000000c3', kind, name, Buffer.alloc(size, 1)),
+      ).rejects.toThrow(/check constraint/);
+    }
+    await db.pool.query('DELETE FROM connectors');
+  });
+
   it('creates the hosts an analyst states, and accepts system alerts (S14)', async () => {
     expect(await columns('hosts')).toEqual({
       tenant_id: 'uuid',
@@ -243,7 +286,7 @@ describe('migrations', () => {
   });
 });
 
-describe('migration 006 (S14)', () => {
+describe('migrations 006 (S14) and 007 (S17)', () => {
   let db: TestDatabase;
   beforeAll(async () => {
     db = await createTestDatabase();
@@ -271,11 +314,37 @@ describe('migration 006 (S14)', () => {
                'medium', 'k', now(), now()),
               ('01930f6e-8a4b-7c2d-9e1f-0000000000c2', 'r', 't', 'sigma', 'medium', 'k', now(), now())`,
     );
+    // Migration 007 (S17) came after it and goes down first.
+    expect((await migrate('down')).map((m) => m.name)).toEqual(['007_connectors']);
     expect((await migrate('down')).map((m) => m.name)).toEqual(['006_hosts']);
     const { rows } = await db.pool.query<{ rule_type: string }>('SELECT rule_type FROM alerts');
     expect(rows).toEqual([{ rule_type: 'sigma' }]);
     await expect(db.pool.query('SELECT 1 FROM hosts')).rejects.toThrow(/does not exist/);
     expect((await migrate('up')).map((m) => m.name)).toEqual(['006_hosts']);
+    expect((await migrate('up')).map((m) => m.name)).toEqual(['007_connectors']);
     await db.pool.query(`INSERT INTO hosts (name) VALUES ('web-01')`);
+  });
+
+  it('007 (S17) goes down keeping what connectors stored and the audit log, and up again', async () => {
+    await db.pool.query(
+      `INSERT INTO connectors (id, kind, name, settings, credentials)
+       VALUES ('01930f6e-8a4b-7c2d-9e1f-0000000000d1', 'm365', 'm365-andes', '{}', $1)`,
+      [Buffer.alloc(40, 1)],
+    );
+    await db.pool.query(
+      `INSERT INTO ingest_streams (id, kind, source, host)
+       VALUES ('01930f6e-8a4b-7c2d-9e1f-0000000000d2', 'connector', 'm365_audit', 'm365-andes')`,
+    );
+    await db.pool.query(
+      `INSERT INTO audit_log (id, at, actor, action, target, details)
+       VALUES ('01930f6e-8a4b-7c2d-9e1f-0000000000d3', now(), 'analyst', 'connector.create', 'x', '{}')`,
+    );
+    expect((await migrate('down')).map((m) => m.name)).toEqual(['007_connectors']);
+    await expect(db.pool.query('SELECT 1 FROM connectors')).rejects.toThrow(/does not exist/);
+    const streams = await db.pool.query(`SELECT 1 FROM ingest_streams WHERE kind = 'connector'`);
+    const audit = await db.pool.query(`SELECT 1 FROM audit_log WHERE action = 'connector.create'`);
+    expect([streams.rowCount, audit.rowCount]).toEqual([1, 1]);
+    expect((await migrate('up')).map((m) => m.name)).toEqual(['007_connectors']);
+    expect((await db.pool.query('SELECT 1 FROM connectors')).rowCount).toBe(0);
   });
 });

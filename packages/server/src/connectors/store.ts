@@ -1,0 +1,259 @@
+/**
+ * The `connectors` table (S17, ARCHITECTURE §8.4): parameterized SQL only (D-002). Rows
+ * are read back through zod like any other input; credentials stay sealed bytes here and
+ * are opened only by the scheduler and the test route (`secrets.ts`).
+ */
+import {
+  DEFAULT_TENANT_ID,
+  connectorErrorCodeSchema,
+  connectorKindSchema,
+  m365SettingsSchema,
+  type ConnectorError,
+  type ConnectorErrorCode,
+  type ConnectorKind,
+  type M365Settings,
+} from '@centinela/shared';
+import type { Pool, PoolClient } from 'pg';
+import { toCount } from '../db/sql.js';
+
+export type Queryable = Pool | PoolClient;
+
+export interface StoredConnector {
+  id: string;
+  kind: ConnectorKind;
+  name: string;
+  settings: M365Settings;
+  /** Sealed (`secrets.ts`); never sent anywhere. */
+  credentials: Buffer;
+  enabled: boolean;
+  /** The kind's own position, as stored; each kind validates it before use. */
+  position: unknown;
+  lastRunAt: Date | null;
+  lastSuccessAt: Date | null;
+  lastError: ConnectorError | null;
+  failures: number;
+  nextRunAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface ConnectorRow {
+  id: string;
+  kind: string;
+  name: string;
+  settings: unknown;
+  credentials: Buffer;
+  enabled: boolean;
+  position: unknown;
+  last_run_at: Date | null;
+  last_success_at: Date | null;
+  last_error_code: string | null;
+  last_error: string | null;
+  last_error_at: Date | null;
+  failures: number;
+  next_run_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const COLUMNS = `id, kind, name, settings, credentials, enabled, position, last_run_at,
+  last_success_at, last_error_code, last_error, last_error_at, failures, next_run_at,
+  created_at, updated_at`;
+
+/** A connector was deleted while it ran: its position has nowhere to go. */
+export class ConnectorGoneError extends Error {
+  constructor() {
+    super('the connector no longer exists');
+    this.name = 'ConnectorGoneError';
+  }
+}
+
+function lastErrorOf(row: ConnectorRow): ConnectorError | null {
+  if (row.last_error_code === null || row.last_error_at === null) return null;
+  const code = connectorErrorCodeSchema.safeParse(row.last_error_code);
+  return {
+    code: code.success ? code.data : 'internal',
+    message: row.last_error ?? '',
+    at: row.last_error_at.toISOString(),
+  };
+}
+
+function fromRow(row: ConnectorRow): StoredConnector {
+  return {
+    id: row.id,
+    kind: connectorKindSchema.parse(row.kind),
+    name: row.name,
+    settings: m365SettingsSchema.parse(row.settings),
+    credentials: row.credentials,
+    enabled: row.enabled,
+    position: row.position,
+    lastRunAt: row.last_run_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: lastErrorOf(row),
+    failures: row.failures,
+    nextRunAt: row.next_run_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function listConnectors(db: Queryable): Promise<StoredConnector[]> {
+  const { rows } = await db.query<ConnectorRow>(
+    `SELECT ${COLUMNS} FROM connectors WHERE tenant_id = $1 ORDER BY name`,
+    [DEFAULT_TENANT_ID],
+  );
+  return rows.map(fromRow);
+}
+
+export async function getConnector(
+  db: Queryable,
+  id: string,
+): Promise<StoredConnector | undefined> {
+  const { rows } = await db.query<ConnectorRow>(
+    `SELECT ${COLUMNS} FROM connectors WHERE tenant_id = $1 AND id = $2`,
+    [DEFAULT_TENANT_ID, id],
+  );
+  const [row] = rows;
+  return row === undefined ? undefined : fromRow(row);
+}
+
+export async function countConnectors(db: Queryable): Promise<number> {
+  const { rows } = await db.query<{ count: string }>(
+    'SELECT count(*) AS count FROM connectors WHERE tenant_id = $1',
+    [DEFAULT_TENANT_ID],
+  );
+  return toCount(rows[0]?.count);
+}
+
+export async function connectorNameTaken(db: Queryable, name: string): Promise<boolean> {
+  const { rows } = await db.query<{ id: string }>(
+    'SELECT id FROM connectors WHERE tenant_id = $1 AND name = $2',
+    [DEFAULT_TENANT_ID, name],
+  );
+  return rows.length > 0;
+}
+
+export async function insertConnector(
+  db: Queryable,
+  input: {
+    id: string;
+    kind: ConnectorKind;
+    name: string;
+    settings: M365Settings;
+    credentials: Buffer;
+    at: Date;
+  },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO connectors (tenant_id, id, kind, name, settings, credentials, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+    [
+      DEFAULT_TENANT_ID,
+      input.id,
+      input.kind,
+      input.name,
+      JSON.stringify(input.settings),
+      input.credentials,
+      input.at,
+    ],
+  );
+}
+
+/**
+ * Apply an analyst's change. Any change makes the connector due at once, with its backoff
+ * forgotten: a fixed secret or setting should not wait out the failures of the old one.
+ */
+export async function updateConnector(
+  db: Queryable,
+  id: string,
+  change: { enabled?: boolean; settings?: M365Settings; credentials?: Buffer; at: Date },
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE connectors
+        SET enabled = COALESCE($3, enabled),
+            settings = COALESCE($4::jsonb, settings),
+            credentials = COALESCE($5, credentials),
+            failures = 0,
+            next_run_at = NULL,
+            updated_at = $6
+      WHERE tenant_id = $1 AND id = $2`,
+    [
+      DEFAULT_TENANT_ID,
+      id,
+      change.enabled ?? null,
+      change.settings === undefined ? null : JSON.stringify(change.settings),
+      change.credentials ?? null,
+      change.at,
+    ],
+  );
+  return rowCount === 1;
+}
+
+export async function deleteConnector(db: Queryable, id: string): Promise<boolean> {
+  const { rowCount } = await db.query('DELETE FROM connectors WHERE tenant_id = $1 AND id = $2', [
+    DEFAULT_TENANT_ID,
+    id,
+  ]);
+  return rowCount === 1;
+}
+
+/** Enabled connectors whose next run is due, the longest waiting first. */
+export async function dueConnectors(db: Queryable, now: Date): Promise<StoredConnector[]> {
+  const { rows } = await db.query<ConnectorRow>(
+    `SELECT ${COLUMNS} FROM connectors
+      WHERE tenant_id = $1 AND enabled AND (next_run_at IS NULL OR next_run_at <= $2)
+      ORDER BY next_run_at NULLS FIRST, name`,
+    [DEFAULT_TENANT_ID, now],
+  );
+  return rows.map(fromRow);
+}
+
+/**
+ * Write the position. The connector runs it inside the transaction that stores the events
+ * it covers; a connector deleted meanwhile rolls that transaction back.
+ */
+export async function savePosition(db: Queryable, id: string, position: unknown): Promise<void> {
+  const { rowCount } = await db.query(
+    'UPDATE connectors SET position = $3 WHERE tenant_id = $1 AND id = $2',
+    [DEFAULT_TENANT_ID, id, JSON.stringify(position)],
+  );
+  if (rowCount !== 1) throw new ConnectorGoneError();
+}
+
+export async function recordSuccess(
+  db: Queryable,
+  id: string,
+  run: { at: Date; nextRunAt: Date },
+): Promise<void> {
+  await db.query(
+    `UPDATE connectors
+        SET last_run_at = $3, last_success_at = $3, failures = 0, last_error_code = NULL,
+            last_error = NULL, last_error_at = NULL, next_run_at = $4
+      WHERE tenant_id = $1 AND id = $2`,
+    [DEFAULT_TENANT_ID, id, run.at, run.nextRunAt],
+  );
+}
+
+export async function recordFailure(
+  db: Queryable,
+  id: string,
+  run: { at: Date; code: ConnectorErrorCode; message: string; nextRunAt: Date },
+): Promise<void> {
+  await db.query(
+    `UPDATE connectors
+        SET last_run_at = $3, failures = failures + 1, last_error_code = $4, last_error = $5,
+            last_error_at = $3, next_run_at = $6
+      WHERE tenant_id = $1 AND id = $2`,
+    [DEFAULT_TENANT_ID, id, run.at, run.code, run.message.slice(0, 500), run.nextRunAt],
+  );
+}
+
+/** Events each connector stored, by name, as its delivery streams count them. */
+export async function eventsStoredByName(db: Queryable): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ host: string; accepted: string }>(
+    `SELECT host, sum(accepted) AS accepted FROM ingest_streams
+      WHERE tenant_id = $1 AND kind = 'connector' GROUP BY host`,
+    [DEFAULT_TENANT_ID],
+  );
+  return new Map(rows.map((row) => [row.host, toCount(row.accepted)]));
+}
