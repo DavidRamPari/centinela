@@ -372,6 +372,40 @@ describe('Fluent Bit configuration: hostile input', () => {
     },
   );
 
+  it('refuses them for a host that reads its journal too, whose new lines hold nothing typed', () => {
+    for (const host of hostileHosts) {
+      expect(refusal(linux(['journald'], { host }))).toMatch(/host name/);
+    }
+    for (const serverUrl of hostileUrls) {
+      // Throws if the configuration is made.
+      refusal(linux(['journald', 'nginx_access'], { serverUrl }));
+    }
+    // The systemd input and the filter are the same lines whatever name, address and
+    // token were given, and the journal's output differs only where every output does.
+    const one = read(fluentBitConfig(linux(['journald'])).text).pipeline;
+    const other = read(
+      fluentBitConfig(
+        linux(['journald'], {
+          host: 'A.B-c_d',
+          serverUrl: 'https://[2001:db8::7]:8443/centinela/',
+          token: `cnt_${'x'.repeat(43)}`,
+        }),
+      ).text,
+    ).pipeline;
+    expect(other.inputs).toEqual(one.inputs);
+    expect(other.filters).toEqual(one.filters);
+    const typed = ['host', 'port', 'uri', 'header'];
+    const fixed = (output: Record<string, unknown> | undefined) =>
+      Object.entries(output ?? {}).filter(([key]) => !typed.includes(key));
+    expect(fixed(other.outputs[0])).toEqual(fixed(one.outputs[0]));
+    expect(other.outputs[0]).toMatchObject({
+      host: '2001:db8::7',
+      port: 8443,
+      uri: '/centinela/api/ingest?source=journald&host=A.B-c_d&ack=stored',
+      header: `Authorization Bearer cnt_${'x'.repeat(43)}`,
+    });
+  });
+
   it('writes an international host name the way DNS knows it', () => {
     expect(parseServerUrl('https://ñandú.example/')).toEqual({
       host: 'xn--and-6ma2c.example',
