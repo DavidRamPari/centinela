@@ -287,11 +287,13 @@ describe('connectors API', () => {
       release = resolve;
     });
     fake.fail((r) => r.url.hostname === 'login.microsoftonline.com', { hold, status: 503 });
+    // Earlier tests asked for tokens too: only a request made after this point counts.
+    const seen = fake.requests.length;
     const first = request(app)
       .post(`/api/connectors/${created.id}/test`)
       .then((res) => res);
     // Wait until the first test is at Microsoft's door.
-    while (!fake.requests.some((r) => r.url.hostname === 'login.microsoftonline.com')) {
+    while (!fake.requests.slice(seen).some((r) => r.url.hostname === 'login.microsoftonline.com')) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     await request(app).post(`/api/connectors/${created.id}/test`).expect(409);
