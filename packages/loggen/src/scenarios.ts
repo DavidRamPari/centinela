@@ -33,6 +33,11 @@ import type { Host, ScenarioTruth } from './model.js';
 import type { LineCollector } from './output.js';
 import { Random } from './prng.js';
 import {
+  LINUX_SERVER_SCENARIO_GENERATORS,
+  LINUX_SERVER_SCENARIOS,
+  LINUX_SERVER_SCHEDULE_HOURS,
+} from './scenarios-linux.js';
+import {
   SECURITY_SCENARIO_GENERATORS,
   SECURITY_SCENARIOS,
   SECURITY_SCHEDULE_HOURS,
@@ -163,6 +168,8 @@ export const SCENARIOS: readonly ScenarioMeta[] = [
   ...WINDOWS_SCENARIOS,
   // Their Security log (S13): see scenarios-security.ts.
   ...SECURITY_SCENARIOS,
+  // The inventory server with Sysmon for Linux and its journal (S15): see scenarios-linux.ts.
+  ...LINUX_SERVER_SCENARIOS,
 ];
 
 /**
@@ -182,12 +189,15 @@ export const SCHEDULE_HOURS: Readonly<Record<string, number>> = {
   'sudo-not-allowed': 61.5,
   ...WINDOWS_SCHEDULE_HOURS,
   ...SECURITY_SCHEDULE_HOURS,
+  ...LINUX_SERVER_SCHEDULE_HOURS,
 };
 
 /** Context handed to each scenario generator. */
 export interface ScenarioContext {
   out: (id: string) => LineCollector;
   seed: number;
+  /** First instant of the run (epoch ms): a server's boot time is set from it (S15). */
+  startMs: number;
 }
 
 const S = US_PER_SECOND;
@@ -688,4 +698,5 @@ export const SCENARIO_GENERATORS: Readonly<
   'sudo-not-allowed': sudoNotAllowed,
   ...WINDOWS_SCENARIO_GENERATORS,
   ...SECURITY_SCENARIO_GENERATORS,
+  ...LINUX_SERVER_SCENARIO_GENERATORS,
 };

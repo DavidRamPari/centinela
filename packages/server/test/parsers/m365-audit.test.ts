@@ -1,5 +1,5 @@
 /**
- * `m365_audit` parser (ARCHITECTURE §4.7, S17) on records built from Microsoft's documented
+ * `m365_audit` parser (ARCHITECTURE §4.9, S17) on records built from Microsoft's documented
  * format (`test/connectors/m365-records.ts`), with placeholder tenants, users and
  * documentation addresses: what each record becomes, the fields SigmaHQ's `m365` audit
  * rules read, and hostile records.

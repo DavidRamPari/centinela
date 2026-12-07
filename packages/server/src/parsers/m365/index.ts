@@ -1,5 +1,5 @@
 /**
- * `m365_audit` parser (ARCHITECTURE §4.7, S17): one record of Microsoft 365's unified audit
+ * `m365_audit` parser (ARCHITECTURE §4.9, S17): one record of Microsoft 365's unified audit
  * log, as the Office 365 Management Activity API returns it, or the connector's envelope
  * around one (`record.ts`).
  *

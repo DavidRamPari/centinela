@@ -26,6 +26,9 @@ export const ADDRESSES = {
   bastion: '10.20.0.10',
   loadBalancer: '10.20.0.5',
   ciRunner: '10.20.0.30',
+  /** db-01's PostgreSQL and the inventory server app-01 (S15). */
+  database: '10.20.0.21',
+  appServer: '10.20.0.50',
 } as const;
 
 /** Office workstation (10.20.10.0/24). */

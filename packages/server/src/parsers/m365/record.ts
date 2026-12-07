@@ -1,5 +1,5 @@
 /**
- * The input of the `m365_audit` parser (ARCHITECTURE §4.7): one audit record of the Office
+ * The input of the `m365_audit` parser (ARCHITECTURE §4.9): one audit record of the Office
  * 365 Management Activity API as JSON, or the connector's envelope around one.
  *
  * - A record is a JSON object with the common schema's `Id`, `RecordType`, `CreationTime`

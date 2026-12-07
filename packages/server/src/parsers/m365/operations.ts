@@ -1,5 +1,5 @@
 /**
- * What an audit record of Microsoft 365 is (ARCHITECTURE §4.7): its `Operation` gives the
+ * What an audit record of Microsoft 365 is (ARCHITECTURE §4.9): its `Operation` gives the
  * `action` and `category`, and the outcome comes from the record (S17-09).
  *
  * Operations are compared without regard to case, with surrounding spaces and one final

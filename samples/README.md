@@ -17,6 +17,7 @@ Layout:
 | `samples/<host>/access.log` | nginx combined format (`web-01`; `web-02` also logs `$request_time`) |
 | `samples/<host>/sysmon.jsonl` | Sysmon events as JSON, one per line, for `ws-0142` (nested shape) and `ws-0187` (flat shape) |
 | `samples/<host>/security.jsonl` | Security log events as JSON, one per line, for `ws-0142` (nested shape) and `ws-0187` (Winlogbeat's documents) |
+| `samples/app-01/journal.jsonl` | the systemd journal of the inventory server, one entry per line as `journalctl -o json --all` writes it, with Sysmon for Linux's events among cron, sshd and sudo |
 | `samples/ground-truth.json` | scenarios with ATT&CK techniques, UTC time ranges, entities and the rules expected to alert |
 
 See `docs/ARCHITECTURE.md` §4.3 for the scenarios. Ingest a file with:
@@ -26,4 +27,5 @@ npm run ingest -- --source linux_auth --host bastion-01 --file samples/bastion-0
 npm run ingest -- --source nginx_access --host web-01 --file samples/web-01/access.log
 npm run ingest -- --source sysmon --host ws-0142 --file samples/ws-0142/sysmon.jsonl
 npm run ingest -- --source windows_event --host ws-0187 --file samples/ws-0187/security.jsonl
+npm run ingest -- --source journald --host app-01 --file samples/app-01/journal.jsonl
 ```

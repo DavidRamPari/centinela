@@ -161,6 +161,17 @@ describe('captures are sanitized', () => {
     }
   });
 
+  it("hold only placeholders for the journal's machine and boot identifiers (S15-R02)", () => {
+    // machine-id(5) asks to keep the machine ID out of untrusted hands; a capture of the
+    // journal carries it in every entry, and the boot's in the cursor too.
+    const ids =
+      /"_{0,2}(?:MACHINE_ID|BOOT_ID|SEQNUM_ID|machine_id|boot_id|seqnum_id)"\s*:\s*"([^"]*)"/g;
+    for (const [, id] of text.matchAll(ids)) expect(id).toMatch(/^0{24}[0-9a-f]{8}$/);
+    for (const [, id] of text.matchAll(/[;"][sb]=([0-9A-Fa-f]{32})(?=[;"])/g)) {
+      expect(id).toMatch(/^0{24}[0-9a-f]{8}$/);
+    }
+  });
+
   it('name hosts and users only with placeholders', () => {
     for (const capture of manifest.captures) expect(capture.host).toMatch(/^host\d{2}$/);
     for (const [, user] of text.matchAll(/\bfor (?:invalid user )?(\S+) from\b/g)) {

@@ -49,6 +49,9 @@ const SERVICE_OF_PROGRAM: ReadonlyMap<string, string> = new Map([
   ['cron', 'cron'],
   ['crond', 'cron'],
   ['anacron', 'cron'],
+  // crontab logs `(user) REPLACE (user)` when a crontab is replaced, which SigmaHQ's cron
+  // rule looks for under the cron service (S15).
+  ['crontab', 'cron'],
   ['clamd', 'clamav'],
   ['freshclam', 'clamav'],
   ['clamav-milter', 'clamav'],

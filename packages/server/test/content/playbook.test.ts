@@ -186,7 +186,8 @@ describe('content pack loading', () => {
 
   it('loads every vendored playbook once per folder', () => {
     const pack = loadContentPack(join(repoRoot, 'content'));
-    // 2,416 SigmaHQ rules and 20 of Centinela's (content/README.md).
+    // 2,416 SigmaHQ rules and 20 of Centinela's (content/README.md); the 136 Linux rules
+    // vendored in S15 have no playbook yet.
     expect(pack.size).toBeGreaterThanOrEqual(2436);
     expect(pack.errors).toEqual([]);
     expect(loadContentPack(join(repoRoot, 'content'))).toBe(pack);

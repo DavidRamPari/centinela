@@ -1,5 +1,5 @@
 /**
- * The line a record becomes for the `m365_audit` parser (ARCHITECTURE §4.7): the envelope
+ * The line a record becomes for the `m365_audit` parser (ARCHITECTURE §4.9): the envelope
  * `{"m365": <record>, "domains": [...]}` with the organization's mail domains from the
  * connector's settings.
  *

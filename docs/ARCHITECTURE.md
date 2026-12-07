@@ -18,16 +18,19 @@ flowchart LR
     A[Linux auth.log]
     B[nginx / Apache access logs]
     C[Windows event log JSON]
+    J[systemd journal, Sysmon for Linux]
     E[Syslog: firewalls, servers]
     MS[Microsoft 365 unified audit log]
   end
   A --> FB[Fluent Bit on each host]
   B --> FB
   C --> FB
+  J --> FB
   FB --> I
   A --> I
   B --> I
   C --> I
+  J --> I
   E --> CO[Syslog collector, its own process: TLS, TCP, UDP, disk spool]
   CO --> I
   I[Ingest: POST /api/ingest or CLI] --> P[Parsers to NormalizedEvent]
@@ -69,7 +72,7 @@ centinela/
       src/
         config.ts  logger.ts  app.ts  index.ts
         pipeline/              interfaces and orchestrator (S0, finalized in S4)
-        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13), syslog/, fortigate/ (S16), m365/ (S17)
+        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13), syslog/, fortigate/ (S16), sysmon-linux/, journald (S15), m365/ (S17)
         ingest/                HTTP router and CLI (S1)
         detection/             loader, compiler, matcher, correlation, alerts (S2)
         db/                    migration runner, events-write (S1), queries and alert sink (S4)
@@ -302,8 +305,9 @@ All types are inferred from zod schemas so the server validates and the web clie
 
 ```ts
 export type SourceType = 'linux_auth' | 'nginx_access' | 'apache_access' | 'sysmon' | 'windows_event'
-  | 'syslog' | 'fortigate'   // came with S16
-  | 'm365_audit';            // came with S17
+  | 'syslog' | 'fortigate'           // S16
+  | 'sysmon_linux' | 'journald'      // S15
+  | 'm365_audit';                    // S17
 export type EventCategory = 'authentication' | 'iam' | 'session' | 'process' | 'web' | 'network' | 'file'
   | 'configuration' | 'registry' | 'driver' | 'library' | 'other';  // ECS values; the last four came with S13
 export type Outcome = 'success' | 'failure' | 'unknown';
@@ -333,7 +337,7 @@ export interface NormalizedEvent {
 | Key family | Examples | Present for |
 | --- | --- | --- |
 | ECS-style (always) | `event.action`, `event.outcome`, `event.category`, `host.name`, `process.name`, `process.pid`, `user.name`, `source.ip`, `source.port` | every source (when known) |
-| Linux specifics | `ssh.method`, `ssh.invalid_user`, `sudo.command`, `sudo.target_user`, `sudo.tty`, `sudo.pwd`, `group.name`, `user.target.name`, `session.service` | `linux_auth`; `syslog` from a `linux` sender |
+| Linux specifics | `ssh.method`, `ssh.invalid_user`, `sudo.command`, `sudo.target_user`, `sudo.tty`, `sudo.pwd`, `group.name`, `user.target.name`, `session.service` | `linux_auth`; `syslog` from a `linux` sender; `journald` |
 | Sigma webserver | `c-ip`, `cs-username`, `cs-method`, `cs-uri-stem`, `cs-uri-query`, `cs-version`, `sc-status`, `sc-bytes`, `cs-referer`, `cs-user-agent` | `nginx_access`, `apache_access` |
 | ECS web | `http.request.method`, `url.path`, `url.query`, `url.original`, `http.response.status_code`, `http.response.body.bytes`, `http.request.referrer`, `user_agent.original`, `http.version` | web sources |
 | Sigma Windows | `Image`, `CommandLine`, `OriginalFileName`, `ParentImage`, `ParentCommandLine`, `User`, `IntegrityLevel`, `Hashes`, `TargetObject`, `TargetFilename`, `QueryName`, `ScriptBlockText`, ...; the Security log's own (`TargetUserName`, `LogonType`, `IpAddress`, `SubjectUserName`, `NewProcessName`, `ServiceName`, `TaskName`, ...); `EventID`, `Provider_Name`, `Channel`, `Computer` from the envelope | `sysmon`, `windows_event` |
@@ -341,6 +345,8 @@ export interface NormalizedEvent {
 | ECS syslog | `log.syslog.priority`, `log.syslog.facility.code`, `log.syslog.facility.name`, `log.syslog.severity.code`, `log.syslog.severity.name`, `log.syslog.version`, `log.syslog.hostname`, `log.syslog.appname`, `log.syslog.procid`, `log.syslog.msgid`, `log.syslog.structured_data` | `syslog`, `fortigate` |
 | Collector | `syslog.product`, `syslog.transport` (`udp`, `tcp`, `tls`, `mtls`), `syslog.peer` (the sender's address) | `syslog`, `fortigate` received by the collector |
 | FortiGate | every pair under FortiOS's name (`type`, `subtype`, `logid`, `action`, `cfgpath`, `srcip`, `dstport`, `user`, `msg`, ...); `observer.*`, `destination.ip`, `destination.port`, `network.transport` | `fortigate` |
+| Sigma Linux (Sysmon for Linux) | the event data under Sysmon's names (`Image`, `CommandLine`, `CurrentDirectory`, `User`, `LogonId`, `ParentImage`, `ParentCommandLine`, `ParentUser`, `DestinationIp`, `DestinationPort`, `Initiated`, `TargetFilename`, ...); `EventID`, `Provider_Name`, `Channel`, `Computer` from the envelope; `event.code`, `event.provider`, and the ECS keys of Sysmon on Windows (`process.*`, `process.parent.*`, `destination.*`, `network.*`, `file.*`) | `sysmon_linux`; `journald` entries of Sysmon |
+| journald | `journald.cursor`, `journald.pid`, `journald.uid`, `journald.gid`, `journald.process.name`, `journald.process.executable`, `journald.process.command_line` (what journald knows about the program that logged), `systemd.unit`, `systemd.transport`, `log.syslog.facility.*`, `log.syslog.severity.*` | `journald` |
 | Microsoft 365 | the record's scalar properties under their own names (`Operation`, `Workload`, `ResultStatus`, `UserId`, `ApplicationId`, ...), the pairs of `ExtendedProperties` and `Parameters` (`RequestType`, `ForwardTo`), `ModifiedProperties.<Name>.NewValue` and `.OldValue`; `event.provider`, `event.code`, `organization.id`, `user.target.name`, `m365.role`, `m365.forward_to`, `m365.forward_external` (§4.7) | `m365_audit` |
 
 SigmaHQ rules use Sigma field names or keyword lists (matched against `message`). Centinela's own rules use the ECS-style keys.
@@ -413,7 +419,7 @@ The SigmaHQ commit is the one recorded in `rules/sigma/README.md`.
 
 ## 4. Log sources and parsers
 
-Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access` and `apache_access`, a log line; `object` for `sysmon`, `windows_event` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9). `syslog` and `fortigate` are `object` too, so the collector's envelope reaches them whole; a line of plain text still reaches them as text (§4.5). So is `m365_audit` (S17), one audit record of Microsoft 365 per line (§4.7).
+Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access`, `apache_access` and `sysmon_linux`, a log line; `object` for `sysmon`, `windows_event`, `journald` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9). `syslog` and `fortigate` are `object` too, so the collector's envelope reaches them whole; a line of plain text still reaches them as text (§4.5). So is `m365_audit` (S17), one audit record of Microsoft 365 per line (§4.9).
 
 Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 
@@ -431,7 +437,9 @@ Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 | `sysmon` | as `windows_event` for Sysmon; an event from another provider `{product: windows}`; an event that names neither provider nor channel is taken for Sysmon |
 | `syslog` | `{product: <configured for the sender>, service: <program>}`; for `linux`, then `{product: linux, service: auth}` for the `auth` and `authpriv` facilities and `{product: linux, service: syslog}` for the others (§4.5); without a product, `{service: <program>}` |
 | `fortigate` | `{product: fortigate, service: <type>}` for `traffic`, `event` and `utm`; `{product: fortigate}` for anything else (§4.6) |
-| `m365_audit` | `{product: m365, service: audit}` for every record type (§4.7) |
+| `sysmon_linux` | `{product: linux, category: <c>}` for each Sigma category of the event ID (§4.4, §4.7), then `{product: linux, service: sysmon}` |
+| `journald` | Sysmon's entries as `sysmon_linux`; any other entry `{product: linux, service: <program>}`, then `{product: linux, service: auth}` for the `auth` and `authpriv` facilities and `{product: linux, service: syslog}` for the others, as a `linux` syslog sender (§4.5, §4.8) |
+| `m365_audit` | `{product: m365, service: audit}` for every record type (§4.9) |
 
 ### 4.1 Linux auth.log
 
@@ -474,7 +482,7 @@ Combined format: `$remote_addr - $remote_user [$time_local] "$request" $status $
 
 ### 4.3 Demo data scenarios (`packages/loggen`)
 
-Company: "Andes Retail". Hosts: `bastion-01` (SSH jump host), `web-01`, `web-02` (nginx), `db-01`, and the Windows workstations `ws-0142` and `ws-0187` with Sysmon (S5, `samples/<host>/sysmon.jsonl`) and their Security log (S13, `samples/<host>/security.jsonl`, source `windows_event`: nested on `ws-0142`, Winlogbeat's documents on `ws-0187`). IP plan: attackers from documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`; customers from the benchmarking range `198.18.0.0/15`; office and servers in `10.20.0.0/16`. No real people, domains or public addresses.
+Company: "Andes Retail". Hosts: `bastion-01` (SSH jump host), `web-01`, `web-02` (nginx), `db-01`, the inventory application server `app-01` (S15: a Java service with Sysmon for Linux, which ships its journal as `journalctl -o json --all` writes it, `samples/app-01/journal.jsonl`, source `journald`), and the Windows workstations `ws-0142` and `ws-0187` with Sysmon (S5, `samples/<host>/sysmon.jsonl`) and their Security log (S13, `samples/<host>/security.jsonl`, source `windows_event`: nested on `ws-0142`, Winlogbeat's documents on `ws-0187`). IP plan: attackers from documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`; customers from the benchmarking range `198.18.0.0/15`; office and servers in `10.20.0.0/16`. No real people, domains or public addresses.
 
 | Id | Host | What happens | ATT&CK | Expected detections |
 | --- | --- | --- | --- | --- |
@@ -501,8 +509,11 @@ Company: "Andes Retail". Hosts: `bastion-01` (SSH jump host), `web-01`, `web-02`
 | `windows-bruteforce-success` | ws-0142 | 24 failures for the local support account `soporte` from 203.0.113.88, then the right password (4624, type 3) | T1110.001, T1078 | correlations `centinela-win-bruteforce` and `centinela-win-bruteforce-success` |
 | `local-admin-added` | ws-0142 | in the same session `soporte` creates `soporte2` (4720) and adds it to the built-in Administrators group, `Administradores` on this Spanish Windows (4732, SID `S-1-5-32-544`) | T1136.001, T1098.007 | `centinela-win-local-admin-group-member-added`; SigmaHQ `win_security_user_added_to_local_administrators.yml` |
 | `audit-log-cleared` | ws-0142 | `soporte` clears the Security log (1102) and signs out | T1685.005 | `centinela-win-audit-log-cleared`; SigmaHQ `win_security_audit_log_cleared.yml` |
+| `java-app-rce` | app-01 | from 203.0.113.120, commands through a flaw of the Java inventory service: request threads of the JVM start `/bin/sh -c id`, then a shell that downloads `/tmp/.inv-cache` with wget and runs it; the script makes `/tmp/.inv-cron` (`@reboot`) the crontab of the service account `inventario` and opens a reverse shell to port 4444 (`bash -i`), in which the attacker runs `whoami`, `uname -a` and `cat /etc/passwd`. Every child of the JVM is logged with `-` as its parent (§4.7) | T1190, T1059.004, T1105, T1053.003, T1033 | SigmaHQ `proc_creation_lnx_curl_wget_exec_tmp.yml`, `proc_creation_lnx_wget_download_suspicious_directory.yml`, `file_event_lnx_wget_download_file_in_tmp_dir.yml`, `proc_creation_lnx_schedule_task_job_cron.yml`, `net_connection_lnx_back_connect_shell_dev.yml`, `net_connection_lnx_susp_malware_callback_port.yml`, `proc_creation_lnx_susp_interactive_bash.yml`; not `proc_creation_lnx_susp_java_children.yml`, which reads the parent |
 
 Windows command lines only need to satisfy their rules and are inert (documentation addresses, a harmless encoded command, no real tool). Windows background traffic (service-host housekeeping all day; Outlook, Chrome, documents, proxy and mail connections and downloads on working days) must not trigger any rule at any level. Neither must the Security background: service sign-ins under SYSTEM with their special privileges all day, the inventory server's network sign-in every four hours (10.20.0.60), and on working days the user's sign-in after at most two mistyped passwords and a few screen unlocks. It leaves out sign-outs and locks, which two informational SigmaHQ rules match one by one (`docs/decisions/S13.md`, S13-09). The Security scenarios happen at night, Lima time; the Sysmon ones during working hours.
+
+The inventory server's background (S15) must not trigger any rule at any level either: every ten minutes cron runs the stock export as `inventario` (CRON's PAM session and command line in the journal; Sysmon's process starts of `/bin/sh -c`, the export script and `gzip`, and the file it writes), the Java service connects to PostgreSQL on db-01 (10.20.0.21) every 15 to 25 minutes, and on working days an administrator signs in from the bastion with a key, reads the service's log with `journalctl` and sometimes restarts it with sudo, which starts a new JVM. The scenario's commands are inert: documentation addresses and a script that only sets up persistence.
 
 Background traffic must not trigger `high`/`critical` alerts: admins logging in with public keys from the office range, at most two consecutive password typos by staff, cron sessions every 5 minutes, routine sudo (`apt`, `systemctl`, `journalctl`), logind sessions, customer browsing (`/`, `/products/*`, `/cart`, static assets), search engine bots, a few 404s (`/favicon.ico`, an occasional `/wp-login.php`).
 
@@ -610,7 +621,7 @@ The SigmaHQ regression samples are not JSON lines: each file is pretty-printed J
 
 Headers (`header.ts`): `<PRI>` (0 to 191; beyond it the line is rejected), then RFC 5424 (`VERSION TIMESTAMP HOSTNAME APP-NAME PROCID MSGID STRUCTURED-DATA MSG`, with `-` for a missing part, the structured data kept as written, a BOM before the message removed, and a MSGID longer than 32 characters cut there, between two characters, S16-R11) or RFC 3164 (`Mmm dd hh:mm:ss HOSTNAME TAG[PID]: MSG`, also with the RFC 3339 timestamp rsyslog writes in the same place, and without HOSTNAME when a tag follows the timestamp). A line without `<PRI>` is read with the RFC 3164 shapes, as a file line. A header Centinela does not know (a device's own format) leaves the whole text as the message. Timestamps without a year or an offset follow §4.1, with the receive time from the envelope, else `IngestContext.receivedAt`; a header without a timestamp gives the receive time, and a timestamp that is not a date rejects the line.
 
-The event's `host` is the header's HOSTNAME, or the request's when the header names none; a HOSTNAME its sender may not name rejects the message and is never replaced (above); `process.name` and `process.pid` come from the tag, or from APP-NAME and PROCID. For the product `linux` the message is classified like an auth.log line (§4.1), so an SSH brute force sent over syslog gives the same events, logsources and alerts as the same lines read from the file (`test/e2e/collector.test.ts`); for any other product, or none, `action` is `other`. The program maps to the service SigmaHQ uses (`sshd-session` → `sshd`, `CRON` → `cron`, `freshclam` → `clamav`, `guacd` → `guacamole`), and for `linux` the facility decides between `auth` (4 and 10, what `/var/log/auth.log` holds) and `syslog`; a file line has no facility, so an auth message the classifier recognizes counts as `auth`. `message` is the syslog message as received, so keyword rules search it. `db/logsources.ts` rebuilds the logsources from `syslog.product`, `process.name`, `log.syslog.facility.code` and `action`.
+The event's `host` is the header's HOSTNAME, or the request's when the header names none; a HOSTNAME its sender may not name rejects the message and is never replaced (above); `process.name` and `process.pid` come from the tag, or from APP-NAME and PROCID. For the product `linux` the message is classified like an auth.log line (§4.1), so an SSH brute force sent over syslog gives the same events, logsources and alerts as the same lines read from the file (`test/e2e/collector.test.ts`); for any other product, or none, `action` is `other`. The program maps to the service SigmaHQ uses (`sshd-session` → `sshd`, `CRON` and `crontab` (S15) → `cron`, `freshclam` → `clamav`, `guacd` → `guacamole`), and for `linux` the facility decides between `auth` (4 and 10, what `/var/log/auth.log` holds) and `syslog`; a file line has no facility, so an auth message the classifier recognizes counts as `auth`. `message` is the syslog message as received, so keyword rules search it. `db/logsources.ts` rebuilds the logsources from `syslog.product`, `process.name`, `log.syslog.facility.code` and `action`.
 
 ### 4.6 FortiGate (S16)
 
@@ -633,7 +644,46 @@ Time: `eventtime` (epoch seconds, milliseconds, microseconds or nanoseconds, by 
 
 `user` is `user` (for traffic, also `unauthuser`); `source.ip` is `srcip`, `remip` for VPN logs, or the address in `ui` (`https(203.0.113.9)`). `destination.ip`, `destination.port`, `network.transport` (from `proto`) and `observer.vendor`, `observer.product`, `observer.name` and `observer.serial_number` are added. Logsources are `{product: fortigate, service: <type>}`, the shape SigmaHQ's seven FortiGate rules use (`service: event`). Traffic logs do not get `{category: firewall}`: SigmaHQ's generic firewall rules name their fields `src_ip` and `dst_port`, and mapping field names per source is S25's.
 
-### 4.7 Microsoft 365 (S17)
+### 4.7 Sysmon for Linux (S15)
+
+`packages/server/src/parsers/sysmon-linux/`: the events Sysmon for Linux writes to syslog, one XML event per message, as rsyslog stores them in `/var/log/syslog`:
+
+```text
+2026-10-21T14:03:12.131204-05:00 app-01 sysmon: <Event><System><Provider Name="Linux-Sysmon" Guid="{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"/><EventID>1</EventID>...<Channel>Linux-Sysmon/Operational</Channel><Computer>app-01</Computer>...</System><EventData><Data Name="RuleName">-</Data><Data Name="UtcTime">2026-10-21 19:03:12.127</Data>...<Data Name="ParentUser">-</Data></EventData></Event>
+```
+
+Sysmon opens syslog as `sysmon`, with the `user` facility and no pid, and formats each event with pugixml (raw, without a declaration). The source is `line`, so an NDJSON object's `message` holds the line (Fluent Bit's `tail`). The header is read as in §4.5 (RFC 3164, the RFC 3339 time rsyslog writes in its place, or RFC 5424, with or without `<PRI>`), and a line may also be the bare XML; a header whose program is not `sysmon` rejects the line.
+
+The XML (`xml.ts`) is read by a reader of this one schema, not a general XML parser: one `Event` holding one `System` and at most one `EventData`; in `System`, elements with attributes and text, of which it keeps `Provider`'s `Name`, `EventID`, `TimeCreated`'s `SystemTime`, `Channel` and `Computer`; in `EventData`, `Data` elements, kept as `Name` and text in order. Limits: 65,536 characters (`MAX_LINE_LENGTH`, where a longer line is cut), three levels, 320 elements, 8 attributes per element of at most 1,024 characters, names of at most 64 ASCII characters. It decodes the five predefined entities and character references, which pugixml writes for `&`, `<`, `>`, `"` and control characters; a reference to NUL, a surrogate or a code point past Unicode is rejected. A DOCTYPE, any other entity, comments, CDATA, processing instructions (the XML declaration included), text where the schema has elements and anything after the event are rejected, with a fixed reason that never quotes the input. The reader makes one pass with an index, so its time is linear in the input; what hostile input costs is measured in `docs/decisions/S15.md` (S15-04).
+
+An event that ends early is not hostile input: rsyslog cuts a message at its size limit, 8 KB by default, and a line is read up to `MAX_LINE_LENGTH`. When the input ends after `System` does, the event is read up to the cut: the `Data` elements that arrived whole and what arrived of the value the cut fell in, with `log.flags: truncated` in its fields. Everything before the cut is checked as above. The rules see the fields before the cut and none after it, so text past the cut is not matched and a filter on a later field cannot leave the event out. Input that ends before `System` does is rejected: it has no `EventID` to be read by (S15-R01, `docs/decisions/S15-review.md`; the session rejected every cut event, S15-03, which hid a process with a padded command line and every child of a service with a long one).
+
+Mapping (`event.ts`): `sysmonLinuxParts` takes the envelope (`EventID`, provider, channel, computer) and the event data as name/value pairs, not XML, so every reader of these events shares it. Sysmon for Linux writes event IDs 1, 3, 4, 5, 9, 10 (for `ptrace`), 11, 16, 23 and 255, which mean what they mean on Windows: the table of §4.4 gives their action, category and Sigma categories. Event 100 (an eBPF program loaded) exists on Linux only; it is `ebpf_program_load`, category driver, with no Sigma category. Linux-only IDs are a table of their own (`LINUX_ONLY_EVENTS`). Logsources are `{product: linux, category: <c>}` for each Sigma category, then `{product: linux, service: sysmon}`. The provider must be `Linux-Sysmon` or absent; an event of another provider is rejected.
+
+Fields: the event data under Sysmon's names (`Image`, `CommandLine`, `CurrentDirectory`, `User`, `ParentImage`, `DestinationIp`, `TargetFilename`, ...), by the rules of §4.4 (names that are not field names left out, the first value of a name winning, at most 256); from the envelope `EventID` and `Provider_Name` always, `Channel` and `Computer` when the data has none, `event.code` and `event.provider`, from which `db/logsources.ts` rebuilds the logsources; and the ECS-style keys of Sysmon on Windows. Values stay as logged: Sysmon writes `-` for a value it does not have, which the Sigma field keeps and the ECS-style key leaves out. `user` is `User` (a Linux account has no domain); `srcIp`/`srcPort` come from `SourceIp`/`SourcePort` for event 3, as on Windows. Time is `UtcTime`, else `SystemTime`, both UTC, else the syslog header's; `host` is `Computer`, else the header's host name, else the request's. `message` is the line.
+
+The parent process: when Sysmon cannot resolve the parent of a new process it writes the zero GUID and `-` in `ParentImage`, `ParentCommandLine` and `ParentUser`, and for the child of a thread other than the main one (a JVM's request threads, any multithreaded server) the thread's id in `ParentProcessId` (microsoft/SysmonForLinux#253). Centinela keeps what was logged and does not guess the parent, so a rule that tests `ParentImage` or `ParentCommandLine` cannot match such a child. `docs/DETECTION.md` explains the gap, and `npm run rules:report` lists the vendored Linux rules that read those fields.
+
+### 4.8 journald (S15)
+
+`packages/server/src/parsers/journald.ts`: one journal entry as JSON, as `journalctl -o json` writes it and as Fluent Bit's `systemd` input sends it (journald's names, its `Lowercase` and `Strip_Underscores` options off, their default). The source is `object`.
+
+```json
+{"__CURSOR":"s=...;i=1a2b3;b=...","__REALTIME_TIMESTAMP":"1792609392131204","_HOSTNAME":"bastion-01","SYSLOG_IDENTIFIER":"sshd","SYSLOG_PID":"4123","SYSLOG_FACILITY":"4","PRIORITY":"6","MESSAGE":"Failed password for root from 203.0.113.45 port 50122 ssh2","_PID":"4123","_UID":"0","_COMM":"sshd","_SYSTEMD_UNIT":"ssh.service","_TRANSPORT":"syslog"}
+```
+
+Values are text; journald writes an array of bytes for data that is not printable UTF-8 (decoded as UTF-8) and an array of values for a field an entry repeats (the first is read). `journalctl` writes `null` for a field over 4,096 bytes unless it runs with `--all`: a `null` MESSAGE rejects the entry with a reason that says so. The entry is checked with zod: the fields Centinela reads must have one of these shapes, and others are ignored. An entry without MESSAGE is rejected.
+
+An entry may be longer than a line: its message sits inside JSON, as text or as one number per byte, and Sysmon writes events over 64 KB. Entries up to 1 MiB are read (`MAX_JOURNAL_ENTRY_LENGTH`, sixteen lines' worth; a syslog datagram carries about 200 KB, so no entry Sysmon's message can make is longer), and the message of each is cut at `MAX_LINE_LENGTH` like every line. `npm run ingest` reads a journal file with that limit, where it cuts the lines of other sources at `MAX_LINE_LENGTH`. A longer entry is rejected: cut JSON is not JSON (S15-R01).
+
+Routing, by `SYSLOG_IDENTIFIER`, else the trusted `_COMM`:
+
+- `sysmon`, with XML in MESSAGE, from a sender journald knows as `sysmon` (`_COMM` is `sysmon` or absent) and as root (`_UID` is 0 or absent): a Sysmon for Linux event, read and mapped as in §4.7, an event that ends early included. Any local user can log under that identifier (`logger -t sysmon`); such an entry stays an ordinary message.
+- anything else: classified like an auth.log line (§4.1), with the logsources of a `linux` syslog sender (§4.5): `{product: linux, service: <program>}`, then `{product: linux, service: auth}` for the `auth` and `authpriv` facilities and `{product: linux, service: syslog}` for the others. An sshd or sudo entry gives the event its auth.log line gives, with journald's fields added (`test/parsers/journald.test.ts` compares them).
+
+Fields: for every entry, `log.syslog.facility.*` and `log.syslog.severity.*` (from `SYSLOG_FACILITY` and `PRIORITY`), `journald.cursor`, and what journald itself knows about the program that logged (`journald.pid`, `journald.uid`, `journald.gid`, `journald.process.name`, `journald.process.executable`, `journald.process.command_line`, `systemd.unit`, `systemd.transport`); for an ordinary message also `process.name` (the program) and `process.pid` (`SYSLOG_PID`, else `_PID`). Time: Sysmon's own time for its events; else `_SOURCE_REALTIME_TIMESTAMP` (when the message was sent), `__REALTIME_TIMESTAMP` (when journald received it), `SYSLOG_TIMESTAMP` (read like an RFC 3164 time, §4.1) and the receive time; a time that is named and does not parse rejects the entry. `host` is Sysmon's `Computer` for its events, else `_HOSTNAME`, else the request's. `message` is the decoded MESSAGE, what the program logged, so keyword rules search it as they search an auth.log line. `db/logsources.ts` rebuilds the logsources from `event.code` (Sysmon's events only), `process.name`, `log.syslog.facility.code` and `action`.
+
+### 4.9 Microsoft 365 (S17)
 
 `packages/server/src/parsers/m365/`: one record of Microsoft 365's unified audit log as the Office 365 Management Activity API returns it (Microsoft's "Office 365 Management Activity API schema"), or the connector's envelope around one (§2.6):
 
@@ -1161,6 +1211,8 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each s
 - Limits: 5 MB per ingest request once decoded (gzip included), 8,192 characters per message and per field, 512 per user name (an index entry holds at most 2,704 bytes), 1,000 lines per batch, rate limits per token on ingest and per client address on `/api/auth/*` and on ingest requests without a valid token, at most `INGEST_MAX_PENDING` ingest requests in progress (`503` past it), sign-in lockout, bounded SSE clients, 100,000 events waiting in the reorder buffer, 1,000 streams per token, 10,000 alerts held after a failed write.
 - A token may be scoped to source types and hosts (S11): checked on the request and on the host each parsed event names, so a compromised shipper writes only for its own hosts (§9).
 - Syslog (S16): anyone can forge the source address of a UDP datagram and read or change plain TCP on the path, so every message keeps how it arrived (`syslog.transport`; only `mtls` authenticates the sender) and the sender's address (`syslog.peer`). A sender names only the hosts its configuration lists, checked by the server where the host is read, and on a listener with a client CA a certificate must be its sender's own (S16-R08, §2.4, §4.5). The collector's limits: message size, messages per second per address, connections per listener and per address, a deadline for each frame and for the TLS handshake, idle time, and the size of its spool (§2.4).
+- XML (S15) is read only from Sysmon for Linux, by a reader of its one schema: no DOCTYPE, no entity but the five predefined ones, no comments, CDATA or processing instructions, three levels, 320 elements, 8 attributes of at most 1,024 characters, and at most 65,536 characters, in time linear in the input (§4.7). Nothing it reads is expanded, fetched, evaluated or used as a pattern. An event that rsyslog cut at its message size (8 KB by default), or that is longer than a line, is read up to the cut and marked `log.flags: truncated` (S15-R01): a command line padded past that size no longer hides its process, though what follows the cut is not seen; the journal keeps longer messages (§4.8).
+- Sysmon for Linux's events (S15) are trusted as process, network and file events, but any local user can log under the name `sysmon` (`logger -t sysmon`). In `/var/log/syslog` nothing tells those lines from Sysmon's, so `sysmon_linux` trusts whoever can log on the host. The journal can: an entry is read as Sysmon's only when journald's own fields say the `sysmon` process wrote it as root (§4.8); otherwise it is an ordinary message, whose program is what the sender claimed, as in a syslog file.
 - A line the database refuses cannot stop a shipper (S16-R09): an event PostgreSQL refuses for what it is becomes a rejected line and the rest of its batch is stored, at a cost that grows with the number of refused events (§2.3). Parsers still cut what is known to be refused (a user name too long for its index, half a surrogate pair), so this is the second line of defense, not the first.
 - Event time is attacker-controlled like the rest of a log line. Detection runs on `min(ts, receivedAt)` and events dated more than a day ahead are rejected, so a timestamp from the future cannot move the detector's clock (§6.2). The saved detector state is validated like any other input before it is restored (§6.3).
 - Authentication (S6): one admin (argon2id hash in `ADMIN_PASSWORD_HASH`), server-side sessions in PostgreSQL behind an httpOnly `__Host-centinela` cookie, CSRF double-submit (`__Host-centinela-csrf` cookie repeated in `X-CSRF-Token`) on every state-changing request, ingest tokens stored hashed, audit log of analyst actions. Over plain HTTP on localhost outside production the two cookies are `centinela-local` and `centinela-local-csrf`, without `Secure`, because WebKit refuses `Secure` cookies there (S8; `docs/SECURITY.md`).
@@ -1179,6 +1231,7 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each s
 | Captures | Vitest + real PostgreSQL | each sanitized capture in `scripts/captures/captures.json` through the ingest endpoint, with the accepted lines and alerts it must give; no address, SID, e-mail address or SSH key fingerprint outside the placeholders (S14) |
 | UI | Vitest + React Testing Library + MSW | filters, triage actions, i18n parity, hostile strings |
 | Collector | Vitest, real sockets, certificates made with `openssl` in the test | framing, TLS, allowed networks, the hosts and certificate names of senders, limits, the spool across an outage and a restart; end to end with the server (S16) |
+| Hostile input | Vitest | XML with entities, a DOCTYPE, deep nesting and a megabyte of attributes rejected within a time bound, and an event that ends early read up to the cut within it (S15, `test/parsers/sysmon-linux-xml.test.ts`, `sysmon-linux-cut.test.ts`) |
 | Connectors | Vitest + real PostgreSQL, an injected `fetch` and clock | pages built from Microsoft's documented format replayed through the connector: every record stored once across restarts, a failed transaction and failed pages; backoff, `Retry-After` and lost content without waiting; the token kept to the tenant's feed; no credential in any answer, audit row or log line (S17). `m365-network.test.ts` talks to HTTP servers on the test machine through Node's own `fetch`: redirects, answers without end and compressed ones (S17 review) |
 
 Tests never call external networks: the test app gives connectors a `fetch` that fails, and the connector tests that use real sockets map Microsoft's host names to servers they start on `127.0.0.1`. Database tests use a throwaway schema.
@@ -1229,14 +1282,11 @@ Tests never call external networks: the test app gives connectors a `fetch` that
 
 **Status: planned.** This section is the contract for the sessions of phase 1 that are not built yet ([PLAN.md](PLAN.md), [ROADMAP.md](ROADMAP.md)). The session that builds a part moves it into the sections above (§2.3, §3, §4, §6, §8, §9, §12, §15) and removes it from here, so this section empties as phase 1 closes; the numbers of removed parts are not reused. A session may change a detail when building shows it is wrong: it records the change in its decision file and updates this section in the same pull request.
 
-Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S14 (hosts and system alerts, which was §16.7) is now §2.5, §3.2, §4.4, §7.1, §8.3 and §9. S16 (syslog and the firewall, two rows of §16.6) is now §2.1, §2.4, §3.1, §4, §4.5, §4.6, §12, §13, §14 and §15. S17 (the Microsoft 365 connector, the `m365_audit` row of §16.6 and `CONNECTOR_SECRET_KEY`, which was §16.8) is now §2.1, §2.3, §2.6, §3.1, §4, §4.7, §6.1, §8.4, §9, §12, §13 and §15.
+Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S14 (hosts and system alerts, which was §16.7) is now §2.5, §3.2, §4.4, §7.1, §8.3 and §9. S16 (syslog and the firewall, two rows of §16.6) is now §2.1, §2.4, §3.1, §4, §4.5, §4.6, §12, §13, §14 and §15. S15 (Sysmon for Linux and journald, two rows of §16.6) is now §2.1, §2.2, §3.1, §4, §4.3, §4.5, §4.7, §4.8, §12 and §13. S17 (the Microsoft 365 connector, the `m365_audit` row of §16.6 and `CONNECTOR_SECRET_KEY`, which was §16.8) is now §2.1, §2.3, §2.6, §3.1, §4, §4.9, §6.1, §8.4, §9, §12, §13 and §15.
 
-### 16.6 Sources of phase 1 (S15)
+### 16.6 Sources of phase 1
 
-| Source type | Session | Input | Logsources (primary first) |
-| --- | --- | --- | --- |
-| `sysmon_linux` | S15 | line | `{product: linux, category: <as for Sysmon in §4.4>}`, `{product: linux, service: sysmon}` |
-| `journald` | S15 | object | Routed by `SYSLOG_IDENTIFIER` to the logsources of §4 for `sshd`, `sudo` and the rest of auth, and to `sysmon_linux` |
+Every source this table listed is built and described in §4; its last rows were `sysmon_linux` and `journald` (S15) and `m365_audit` (S17).
 
 Rules for every new parser: the event's own time and host when it carries them, the `IngestContext` otherwise; keys that are not valid field names are left out of `fields`; XML is read by a small parser for the one schema it expects, with no entities and no DOCTYPE; no library that evaluates what it reads.
 

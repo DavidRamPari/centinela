@@ -87,11 +87,16 @@ export function mockIngest(source: string, text: string): IngestSummary {
   const looksValid =
     source === 'linux_auth'
       ? (line: string) => /^\S+\s+\S+\s+\S+[^:]*:/.test(line)
-      : source === 'sysmon' || source === 'windows_event' || source === 'm365_audit'
+      : source === 'sysmon' ||
+          source === 'windows_event' ||
+          source === 'journald' ||
+          source === 'm365_audit'
         ? (line: string) => line.trimStart().startsWith('{')
         : source === 'syslog' || source === 'fortigate'
           ? (line: string) => /^\s*[<{]/.test(line)
-          : (line: string) => /^\S+ \S+ \S+ \[[^\]]+\] "/.test(line);
+          : source === 'sysmon_linux'
+            ? (line: string) => line.includes('<Event>')
+            : (line: string) => /^\S+ \S+ \S+ \[[^\]]+\] "/.test(line);
   let accepted = 0;
   let rejected = 0;
   const rejections: IngestSummary['rejections'] = [];
