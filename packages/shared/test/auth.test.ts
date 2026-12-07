@@ -91,6 +91,10 @@ const cases: Array<{ name: string; schema: z.ZodType; valid: unknown; invalid: u
       { label: 'ok', hosts: [''] },
       { label: 'ok', hosts: ['a'.repeat(257)] },
       { label: 'ok', hosts: Array.from({ length: 101 }, (_, i) => `h${i}`) },
+      // An address with a zone or in brackets is not a host name a line carries.
+      { label: 'ok', hosts: ['fe80::1%eth0'] },
+      { label: 'ok', hosts: ['[2001:db8::7]'] },
+      { label: 'ok', hosts: ['2001:db8::/64'] },
     ],
   },
   {
@@ -133,6 +137,15 @@ describe('auth schemas', () => {
       sources: [],
       hosts: [],
     });
+  });
+
+  it("takes a device's IPv6 name, or its start, as a collector sender's hosts do (S16-R16)", () => {
+    expect(
+      ingestTokenCreateBodySchema.parse({
+        label: 'collector',
+        hosts: ['fw-01', '2001:DB8::7', '2001:db8:0:1:*'],
+      }).hosts,
+    ).toEqual(['fw-01', '2001:db8::7', '2001:db8:0:1:*']);
   });
 
   it.each(cases)(
