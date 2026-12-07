@@ -34,6 +34,9 @@ export class SourceError extends Error {
   }
 }
 
+/** An HTTP date in RFC 9110's fixed format: `Mon, 07 Dec 2026 12:00:00 GMT`. */
+const HTTP_DATE = /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
 /** The longest `Retry-After` honoured; a source asking for more is asked again after this. */
 export const MAX_RETRY_AFTER_MS = 60 * 60_000;
 
@@ -47,7 +50,7 @@ export function retryAfterMs(header: string | null, now: Date): number | undefin
   let ms: number;
   if (/^\d{1,9}$/.test(text)) {
     ms = Number(text) * 1000;
-  } else if (/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(text)) {
+  } else if (HTTP_DATE.test(text)) {
     const at = Date.parse(text);
     if (Number.isNaN(at)) return undefined;
     ms = at - now.getTime();
@@ -55,6 +58,18 @@ export function retryAfterMs(header: string | null, now: Date): number | undefin
     return undefined;
   }
   return Math.min(Math.max(ms, 1000), MAX_RETRY_AFTER_MS);
+}
+
+/**
+ * The `Date` header of an answer (RFC 9110's fixed format only) as epoch milliseconds:
+ * the source's own clock when it answered. Undefined when absent or written any other way.
+ */
+export function serverDateMs(header: string | null): number | undefined {
+  if (header === null) return undefined;
+  const text = header.trim();
+  if (!HTTP_DATE.test(text)) return undefined;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? undefined : at;
 }
 
 /** A network failure's code (`ECONNRESET`, `ENOTFOUND`), checked; never its message. */

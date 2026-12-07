@@ -197,13 +197,22 @@ export async function deleteConnector(db: Queryable, id: string): Promise<boolea
   return rowCount === 1;
 }
 
-/** Enabled connectors whose next run is due, the longest waiting first. */
-export async function dueConnectors(db: Queryable, now: Date): Promise<StoredConnector[]> {
+/**
+ * Enabled connectors whose next run is due, the longest waiting first. A next run later
+ * than `tooFar` is due too: no wait is that long, so the clock it was set by was ahead of
+ * this one (it was set back since), and waiting for it would be waiting for nothing.
+ */
+export async function dueConnectors(
+  db: Queryable,
+  now: Date,
+  tooFar: Date,
+): Promise<StoredConnector[]> {
   const { rows } = await db.query<ConnectorRow>(
     `SELECT ${COLUMNS} FROM connectors
-      WHERE tenant_id = $1 AND enabled AND (next_run_at IS NULL OR next_run_at <= $2)
+      WHERE tenant_id = $1 AND enabled
+        AND (next_run_at IS NULL OR next_run_at <= $2 OR next_run_at > $3)
       ORDER BY next_run_at NULLS FIRST, name`,
-    [DEFAULT_TENANT_ID, now],
+    [DEFAULT_TENANT_ID, now, tooFar],
   );
   return rows.map(fromRow);
 }

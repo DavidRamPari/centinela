@@ -799,6 +799,129 @@ describe('Microsoft 365 connector', () => {
     expect(Date.parse(`${first ?? ''}Z`)).toBeGreaterThan(clock.getTime() - 7 * 86_400_000);
   });
 
+  describe('clocks (S17-R02)', () => {
+    const MINUTE = 60_000;
+    const AAD = 'Audit.AzureActiveDirectory';
+    let made: string[];
+
+    /** One blob of one record, made available at Microsoft's time `real`. */
+    function makeBlob(real: number) {
+      const record = signin({
+        at: new Date(real - 90 * MINUTE),
+        user: 'ana@example.org',
+        ip: '203.0.113.9',
+        failed: false,
+      });
+      made.push(record['Id'] as string);
+      fake.blobs.push({
+        contentType: AAD,
+        id: blobId(1000 + made.length),
+        created: new Date(real - 30_000),
+        records: [record],
+      });
+    }
+
+    beforeEach(() => {
+      fake.blobs = [];
+      made = [];
+    });
+
+    it("reads everything while this machine's clock runs two hours ahead of Microsoft's", async () => {
+      const { connectors } = process();
+      await addConnector(connectors, [AAD]);
+      let real = NOW.getTime();
+      fake.clock = () => new Date(real);
+      // Six hours, a blob every ten minutes of Microsoft's time, a run every five.
+      for (; real <= NOW.getTime() + 360 * MINUTE; real += 5 * MINUTE) {
+        if ((real - NOW.getTime()) % (10 * MINUTE) === 0) makeBlob(real);
+        clock = new Date(real + 120 * MINUTE);
+        await connectors.runDue();
+      }
+      expect(await state()).toMatchObject({ failures: 0, lastError: null });
+      const counts = await storedCounts();
+      expect(made.filter((id) => counts.get(id) !== 1)).toEqual([]);
+      expect(counts.size).toBe(37);
+      // The position is a time on Microsoft's clock, not on this machine's.
+      expect(readPosition((await state()).position).types[AAD]?.listedTo).toBe(
+        new Date(real - 5 * MINUTE).toISOString(),
+      );
+    });
+
+    it('leaves no gap when the clock jumps two days ahead for one run and is set right', async () => {
+      const { connectors } = process();
+      await addConnector(connectors, [AAD]);
+      let real = NOW.getTime();
+      fake.clock = () => new Date(real);
+      const tick = async (ahead: number) => {
+        makeBlob(real);
+        clock = new Date(real + ahead);
+        await connectors.runDue();
+      };
+      await tick(0);
+      real += 5 * MINUTE;
+      await tick(2 * 86_400_000);
+      // Set right: the next run was written two days ahead, and is due now all the same.
+      for (real += 5 * MINUTE; real <= NOW.getTime() + 180 * MINUTE; real += 5 * MINUTE) {
+        await tick(0);
+      }
+      expect(await state()).toMatchObject({ failures: 0, lastError: null });
+      const counts = await storedCounts();
+      expect(made.filter((id) => counts.get(id) !== 1)).toEqual([]);
+      expect(counts.size).toBe(made.length);
+    });
+
+    it('runs at once after the clock is set back, instead of waiting for a next run it wrote ahead', async () => {
+      const { connectors } = process();
+      await addConnector(connectors, [AAD]);
+      await connectors.runDue();
+      expect((await state()).nextRunAt).toEqual(new Date(NOW.getTime() + 5 * MINUTE));
+      // An hour back is within what a wait can be: the connector waits.
+      clock = new Date(NOW.getTime() - 60 * MINUTE);
+      const asked = fake.requests.length;
+      await connectors.runDue();
+      expect(fake.requests.length).toBe(asked);
+      // A day back is not: no wait is that long.
+      clock = new Date(NOW.getTime() - 86_400_000);
+      await connectors.runDue();
+      expect(fake.requests.length).toBeGreaterThan(asked);
+      expect(await state()).toMatchObject({
+        failures: 0,
+        lastError: null,
+        nextRunAt: new Date(clock.getTime() + 5 * MINUTE),
+      });
+    });
+
+    it('lets a wrong Date hold reading back, never move the position ahead', async () => {
+      const { connectors } = process();
+      await addConnector(connectors, [AAD]);
+      let real = NOW.getTime();
+      // Answers dated a year ahead: listings still end at this machine's time.
+      fake.clock = () => new Date(real + 365 * 86_400_000);
+      makeBlob(real);
+      await connectors.runDue();
+      expect(readPosition((await state()).position).types[AAD]?.listedTo).toBe(NOW.toISOString());
+      // Answers dated a year back: nothing is listed, and the position stays.
+      real += 5 * MINUTE;
+      clock = new Date(real);
+      fake.clock = () => new Date(real - 365 * 86_400_000);
+      makeBlob(real);
+      const listings = fake.seen('subscriptions/content').length;
+      await connectors.runDue();
+      expect(fake.seen('subscriptions/content').length).toBe(listings);
+      expect(readPosition((await state()).position)).toMatchObject({
+        lost: 0,
+        types: { [AAD]: { listedTo: NOW.toISOString() } },
+      });
+      // Dated right again: everything is read, once.
+      real += 5 * MINUTE;
+      clock = new Date(real);
+      fake.clock = () => new Date(real);
+      await connectors.runDue();
+      const counts = await storedCounts();
+      expect(made.map((id) => counts.get(id))).toEqual([1, 1]);
+    });
+  });
+
   it('keeps the token for the next run, and asks again for new credentials', async () => {
     const { connectors } = process();
     await addConnector(connectors);

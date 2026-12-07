@@ -274,9 +274,19 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
       typePosition = await storeBlob(type, typePosition, typePosition.current);
     }
 
-    const now = ctx.now().getTime();
+    // Content is listed by the time on Microsoft's clock, and `listedTo` says that what
+    // was made available before it has been listed. A listing that ended at this
+    // machine's "now" while its clock ran ahead claimed content that did not exist yet:
+    // more than the overlap ahead, every run read nothing and said all was well, and a
+    // clock that jumped ahead once left a gap that was never read (S17-R02). So a listing
+    // ends at Microsoft's own time, as its last answer gave it, and never after this
+    // machine's: a wrong `Date` can then only hold reading back. Microsoft's clock also
+    // says what it still keeps. Without a `Date`, this machine's clock is all there is.
+    const local = ctx.now().getTime();
+    const theirs = ctx.client.serverNow()?.getTime() ?? local;
+    const now = Math.min(local, theirs);
     const end = floorSecond(now);
-    const oldest = now - RETENTION_MS;
+    const oldest = theirs - RETENTION_MS;
     let from: number;
     if (typePosition.listedTo === null) {
       from = now - INITIAL_LOOKBACK_MS;

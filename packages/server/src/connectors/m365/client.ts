@@ -22,7 +22,15 @@
 import type { M365ContentType, M365Credentials, M365Settings } from '@centinela/shared';
 import { z } from 'zod';
 import { toWellFormed } from '../../parsers/common.js';
-import { SourceError, readJson, readText, retryAfterMs, send, type Fetch } from '../http.js';
+import {
+  SourceError,
+  readJson,
+  readText,
+  retryAfterMs,
+  send,
+  serverDateMs,
+  type Fetch,
+} from '../http.js';
 
 export const LOGIN_HOST = 'login.microsoftonline.com';
 export const MANAGE_HOST = 'manage.office.com';
@@ -226,6 +234,11 @@ export interface M365Client {
   fetchContent(uri: string): Promise<{ records: Array<Record<string, unknown>>; skipped: number }>;
   /** The token held now, to keep for the next run of the same credentials. */
   cachedToken(): { value: string; expiresAt: number } | undefined;
+  /**
+   * The feed's own clock now, from the `Date` header of its last answer; undefined until
+   * an answer carried one. Content is listed by the time on that clock (S17-R02).
+   */
+  serverNow(): Date | undefined;
 }
 
 export function createM365Client(options: M365ClientOptions): M365Client {
@@ -233,6 +246,8 @@ export function createM365Client(options: M365ClientOptions): M365Client {
   const tenant = settings.tenantId;
   const root = `https://${MANAGE_HOST}/api/v1.0/${tenant}/activity/feed`;
   let cached = options.token;
+  /** The feed's clock minus this machine's, when the feed last told the time. */
+  let clockOffsetMs: number | undefined;
 
   async function token(): Promise<{ value: string; expiresAt: number }> {
     const now = options.now().getTime();
@@ -297,6 +312,8 @@ export function createM365Client(options: M365ClientOptions): M365Client {
       timeoutMs: REQUEST_TIMEOUT_MS,
       signal: options.signal,
     });
+    const date = serverDateMs(response.headers.get('date'));
+    if (date !== undefined) clockOffsetMs = date - options.now().getTime();
     if (response.status === 200) return response;
     const json = await readJson(response, MAX_LISTING_BYTES, what).catch(() => null);
     const parsed = feedErrorSchema.safeParse(json);
@@ -339,6 +356,8 @@ export function createM365Client(options: M365ClientOptions): M365Client {
   return {
     token,
     cachedToken: () => cached,
+    serverNow: () =>
+      clockOffsetMs === undefined ? undefined : new Date(options.now().getTime() + clockOffsetMs),
 
     async enabledSubscriptions() {
       const response = await feed('subscription list', 'GET', rootUrl('subscriptions/list', {}));

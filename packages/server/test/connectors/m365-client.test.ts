@@ -4,7 +4,7 @@
  * error carries the secret, the token or Microsoft's free text.
  */
 import { describe, expect, it } from 'vitest';
-import { SourceError, retryAfterMs, type Fetch } from '../../src/connectors/http.js';
+import { SourceError, retryAfterMs, serverDateMs, type Fetch } from '../../src/connectors/http.js';
 import {
   ContentLostError,
   ContentUnreadableError,
@@ -460,6 +460,38 @@ describe('Microsoft 365 client', () => {
     const started = performance.now();
     expect(holdsMoreValuesThan(' '.repeat(32 * 1024 * 1024), 1_000_000)).toBe(false);
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("tells Microsoft's time from the Date of its last answer, in HTTP's fixed format only", async () => {
+    let clock = NOW;
+    let date: string | undefined = 'Mon, 07 Dec 2026 10:00:00 GMT';
+    const { m365 } = client(
+      (url) =>
+        url.hostname === 'login.microsoftonline.com'
+          ? token()
+          : json(200, [], date === undefined ? {} : { Date: date }),
+      () => clock,
+    );
+    expect(m365.serverNow()).toBeUndefined();
+    await m365.enabledSubscriptions();
+    // This machine's clock is two hours ahead; a minute later it still is.
+    expect(m365.serverNow()).toEqual(new Date('2026-12-07T10:00:00Z'));
+    clock = new Date(NOW.getTime() + 60_000);
+    expect(m365.serverNow()).toEqual(new Date('2026-12-07T10:01:00Z'));
+    // A date written any other way, or none, changes nothing.
+    for (const other of [
+      '2026-12-07T09:00:00Z',
+      'Monday, 07-Dec-26 09:00:00 GMT',
+      '0',
+      '',
+      undefined,
+    ]) {
+      date = other;
+      await m365.enabledSubscriptions();
+      expect(m365.serverNow(), String(other)).toEqual(new Date('2026-12-07T10:01:00Z'));
+    }
+    expect(serverDateMs('Mon, 07 Dec 2026 10:00:00 GMT')).toBe(Date.parse('2026-12-07T10:00:00Z'));
+    expect(serverDateMs(null)).toBeUndefined();
   });
 
   it('writes listing times as the reference does', () => {

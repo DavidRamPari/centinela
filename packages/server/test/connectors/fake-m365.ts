@@ -58,6 +58,11 @@ export class FakeM365 {
   pageSize = 2;
   /** The secret the application really has. */
   secret = CLIENT_SECRET;
+  /**
+   * Microsoft's own clock. Set, every answer carries it in a `Date` header, as HTTP
+   * answers do; unset, answers carry none and the connector has its own clock only.
+   */
+  clock: (() => Date) | undefined;
   private readonly plans: Array<{ match: (req: SeenRequest) => boolean; plan: Planned }> = [];
   private tokens = 0;
 
@@ -93,11 +98,18 @@ export class FakeM365 {
       if (init.signal.aborted) throw new DOMException('aborted', 'AbortError');
       if (planned.network) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
       if (planned.status !== undefined) {
-        return json(planned.status, planned.body ?? {}, planned.headers);
+        return this.dated(json(planned.status, planned.body ?? {}, planned.headers));
       }
     }
-    return this.answer(request);
+    return this.dated(this.answer(request));
   };
+
+  private dated(response: Response): Response {
+    if (this.clock !== undefined && !response.headers.has('Date')) {
+      response.headers.set('Date', this.clock().toUTCString());
+    }
+    return response;
+  }
 
   private answer(request: SeenRequest): Response {
     const { url } = request;

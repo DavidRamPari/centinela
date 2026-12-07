@@ -60,6 +60,15 @@ export const BACKOFF_BASE_MS = 60_000;
 /** The longest wait after failed runs. */
 export const BACKOFF_MAX_MS = 60 * 60_000;
 
+/**
+ * No run is ever set further ahead than this: the longest poll interval, backoff and
+ * `Retry-After` are an hour. A next run beyond it was written by a clock that has been
+ * set back since, and is due now (S17-R02).
+ */
+export const LONGEST_WAIT_MS = 2 * 60 * 60_000;
+/** A difference between this machine's clock and the source's worth a line in the log. */
+export const CLOCK_SKEW_WARN_MS = 5 * 60_000;
+
 /** The wait after `failures` failed runs in a row (1 for the first): 1, 2, 4 ... 60 minutes. */
 export function backoffMs(failures: number): number {
   const doublings = Math.min(Math.max(failures, 1) - 1, 20);
@@ -278,12 +287,12 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     if (!stored) await savePosition(pool, connector.id, position);
   }
 
-  /** Enabled, and its next run not in the future. */
+  /** Enabled, and its next run not in the future, or further in it than any wait goes. */
   function isDue(connector: StoredConnector, at: Date): boolean {
-    return (
-      connector.enabled &&
-      (connector.nextRunAt === null || connector.nextRunAt.getTime() <= at.getTime())
-    );
+    if (!connector.enabled) return false;
+    if (connector.nextRunAt === null) return true;
+    const next = connector.nextRunAt.getTime();
+    return next <= at.getTime() || next > at.getTime() + LONGEST_WAIT_MS;
   }
 
   /**
@@ -336,6 +345,21 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
             ),
         });
         const finished = now();
+        const theirs = client.serverNow();
+        if (
+          theirs !== undefined &&
+          Math.abs(finished.getTime() - theirs.getTime()) >= CLOCK_SKEW_WARN_MS
+        ) {
+          // Reading goes by the source's clock and loses nothing (`run.ts`); the rest of
+          // Centinela goes by this machine's, so say that it is off.
+          log.warn(
+            {
+              connector: connector.name,
+              aheadSeconds: Math.round((finished.getTime() - theirs.getTime()) / 1000),
+            },
+            "this machine's clock differs from the source's",
+          );
+        }
         await recordSuccess(pool, connector.id, {
           at: finished,
           nextRunAt: new Date(finished.getTime() + connector.settings.pollSeconds * 1000),
@@ -389,7 +413,8 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
 
   async function runDue(): Promise<void> {
     if (key === null || stopping) return;
-    const due = await dueConnectors(pool, now());
+    const at = now();
+    const due = await dueConnectors(pool, at, new Date(at.getTime() + LONGEST_WAIT_MS));
     await Promise.allSettled(due.map((connector) => launch(connector, true)));
   }
 
