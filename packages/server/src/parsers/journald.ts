@@ -11,8 +11,8 @@
  *
  * - `sysmon`, with XML in MESSAGE: a Sysmon for Linux event, read and mapped exactly as the
  *   `sysmon_linux` parser does (`sysmon-linux/`). Only when journald's trusted `_COMM` is
- *   `sysmon` or absent: any local user can log with that identifier (`logger -t sysmon`),
- *   and such an entry stays an ordinary message.
+ *   `sysmon` or absent and `_UID` is 0 or absent: any local user can log with that
+ *   identifier (`logger -t sysmon`), and such an entry stays an ordinary message.
  * - anything else: classified like a line of auth.log (§4.1) with the syslog logsources of
  *   a `linux` sender (§4.5): `{product: linux, service: <program>}`, then `auth` for the
  *   `auth` and `authpriv` facilities and `syslog` for the others. An sshd or sudo entry
@@ -181,11 +181,19 @@ export function journaldLogsources(
   );
 }
 
-/** Sysmon's process, by the name its entries carry: identifier and trusted `_COMM`. */
+/**
+ * Sysmon's process, by what journald knows of the sender: the identifier, and the trusted
+ * `_COMM` and `_UID` when the entry carries them. Any local user can log with the identifier
+ * (`logger -t sysmon`); journald reads `_COMM` from `/proc`, which a sender that exited at
+ * once no longer has, but `_UID` comes from the kernel with the message, and Sysmon runs as
+ * root.
+ */
 function isSysmonEntry(program: string | undefined, entry: JournalEntry, message: string): boolean {
   if (program === undefined || asciiLower(program) !== SYSMON_LINUX_PROGRAM) return false;
   const comm = textOf(entry._COMM);
   if (comm !== undefined && asciiLower(comm) !== SYSMON_LINUX_PROGRAM) return false;
+  const uid = textOf(entry._UID);
+  if (uid !== undefined && uid !== '0') return false;
   return message.trimStart().startsWith('<');
 }
 

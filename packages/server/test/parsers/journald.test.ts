@@ -232,8 +232,24 @@ describe('journald: Sysmon for Linux', () => {
       { product: 'linux', service: 'syslog' },
     ]);
     expect(logsourcesFor('journald', 'other', forged.fields)).toEqual(forged.logsources);
-    // Without _COMM (a record that does not carry it), the identifier decides.
+    // journald reads _COMM from /proc, which a sender that exited at once (logger) no longer
+    // has; _UID comes from the kernel with the message, and Sysmon runs as root.
+    const raced = parse(
+      sysmonJournalEntry(xml, {
+        _COMM: undefined,
+        _EXE: undefined,
+        _CMDLINE: undefined,
+        _UID: '1001',
+      }),
+    );
+    expect(raced).toMatchObject({ action: 'other', category: 'other', message: xml });
+    expect(raced.fields).not.toHaveProperty(['Image']);
+    // Without _COMM, an entry of root's with the identifier is Sysmon's; a record that carries
+    // neither _COMM nor _UID is taken by its identifier.
     expect(parse(sysmonJournalEntry(xml, { _COMM: undefined })).action).toBe('process_start');
+    expect(parse(sysmonJournalEntry(xml, { _COMM: undefined, _UID: undefined })).action).toBe(
+      'process_start',
+    );
   });
 
   it('keeps a message of the sysmon service that is not an event as an ordinary message', () => {
