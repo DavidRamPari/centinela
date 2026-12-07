@@ -12,8 +12,9 @@
  * 1. `learn` finds names where formats put them: JSON keys such as `TargetUserName`,
  *    `Computer` or `TargetDomainName`, `DOMAIN\user` and `user@domain` values, the host
  *    of a syslog header, `for <user> from` and the like in authentication lines, the key
- *    ID of an SSH certificate, the remote user of an access log, and profile paths
- *    (`C:\Users\<name>`, `/home/<name>`).
+ *    ID of an SSH certificate, the remote user of an access log, profile paths
+ *    (`C:\Users\<name>`, `/home/<name>`), and in Sysmon's XML the `Data` elements by their
+ *    name, as JSON keys, and `Computer`.
  * 2. `sanitize` first replaces what has a shape: key fingerprints, SIDs, e-mail, MAC and
  *    IP addresses. Then it replaces every occurrence of what was learned (a user name
  *    inside a command line or a rendered message) in the text between them. The order
@@ -238,6 +239,24 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
  * backslash of a run can start a match, so a long run is read once, not once per backslash.
  */
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
+
+/**
+ * Sysmon's XML, which Sysmon for Linux writes to syslog and the journal (S15): the text of a
+ * `Data` element, learned by the name it carries as a JSON value is by its key, and the
+ * host in `Computer`. Values have no `<` and the counts are bounded, so the search is linear.
+ */
+const XML_DATA = /<Data Name="([A-Za-z][A-Za-z0-9_]{0,63})">([^<]{1,512})<\/Data>/g;
+const XML_COMPUTER = /<Computer>([^<]{1,255})<\/Computer>/g;
+
+/** The five entities pugixml writes, decoded for learning. */
+function unescapeXml(text: string): string {
+  return text
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+}
 
 /**
  * An SSH key fingerprint as OpenSSH writes it: `SHA256:` and 43 base64 characters. It
@@ -532,19 +551,22 @@ export class Sanitizer {
     }
     if (!isRecord(value)) return;
     for (const [key, item] of Object.entries(value)) {
-      if (typeof item === 'string') {
-        const k = keyOf(key);
-        if (USER_KEYS.has(k) || k.endsWith('username') || k.endsWith('accountname')) {
-          this.learnAccount(item);
-        } else if (HOST_KEYS.has(k)) {
-          this.learnHost(item);
-        } else if (DOMAIN_KEYS.has(k)) {
-          this.learnDomain(item);
-        } else if (DN_KEYS.has(k)) {
-          this.learnDistinguishedName(item);
-        }
-      }
+      if (typeof item === 'string') this.learnByName(key, item);
       this.learnJson(item, depth + 1);
+    }
+  }
+
+  /** A value by the name that holds it: a JSON key or the `Name` of Sysmon's `Data`. */
+  private learnByName(name: string, value: string): void {
+    const k = keyOf(name);
+    if (USER_KEYS.has(k) || k.endsWith('username') || k.endsWith('accountname')) {
+      this.learnAccount(value);
+    } else if (HOST_KEYS.has(k)) {
+      this.learnHost(value);
+    } else if (DOMAIN_KEYS.has(k)) {
+      this.learnDomain(value);
+    } else if (DN_KEYS.has(k)) {
+      this.learnDistinguishedName(value);
     }
   }
 
@@ -569,6 +591,14 @@ export class Sanitizer {
     }
     for (const match of line.matchAll(CERT_KEY_ID)) {
       if (match[1] !== undefined) this.learnAccount(match[1]);
+    }
+    for (const match of line.matchAll(XML_DATA)) {
+      if (match[1] !== undefined && match[2] !== undefined && match[2] !== '-') {
+        this.learnByName(match[1], unescapeXml(match[2]));
+      }
+    }
+    for (const match of line.matchAll(XML_COMPUTER)) {
+      if (match[1] !== undefined) this.learnHost(unescapeXml(match[1]));
     }
   }
 

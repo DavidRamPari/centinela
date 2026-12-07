@@ -10,8 +10,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseSanitizeArgs, runSanitize } from '../../src/captures/cli.js';
 import { Sanitizer, replaceWord, sanitizeLines } from '../../src/captures/sanitize.js';
 import { windowsEventParser } from '../../src/parsers/windows/index.js';
+import { journaldParser } from '../../src/parsers/journald.js';
 import { linuxAuthParser } from '../../src/parsers/linux-auth.js';
+import { sysmonLinuxParser } from '../../src/parsers/sysmon-linux/index.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
+import {
+  processCreate,
+  syslogLine,
+  sysmonJournalEntry,
+  sysmonXml,
+} from '../parsers/sysmon-linux-samples.js';
 
 /** Fluent Bit's `winevtlog` record, as `pack.c` writes it. */
 function winevtlog(eventId: number, data: Record<string, unknown>, message: string) {
@@ -418,6 +426,66 @@ describe('capture sanitizer', () => {
     expect(replaceWord('a.b axb', 'a.b', 'X')).toBe('X axb');
     expect(replaceWord('(x+)+ y', '(x+)+', 'X')).toBe('X y');
     expect(replaceWord('ñana ana', 'ana', 'X')).toBe('ñana X');
+  });
+});
+
+describe('capture sanitizer: Sysmon for Linux (S15)', () => {
+  const xml = sysmonXml(
+    1,
+    processCreate({
+      User: 'mtorres',
+      ParentUser: 'jperez',
+      CurrentDirectory: '/home/mtorres/proyecto',
+      CommandLine: 'bash ./deploy.sh',
+    }),
+    { computer: 'srv-andes-02' },
+  );
+  const lines = [
+    syslogLine(xml, undefined, 'srv-andes-02'),
+    sysmonJournalEntry(xml, { _HOSTNAME: 'srv-andes-02' }),
+  ];
+
+  it("learns the names in Sysmon's Data elements and Computer, and none survives", () => {
+    const { lines: out } = sanitize(lines);
+    for (const line of out) {
+      for (const raw of ['mtorres', 'jperez', 'srv-andes-02']) {
+        expect(line.toLowerCase(), raw).not.toContain(raw);
+      }
+    }
+    expect(out[0]).toContain('<Data Name="User">user');
+    expect(out[0]).toContain('<Computer>host');
+  });
+
+  it('keeps the sanitized lines readable by the sysmon_linux and journald parsers', () => {
+    const { lines: out } = sanitize(lines);
+    const ctx: IngestContext = {
+      source: 'sysmon_linux',
+      host: 'h',
+      receivedAt: new Date('2026-10-21T19:10:00Z'),
+      timezone: 'UTC',
+    };
+    const fromSyslog = sysmonLinuxParser.parse(out[0] ?? '', ctx);
+    const fromJournal = journaldParser.parse(out[1] ?? '', { ...ctx, source: 'journald' });
+    for (const result of [fromSyslog, fromJournal]) {
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.event.action).toBe('process_start');
+      expect(result.event.user).toMatch(/^user\d+$/);
+      expect(result.event.host).toMatch(/^host\d+$/);
+    }
+  });
+
+  it('stays linear on hostile XML', () => {
+    const hostile = [
+      '<Data Name="User">'.repeat(6_000),
+      `<Data Name="User">${'a'.repeat(60_000)}`,
+      `${'<Computer>'.repeat(6_000)}x`,
+      `<Data Name="${'U'.repeat(60_000)}">x</Data>`,
+    ];
+    const sanitizer = new Sanitizer();
+    const started = performance.now();
+    for (const line of hostile) sanitizer.learn(line);
+    for (const line of hostile) sanitizer.sanitize(line);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
 
