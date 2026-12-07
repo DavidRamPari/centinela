@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import {
   ConfigError,
   DEV_ADMIN_PASSWORD_HASH,
@@ -279,6 +281,18 @@ describe('loadConfig', () => {
       expect(loadConfig({ CONNECTOR_SECRET_KEY: ` ${keyText}\n` }).connectors.secretKey).toEqual(
         key,
       );
+    });
+
+    it('reaches the server Docker Compose starts, where an unset key is an empty one (S17-R12)', () => {
+      // Compose hands a container only the variables its service names: without this one
+      // there, setting it in `.env` changed nothing and connectors stayed off.
+      const compose = parseYaml(readFileSync(join(repoRoot, 'docker-compose.yml'), 'utf8')) as {
+        services: { server: { environment: Record<string, string> } };
+      };
+      const handed = compose.services.server.environment;
+      expect(handed['CONNECTOR_SECRET_KEY']).toBe('${CONNECTOR_SECRET_KEY:-}');
+      // Unset on the host, the container gets the empty string: off, not a refused value.
+      expect(loadConfig({ CONNECTOR_SECRET_KEY: '' }).connectors.secretKey).toBeNull();
     });
 
     it('refuses anything else, naming the variable and never the value', () => {
