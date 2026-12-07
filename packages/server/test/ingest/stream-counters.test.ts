@@ -40,8 +40,10 @@ describe("a request whose stream's counters cannot be written (S16-R15)", () => 
         END IF;
         RETURN NEW;
       END $$`);
-    await db.pool.query(`CREATE TRIGGER fail_counters_like_a_full_disk BEFORE UPDATE ON ingest_streams
-      FOR EACH ROW EXECUTE FUNCTION fail_counters_like_a_full_disk()`);
+    await db.pool.query(
+      `CREATE TRIGGER fail_counters_like_a_full_disk BEFORE UPDATE ON ingest_streams
+        FOR EACH ROW EXECUTE FUNCTION fail_counters_like_a_full_disk()`,
+    );
     ({ app } = createTestApp({
       pool: db.pool,
       pipeline: {

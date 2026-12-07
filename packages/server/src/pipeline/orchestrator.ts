@@ -297,10 +297,7 @@ export interface OrchestratorOptions {
  *   call that failed.
  */
 export type BackgroundWork =
-  | 'idle-release'
-  | 'alert-publish'
-  | 'event-refusal-report'
-  | 'stream-counters';
+  'idle-release' | 'alert-publish' | 'event-refusal-report' | 'stream-counters';
 
 /** What the server's log says for each `BackgroundWork` that failed. */
 export const BACKGROUND_WORK_FAILED: Readonly<Record<BackgroundWork, string>> = {
@@ -658,8 +655,7 @@ export function createOrchestrator(
           accepted: summary.accepted,
           rejected: summary.rejected,
           late: summary.late,
-          lastEventTs:
-            state.newestEventTime === undefined ? null : new Date(state.newestEventTime),
+          lastEventTs: state.newestEventTime === undefined ? null : new Date(state.newestEventTime),
           at: ctx.receivedAt,
         });
       } catch (err) {
