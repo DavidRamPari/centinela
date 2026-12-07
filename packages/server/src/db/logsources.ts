@@ -6,8 +6,10 @@
 import type { FieldValue, LogSource, SourceType } from '@centinela/shared';
 import {
   fortigateLogsources,
+  journaldLogsources,
   linuxAuthLogsources,
   syslogLogsources,
+  sysmonLinuxLogsources,
   windowsLogsources,
 } from '../parsers/index.js';
 
@@ -39,5 +41,9 @@ export function logsourcesFor(
       );
     case 'fortigate':
       return fortigateLogsources(text(fields.type));
+    case 'sysmon_linux':
+      return sysmonLinuxLogsources(fields);
+    case 'journald':
+      return journaldLogsources(action, fields);
   }
 }

@@ -39,7 +39,7 @@ export const SILENT_HOST_MINUTES = 52 * 60;
 /** The vendored rule files, as text, for `GET /api/rules/:id` (mock chunk only). */
 const SIGMA_SOURCES = import.meta.glob<string>(
   [
-    '../../../../../rules/sigma/linux/**/*.yml',
+    '../../../../../rules/sigma/linux/builtin/**/*.yml',
     '../../../../../rules/sigma/web/**/*.yml',
     '../../../../../rules/sigma/windows/process_creation/proc_creation_win_{certutil_download,conhost_legacy_option,hktl_mimikatz_command_line,mshta_susp_execution,net_user_add,office_spawn_exe_from_users_directory,powershell_base64_encoded_cmd,regsvr32_susp_parent,rundll32_susp_activity}.yml',
   ],
@@ -242,6 +242,24 @@ interface FortigateVpnInput {
   user: string;
   ip: string;
   peer: string;
+}
+
+interface SysmonLinuxProcessInput {
+  ts: number;
+  host: string;
+  user: string;
+  pid: number;
+  image: string;
+  commandLine: string;
+  parentImage: string;
+}
+
+interface JournaldSshInput {
+  ts: number;
+  host: string;
+  user: string;
+  ip: string;
+  pid: number;
 }
 
 class EventFactory {
@@ -548,6 +566,111 @@ class EventFactory {
           'syslog.product': 'linux',
           'syslog.transport': 'tls',
           'syslog.peer': input.peer,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  /** A process started on a Linux server, from Sysmon for Linux's syslog line (S15). */
+  sysmonLinuxProcess(input: SysmonLinuxProcessInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const utc = `${ts.slice(0, 10)} ${ts.slice(11, 23)}`;
+    const data: Record<string, string> = {
+      RuleName: '-',
+      UtcTime: utc,
+      ProcessId: String(input.pid),
+      Image: input.image,
+      CommandLine: input.commandLine,
+      CurrentDirectory: '/opt/inventario',
+      User: input.user,
+      ParentImage: input.parentImage,
+    };
+    const xml =
+      '<Event><System><Provider Name="Linux-Sysmon"/><EventID>1</EventID>' +
+      `<Channel>Linux-Sysmon/Operational</Channel><Computer>${input.host}</Computer></System>` +
+      `<EventData>${Object.entries(data)
+        .map(([name, value]) => `<Data Name="${name}">${value}</Data>`)
+        .join('')}</EventData></Event>`;
+    const name = input.image.slice(input.image.lastIndexOf('/') + 1);
+    return this.push(
+      {
+        ts,
+        source: 'sysmon_linux',
+        host: input.host,
+        logsources: [
+          { product: 'linux', category: 'process_creation' },
+          { product: 'linux', service: 'sysmon' },
+        ],
+        category: 'process',
+        action: 'process_start',
+        outcome: 'success',
+        user: input.user,
+        message: truncate(`${ts.slice(0, 19)}-05:00 ${input.host} sysmon: ${xml}`),
+        fields: compact({
+          'event.action': 'process_start',
+          'event.outcome': 'success',
+          'event.category': 'process',
+          'event.code': '1',
+          'event.provider': 'Linux-Sysmon',
+          'host.name': input.host,
+          'user.name': input.user,
+          'process.executable': input.image,
+          'process.name': name,
+          'process.pid': input.pid,
+          'process.command_line': input.commandLine,
+          'process.parent.executable': input.parentImage,
+          EventID: 1,
+          Provider_Name: 'Linux-Sysmon',
+          Channel: 'Linux-Sysmon/Operational',
+          Computer: input.host,
+          ...data,
+        }),
+      },
+      input.ts,
+    );
+  }
+
+  /** An SSH sign-in on a Linux server, read from its systemd journal (S15). */
+  journaldSsh(input: JournaldSshInput): NormalizedEvent {
+    const ts = new Date(input.ts).toISOString();
+    const message = `Accepted publickey for ${input.user} from ${input.ip} port 51022 ssh2`;
+    return this.push(
+      {
+        ts,
+        source: 'journald',
+        host: input.host,
+        logsources: [
+          { product: 'linux', service: 'sshd' },
+          { product: 'linux', service: 'auth' },
+        ],
+        category: 'authentication',
+        action: 'ssh_login',
+        outcome: 'success',
+        user: input.user,
+        srcIp: input.ip,
+        srcPort: 51022,
+        message,
+        fields: compact({
+          'event.action': 'ssh_login',
+          'event.outcome': 'success',
+          'event.category': 'authentication',
+          'host.name': input.host,
+          'user.name': input.user,
+          'source.ip': input.ip,
+          'source.port': 51022,
+          'process.name': 'sshd',
+          'process.pid': input.pid,
+          'log.syslog.facility.code': 4,
+          'log.syslog.facility.name': 'auth',
+          'log.syslog.severity.code': 6,
+          'log.syslog.severity.name': 'informational',
+          'journald.process.name': 'sshd',
+          'journald.process.executable': '/usr/sbin/sshd',
+          'systemd.unit': 'ssh.service',
+          'systemd.transport': 'syslog',
+          'ssh.method': 'publickey',
+          'ssh.invalid_user': false,
         }),
       },
       input.ts,
@@ -1348,6 +1471,20 @@ export function createMockDb({ seed = 42, now = Date.now() }: MockDbOptions = {}
       peer: '10.20.0.1',
     });
   }
+
+  // Sysmon for Linux and the systemd journal (S15): an administrator signs in to the
+  // inventory server and the service account starts a process. Built after the syslog
+  // events, so every earlier event keeps its id.
+  f.journaldSsh({ ts: ago(120), host: 'app-01', user: 'mquispe', ip: '10.20.0.10', pid: 4120 });
+  f.sysmonLinuxProcess({
+    ts: ago(119),
+    host: 'app-01',
+    user: 'inventario',
+    pid: 4188,
+    image: '/usr/bin/gzip',
+    commandLine: 'gzip -9 /var/lib/inventario/export/stock.csv',
+    parentImage: '/usr/bin/bash',
+  });
 
   // A host that stopped sending (S14): a system alert from a monitor, with no events.
   // Outside the default 24 hours, so the lists the other tests read do not change. The

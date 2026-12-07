@@ -17,7 +17,7 @@ import {
 } from '../../src/parsers/sysmon-linux/xml.js';
 
 /** An event as Sysmon for Linux writes it (pugixml, `format_raw | format_no_declaration`). */
-export function sysmonXml(
+function sysmonXml(
   data: ReadonlyArray<readonly [string, string]>,
   options: { eventId?: string; computer?: string; systemTime?: string } = {},
 ): string {
