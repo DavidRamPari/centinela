@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { HOSTILE } from '../src/mocks/fixtures/build';
+import { hostNameCommand, withSource } from '../src/features/hosts/form';
 import { mockHosts } from '../src/features/hosts/mocks';
 import { mockDb } from '../src/mocks/handlers';
 import { renderApp } from './render';
@@ -149,6 +150,59 @@ describe('hosts page', () => {
     expect(within(await hostsTable()).getByText('web-03')).toBeInTheDocument();
   });
 
+  it('adds a Linux host that sends its journal: the journal or auth.log, never both', async () => {
+    const user = userEvent.setup();
+    const bodies = captureBodies('POST', '/api/hosts');
+    renderApp({ path: '/hosts', language: 'en' });
+    await user.type(await screen.findByLabelText('Host name'), 'app-01');
+    const authLog = screen.getByRole('checkbox', { name: 'Linux auth.log' });
+    const journal = screen.getByRole('checkbox', { name: 'journald (systemd journal)' });
+    expect(authLog).toBeChecked();
+    expect(journal).not.toBeChecked();
+    expect(
+      screen.getByText(/a host that sent both would have every sign-in stored and counted twice/),
+    ).toBeInTheDocument();
+
+    // Ticking one clears the other, and the other sources stay as they were.
+    await user.click(screen.getByRole('checkbox', { name: 'Apache access log' }));
+    await user.click(journal);
+    expect(journal).toBeChecked();
+    expect(authLog).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Apache access log' })).toBeChecked();
+    // The journal names the machine as the machine names itself.
+    expect(screen.getByText('hostname')).toBeInTheDocument();
+    expect(screen.queryByText('hostname -s')).not.toBeInTheDocument();
+    await user.click(authLog);
+    expect(authLog).toBeChecked();
+    expect(journal).not.toBeChecked();
+    expect(screen.getByText('hostname -s')).toBeInTheDocument();
+    await user.click(journal);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Create the token and the configuration' }),
+    );
+    expect(await screen.findByText('app-01 is ready to send')).toBeInTheDocument();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({
+      name: 'app-01',
+      system: 'linux',
+      sources: ['apache_access', 'journald'],
+      serverUrl: window.location.origin,
+    });
+    const config = screen.getByLabelText('Fluent Bit configuration for app-01');
+    expect(config.textContent).toContain('source=journald&host=app-01&ack=stored');
+  });
+
+  it('says in Spanish why the journal and auth.log are one or the other', async () => {
+    renderApp({ path: '/hosts', language: 'es' });
+    expect(
+      await screen.findByRole('checkbox', { name: 'journald (diario de systemd)' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/tendría cada inicio de sesión guardado y contado dos veces/),
+    ).toBeInTheDocument();
+  });
+
   it('adds a Windows host with the channels chosen, from the keyboard alone', async () => {
     const user = userEvent.setup();
     const bodies = captureBodies('POST', '/api/hosts');
@@ -210,6 +264,36 @@ describe('hosts page', () => {
     );
     expect((await screen.findByRole('alert')).textContent).toContain(message);
     expect(bodies).toEqual([]);
+  });
+});
+
+describe('the add-host form: what to collect', () => {
+  it('keeps the auth log and the journal apart, whichever is ticked last', () => {
+    expect(withSource(['linux_auth', 'nginx_access'], 'journald', true)).toEqual([
+      'nginx_access',
+      'journald',
+    ]);
+    expect(withSource(['journald', 'apache_access'], 'linux_auth', true)).toEqual([
+      'apache_access',
+      'linux_auth',
+    ]);
+    // Other sources are ticked and cleared on their own.
+    expect(withSource(['journald'], 'nginx_access', true)).toEqual(['journald', 'nginx_access']);
+    expect(withSource(['journald', 'nginx_access'], 'nginx_access', false)).toEqual(['journald']);
+    expect(withSource(['journald'], 'journald', false)).toEqual([]);
+    // Ticking what is ticked changes nothing but its place.
+    expect(withSource(['linux_auth', 'nginx_access'], 'linux_auth', true)).toEqual([
+      'nginx_access',
+      'linux_auth',
+    ]);
+  });
+
+  it('shows the command that prints the name the chosen sources carry', () => {
+    expect(hostNameCommand('linux', ['linux_auth'])).toBe('hostname -s');
+    expect(hostNameCommand('linux', ['nginx_access', 'journald'])).toBe('hostname');
+    expect(hostNameCommand('windows', ['windows_event'])).toBe(
+      '(Get-WinEvent -LogName System -MaxEvents 1).MachineName',
+    );
   });
 });
 

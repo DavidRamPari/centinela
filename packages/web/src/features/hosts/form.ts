@@ -1,5 +1,5 @@
 /** Helpers of the hosts page's forms, apart from the components (S14). */
-import type { ShipperSystem } from '@centinela/shared';
+import { SAME_EVENTS_SOURCES, type ShipperSystem, type SourceType } from '@centinela/shared';
 
 /**
  * What prints a machine's name as its logs carry it. A host's token sends for that exact
@@ -11,6 +11,34 @@ export const HOST_NAME_COMMANDS: Readonly<Record<ShipperSystem, string>> = {
   linux: 'hostname -s',
   windows: '(Get-WinEvent -LogName System -MaxEvents 1).MachineName',
 };
+
+/**
+ * The command for the sources chosen. The journal names the machine as the machine names
+ * itself (`_HOSTNAME`), which is the full name where one was set; the auth log has the
+ * short one.
+ */
+export function hostNameCommand(system: ShipperSystem, sources: readonly SourceType[]): string {
+  return system === 'linux' && sources.includes('journald')
+    ? 'hostname'
+    : HOST_NAME_COMMANDS[system];
+}
+
+/**
+ * The sources after one was ticked or cleared. Two that carry the same events (the auth
+ * log and the journal) are one or the other: ticking one clears the other, since a host
+ * that sent both would have every sign-in stored and counted twice.
+ */
+export function withSource(
+  sources: readonly SourceType[],
+  source: SourceType,
+  checked: boolean,
+): SourceType[] {
+  if (!checked) return sources.filter((item) => item !== source);
+  const same = SAME_EVENTS_SOURCES.flatMap(([a, b]) =>
+    a === source ? [b] : b === source ? [a] : [],
+  );
+  return [...sources.filter((item) => item !== source && !same.includes(item)), source];
+}
 
 /** Limits offered in the drawer, in seconds; `none` is a host that comes and goes. */
 export const LIMIT_OPTIONS = [

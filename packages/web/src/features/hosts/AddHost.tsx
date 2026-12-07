@@ -27,7 +27,7 @@ import { Checkbox, Segmented, TextField } from '../../components/ui/Fields';
 import { Section } from '../../components/ui/Section';
 import { ErrorState } from '../../components/ui/States';
 import { useSingleFlight } from '../../lib/single-flight';
-import { HOST_NAME_COMMANDS, acceptableServerUrl } from './form';
+import { acceptableServerUrl, hostNameCommand, withSource } from './form';
 import { useCreateHost } from './hooks';
 
 type Invalid = 'name' | 'sources' | 'serverUrl';
@@ -137,7 +137,7 @@ function AddHostForm({
           aria-invalid={invalid === 'name' || undefined}
         />
         <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
-        <CodeBlock text={HOST_NAME_COMMANDS[system]} />
+        <CodeBlock text={hostNameCommand(system, sources)} />
       </div>
       {system === 'linux' ? (
         <fieldset className="flex flex-col gap-2">
@@ -148,10 +148,11 @@ function AddHostForm({
                 key={source}
                 label={t(`sources.${source}`)}
                 checked={sources.includes(source)}
-                onChange={(event) => setSources(toggle(sources, source, event.target.checked))}
+                onChange={(event) => setSources(withSource(sources, source, event.target.checked))}
               />
             ))}
           </div>
+          <p className="max-w-prose text-small text-muted">{t('hosts.add.sourcesHint')}</p>
         </fieldset>
       ) : (
         <fieldset className="flex flex-col gap-2">
