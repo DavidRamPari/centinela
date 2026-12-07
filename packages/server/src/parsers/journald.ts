@@ -30,8 +30,13 @@
  * message of each is cut at `MAX_LINE_LENGTH` like every line (S15-R01).
  *
  * Time: Sysmon's own time for its events; else `_SOURCE_REALTIME_TIMESTAMP` (when the
- * message was sent), `__REALTIME_TIMESTAMP` (when journald received it), the syslog
- * timestamp (`SYSLOG_TIMESTAMP`, read like an RFC 3164 time), and the receive time. Host:
+ * message was sent), `__REALTIME_TIMESTAMP` (when journald received it), the shipper's
+ * `date`, the syslog timestamp (`SYSLOG_TIMESTAMP`, read like an RFC 3164 time), and the
+ * receive time. `date` is how Fluent Bit sends the journal's time of an entry: its
+ * `systemd` input gives the fields of the entry, which do not include
+ * `__REALTIME_TIMESTAMP`, and keeps that time as the record's, which the http output of a
+ * host's configuration writes under `date` (ISO 8601, UTC; seconds or milliseconds since
+ * the epoch are read too). No journal field can be named `date`. Host:
  * Sysmon's `Computer` for its events, else `_HOSTNAME`, else the request's. `message` is
  * the decoded MESSAGE: what the program logged, which keyword rules search as they search
  * an auth.log line; journald's trusted fields about the program that logged it go to
@@ -79,6 +84,8 @@ const journalEntrySchema = z.object({
   __CURSOR: journalFieldSchema.optional(),
   __REALTIME_TIMESTAMP: journalFieldSchema.optional(),
   _SOURCE_REALTIME_TIMESTAMP: journalFieldSchema.optional(),
+  /** Not a journal field: the record's time as the shipper's output writes it. */
+  date: z.union([z.string(), z.number()]).optional(),
   _HOSTNAME: journalFieldSchema.optional(),
   _PID: journalFieldSchema.optional(),
   _UID: journalFieldSchema.optional(),
@@ -127,6 +134,31 @@ function microsecondsOf(field: JournalField | undefined): number | undefined | '
   return Math.floor(Number(text) / 1000);
 }
 
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+/** Below it a number of seconds, from it on one of milliseconds (the year 5138 in seconds). */
+const SECONDS_LIMIT = 1e11;
+const MILLISECONDS_LIMIT = 1e14;
+
+/**
+ * The record's time as a shipper's output writes it: Fluent Bit's `iso8601` (UTC, with a
+ * fraction), or a number of seconds (`double`, `epoch`) or of milliseconds (`epoch_ms`).
+ */
+function shipperTime(value: string | number | undefined): number | undefined | 'invalid' {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!ISO_UTC.test(text)) return 'invalid';
+    const ms = Date.parse(text);
+    // A day the month does not have (`02-31`) is read as a later one: not a time anyone wrote.
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== text.slice(0, 19)) {
+      return 'invalid';
+    }
+    return ms;
+  }
+  if (!Number.isFinite(value) || value <= 0 || value >= MILLISECONDS_LIMIT) return 'invalid';
+  return Math.floor(value < SECONDS_LIMIT ? value * 1000 : value);
+}
+
 /** The entry's own time, in the order the module comment gives; 'invalid' when it names none that parses. */
 function entryTime(entry: JournalEntry, ctx: IngestContext): number | 'invalid' {
   let named = false;
@@ -135,6 +167,9 @@ function entryTime(entry: JournalEntry, ctx: IngestContext): number | 'invalid' 
     if (typeof ms === 'number') return ms;
     if (ms === 'invalid') named = true;
   }
+  const shipped = shipperTime(entry.date);
+  if (typeof shipped === 'number') return shipped;
+  if (shipped === 'invalid') named = true;
   const syslogTime = textOf(entry.SYSLOG_TIMESTAMP);
   if (syslogTime !== undefined) {
     const ms = parseRfc3164Time(syslogTime, ctx.timezone, ctx.receivedAt, ctx.defaultYear);
