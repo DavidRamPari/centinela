@@ -67,3 +67,11 @@ From S13 and S14:
 - Fluent Bit on Linux: `/var/log/auth.log` on Ubuntu 24.04 (which `rsyslog` timestamp format it writes), `/var/log/secure` on a Red Hat family system, an nginx and an Apache access log.
 - Fluent Bit on Windows, with `event_data_as_map` on: Security events 4624, 4625, 4688 (with command line auditing on), 4720, 4732 and 1102; Sysmon events 1, 3, 11, 12 and 22. Event 1102 matters most: its data is in `UserData`, and how Fluent Bit names it is not documented. One capture with `event_data_as_map` off as well, to see the `StringInserts` fallback.
 - Winlogbeat 8 for a failed and a successful sign-in, a 4688, a 1102 and Sysmon 1, 3, 12 and 22, and the same events from Windows Event Forwarding or an `evtx` export converted to JSON (S13-07).
+
+From S15 (`docs/decisions/S15.md`, S15-12), on a test machine with Ubuntu 24.04 and Sysmon for Linux from Microsoft's package repository, configured to log process creation, network connections and file creation:
+
+- Sysmon's lines in `/var/log/syslog` (`grep ' sysmon: ' /var/log/syslog`) for a shell command, `curl` to a local address, a file created in `/tmp`, a command started from a worker thread (the Python reproduction in microsoft/SysmonForLinux#253) and one started from Java (`jshell`, then `Runtime.getRuntime().exec(new String[] {"sh", "-c", "id"})`), and a command line of about 9,000 characters, to see where rsyslog cuts it.
+- The same events from the journal, with the sshd and sudo entries of a failed and a successful SSH login and a sudo command: `journalctl -o json --all -t sysmon -t sshd -t sudo --since "15 minutes ago"`.
+- The same through Fluent Bit's `systemd` input, written to a file as above.
+
+Sanitize the three together. They replace the samples built in `packages/server/test/parsers/sysmon-linux-samples.ts`; `captures.json` cannot hold them until **Hosts → Add a host** offers `journald` and `sysmon_linux`.
