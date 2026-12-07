@@ -46,7 +46,7 @@ describe('default run', () => {
     expect(elapsed).toBeLessThan(10_000);
   });
 
-  it('writes auth.log for every Linux host, access.log for the web servers and sysmon.jsonl and security.jsonl for the workstations', () => {
+  it('writes auth.log for the Linux hosts, access.log for the web servers, the journal of the inventory server and sysmon.jsonl and security.jsonl for the workstations', () => {
     expect(result.files.map((f) => f.path)).toEqual([
       'bastion-01/auth.log',
       'web-01/auth.log',
@@ -54,6 +54,7 @@ describe('default run', () => {
       'web-02/auth.log',
       'web-02/access.log',
       'db-01/auth.log',
+      'app-01/journal.jsonl',
       'ws-0142/sysmon.jsonl',
       'ws-0142/security.jsonl',
       'ws-0187/sysmon.jsonl',
@@ -66,6 +67,7 @@ describe('default run', () => {
       'linux_auth',
       'nginx_access',
       'linux_auth',
+      'journald',
       'sysmon',
       'windows_event',
       'sysmon',
@@ -167,6 +169,7 @@ describe('ground truth', () => {
       'windows-bruteforce-success',
       'local-admin-added',
       'audit-log-cleared',
+      'java-app-rce',
     ]);
     expect(byId['ssh-bruteforce']).toMatchObject({
       host: 'bastion-01',
@@ -228,6 +231,9 @@ describe('ground truth', () => {
     const sigmaFiles = new Set<string>();
     for (const dir of [
       'linux/builtin',
+      'linux/process_creation',
+      'linux/network_connection',
+      'linux/file_event',
       'web/webserver_generic',
       'windows/process_creation',
       'windows/builtin/security',

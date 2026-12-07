@@ -6,7 +6,13 @@
  * most two `high` or `critical` alerts.
  */
 import { join } from 'node:path';
-import { DEFAULT_SEED, DEFAULT_START, generate, type GenerationResult } from '@centinela/loggen';
+import {
+  DEFAULT_SEED,
+  DEFAULT_START,
+  generate,
+  type GeneratedLine,
+  type GenerationResult,
+} from '@centinela/loggen';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkScenarios, type ScenarioResult } from '../../src/db/ground-truth.js';
 import { createDetector } from '../../src/detection/index.js';
@@ -18,6 +24,16 @@ import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
 
 /** At most this many high/critical alerts may come from background traffic (PLAN S4). */
 const MAX_BACKGROUND_HIGH = 2;
+
+/**
+ * What names a stored event's line: the line itself, which parsers store as `message`; for
+ * a journal entry, whose `message` is its MESSAGE, the entry's cursor (S15).
+ */
+function evidenceOf(line: GeneratedLine): string {
+  if (line.file !== 'journal') return line.text;
+  const { __CURSOR: cursor } = JSON.parse(line.text) as { __CURSOR?: unknown };
+  return typeof cursor === 'string' ? cursor : line.text;
+}
 
 /**
  * Vitest hides `console.log` output of passing tests by default; the detection summary is
@@ -67,6 +83,7 @@ describe('end-to-end detection: loggen --small through the pipeline and PostgreS
   it('covers the Linux, web and Windows hosts', async () => {
     const hosts = new Set(sample.groundTruth.scenarios.map((s) => s.host));
     expect([...hosts].sort()).toEqual([
+      'app-01',
       'bastion-01',
       'db-01',
       'web-01',
@@ -78,6 +95,7 @@ describe('end-to-end detection: loggen --small through the pipeline and PostgreS
       'SELECT source, count(*) AS count FROM events GROUP BY source ORDER BY source',
     );
     expect(rows.map((row) => row.source)).toEqual([
+      'journald',
       'linux_auth',
       'nginx_access',
       'sysmon',
@@ -96,13 +114,14 @@ describe('end-to-end detection: loggen --small through the pipeline and PostgreS
   });
 
   it(`raises at most ${MAX_BACKGROUND_HIGH} high or critical alerts from background traffic`, async () => {
-    // Each line is stored verbatim as `message`; map it back to its scenario.
+    // Map each stored event back to its line, and so to its scenario.
     const scenarioOf = new Map<string, string | null>();
-    for (const line of sample.lines) scenarioOf.set(line.text, line.scenario);
+    for (const line of sample.lines) scenarioOf.set(evidenceOf(line), line.scenario);
     expect(scenarioOf.size).toBe(sample.lines.length);
 
     const { rows } = await db.pool.query<{ id: string; rule_title: string; messages: string[] }>(
-      `SELECT a.id, a.rule_title, array_agg(e.message) AS messages
+      `SELECT a.id, a.rule_title,
+              array_agg(COALESCE(e.fields->>'journald.cursor', e.message)) AS messages
          FROM alerts a
          JOIN alert_events ae ON ae.alert_id = a.id
          JOIN events e ON e.id = ae.event_id

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { formatSummary, parseCliArgs } from '../../src/ingest/cli-options.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
+import { processCreate, sysmonJournalEntry, sysmonXml } from '../parsers/sysmon-linux-samples.js';
 
 const serverRoot = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -142,6 +143,18 @@ describe('npm run ingest', () => {
       "SELECT count(*) FROM events WHERE host = 'cli-host'",
     );
     expect(Number(rows[0]?.count)).toBe(2500);
+  });
+
+  it('reads a journal entry longer than a line whole, not cut into invalid JSON (S15-R01)', () => {
+    const journal = join(dir, 'journal.jsonl');
+    const xml = sysmonXml(1, processCreate({ CommandLine: `curl ${'A'.repeat(150_000)}` }));
+    writeFileSync(journal, `${sysmonJournalEntry(xml)}\n${sysmonJournalEntry(xml)}\n`);
+    const result = runCli(['--source', 'journald', '--file', journal, '--parse-only']);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    // Each entry was cut at 65,536 characters by the file reader: 'invalid JSON'.
+    expect(result.stdout).toContain('accepted:  2');
+    expect(result.stdout).toContain('rejected:  0');
   });
 
   it('exits 1 for a missing file and 2 for bad arguments', () => {

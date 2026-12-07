@@ -1,8 +1,9 @@
 /**
  * Capture sanitizer (S14, PLAN phase 1 rule 5): turns what a shipper really sent into a
  * sample that can be committed to a public repository. User names, host names, domains,
- * SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints and the names in
- * paths under a user's profile become placeholders. The same value always becomes the
+ * SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints, the journal's machine
+ * and boot identifiers and the names in paths under a user's profile become placeholders.
+ * The same value always becomes the
  * same placeholder within a run (`ana` is `user01` on every line and every host), so what
  * the events say about each other survives: one user signing in on two hosts, a brute
  * force from one address, two logins with one key.
@@ -12,8 +13,11 @@
  * 1. `learn` finds names where formats put them: JSON keys such as `TargetUserName`,
  *    `Computer` or `TargetDomainName`, `DOMAIN\user` and `user@domain` values, the host
  *    of a syslog header, `for <user> from` and the like in authentication lines, the key
- *    ID of an SSH certificate, the remote user of an access log, and profile paths
- *    (`C:\Users\<name>`, `/home/<name>`).
+ *    ID of an SSH certificate, the remote user of an access log, profile paths
+ *    (`C:\Users\<name>`, `/home/<name>`), in Sysmon's XML the `Data` elements by their
+ *    name, as JSON keys, and `Computer`, and in a journal entry the identifiers of the
+ *    machine, the boot, the journal file, a unit's invocation and a stream, by their keys
+ *    and inside the cursor (S15-R02).
  * 2. `sanitize` first replaces what has a shape: key fingerprints, SIDs, e-mail, MAC and
  *    IP addresses. Then it replaces every occurrence of what was learned (a user name
  *    inside a command line or a rendered message) in the text between them. The order
@@ -40,6 +44,7 @@ export const SANITIZED_KINDS = [
   'mac',
   'email',
   'fingerprint',
+  'journalId',
   'extra',
 ] as const;
 export type SanitizedKind = (typeof SANITIZED_KINDS)[number];
@@ -184,6 +189,28 @@ const DOMAIN_KEYS: ReadonlySet<string> = new Set([
   'targetuserdomain',
 ]);
 
+/**
+ * journald's 128-bit identifiers, by the key that holds them (`_MACHINE_ID`, `_BOOT_ID`,
+ * `__SEQNUM_ID`, `_SYSTEMD_INVOCATION_ID`, `INVOCATION_ID`, `USER_INVOCATION_ID`,
+ * `_STREAM_ID`; Fluent Bit may strip the underscores or lower-case them). The machine ID
+ * names the machine for good, and machine-id(5) asks to keep it out of untrusted hands;
+ * the others name a boot, a journal file or one run of a unit, and tie captures of one
+ * machine together. `MESSAGE_ID` is not one: it names a kind of message, the same
+ * everywhere (S15-R02).
+ */
+const JOURNAL_ID_KEYS: ReadonlySet<string> = new Set([
+  'machineid',
+  'bootid',
+  'seqnumid',
+  'systemdinvocationid',
+  'invocationid',
+  'userinvocationid',
+  'streamid',
+]);
+const JOURNAL_ID = /^[0-9A-Fa-f]{32}$/;
+/** In a cursor (`s=<file>;i=...;b=<boot>;m=...;t=...;x=...`): the journal file and the boot. */
+const CURSOR_IDS = /(?:^|;)[sb]=([0-9A-Fa-f]{32})(?=;|$)/g;
+
 /** JSON keys whose values are distinguished names (`CN=Ana Torres,OU=IT,DC=corp,DC=pe`). */
 const DN_KEYS: ReadonlySet<string> = new Set([
   'membername',
@@ -221,10 +248,13 @@ const SYSLOG_HEADER =
 /** An access log line: `address ident user [time] "request" ...`; the user is the third. */
 const ACCESS_LOG = /^\S+ \S+ (\S+) \[[^\]]{1,64}\] "/;
 
-/** `C:\Users\<name>` (backslashes doubled or not, as in JSON text) and Unix home folders. */
+/**
+ * `C:\Users\<name>` (backslashes doubled or not, as in JSON text) and Unix home folders.
+ * A name ends at markup too: no folder name holds `<` or `>`.
+ */
 const PROFILE_PATHS: readonly RegExp[] = [
-  /[A-Za-z]:\\+Users\\+([^\\"/\s]+)/gi,
-  /\/(?:home|Users)\/([^/"\\\s]+)/g,
+  /[A-Za-z]:\\+Users\\+([^\\"/\s<>]+)/gi,
+  /\/(?:home|Users)\/([^/"\\\s<>]+)/g,
 ];
 const KEPT_PROFILES: ReadonlySet<string> = new Set([
   'public',
@@ -238,6 +268,43 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
  * backslash of a run can start a match, so a long run is read once, not once per backslash.
  */
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
+
+/**
+ * Sysmon's XML, which Sysmon for Linux writes to syslog and the journal (S15). From its
+ * start on, a line is learned from by its elements, never as running text: the text of a
+ * `Data` element by the name it carries, as a JSON value is by its key, and by the words in
+ * it, and the host in `Computer`. A pattern read over the markup took the `<` of `</Data>`
+ * for the end of a name: `/home/ana</Data>` taught the name `ana<`, which left `ana`
+ * elsewhere and broke the XML where it was replaced (S15-R03).
+ *
+ * A value has no `<`, so each element is read once, up to its end tag or to the end of an
+ * event that was cut (S15-R01), and the search is linear whatever the length of a value.
+ */
+/** Where it starts: `<Event>` and its `System`, so text that only mentions an event is not it. */
+const XML_EVENT = /<Event[^<>]{0,256}>\s{0,8}<System\b/;
+const XML_DATA = /<Data Name="([A-Za-z][A-Za-z0-9_]{0,63})">([^<]*)(?:<\/Data>|$)/g;
+const XML_COMPUTER = /<Computer>([^<]{1,255})<\/Computer>/g;
+
+/** The five entities pugixml writes, decoded for learning. */
+function unescapeXml(text: string): string {
+  return text
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+}
+
+/**
+ * A learned value as Sysmon's XML spells it, when that differs: pugixml escapes `&`, `<`
+ * and `>` in text, and `"` too in an attribute. A name learned from the decoded text is
+ * searched under these spellings as well (S15-R03).
+ */
+function xmlSpellings(value: string): string[] {
+  const text = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const attribute = text.replaceAll('"', '&quot;');
+  return [...new Set([text, attribute])].filter((spelling) => spelling !== value);
+}
 
 /**
  * An SSH key fingerprint as OpenSSH writes it: `SHA256:` and 43 base64 characters. It
@@ -412,6 +479,8 @@ export class Sanitizer {
   private readonly dnsDomains = new Mapping((n) => `corp${pad(n)}.example`);
   private readonly labels = new Mapping((n) => `org${pad(n)}`);
   private readonly extras = new Mapping((n) => `redacted${pad(n)}`);
+  /** 32 hex digits, as a real one has, and plainly not one. */
+  private readonly journalIds = new Mapping((n) => n.toString(16).padStart(32, '0'));
   private readonly sids = new Map<string, string>();
   private readonly entraSids = new Map<string, string>();
   private readonly ipv4 = new Map<string, string>();
@@ -469,9 +538,15 @@ export class Sanitizer {
     if (this.sorted) return this.sorted;
     const all: Learned[] = [];
     const add = (mapping: Mapping, kind: SanitizedKind) => {
-      for (const [value, placeholder] of mapping.entries()) all.push({ value, placeholder, kind });
+      for (const [value, placeholder] of mapping.entries()) {
+        all.push({ value, placeholder, kind });
+        for (const spelling of xmlSpellings(value)) {
+          all.push({ value: spelling, placeholder, kind });
+        }
+      }
     };
     add(this.extras, 'extra');
+    add(this.journalIds, 'journalId');
     add(this.dnsDomains, 'dnsDomain');
     add(this.hosts, 'host');
     add(this.users, 'user');
@@ -532,42 +607,70 @@ export class Sanitizer {
     }
     if (!isRecord(value)) return;
     for (const [key, item] of Object.entries(value)) {
-      if (typeof item === 'string') {
-        const k = keyOf(key);
-        if (USER_KEYS.has(k) || k.endsWith('username') || k.endsWith('accountname')) {
-          this.learnAccount(item);
-        } else if (HOST_KEYS.has(k)) {
-          this.learnHost(item);
-        } else if (DOMAIN_KEYS.has(k)) {
-          this.learnDomain(item);
-        } else if (DN_KEYS.has(k)) {
-          this.learnDistinguishedName(item);
-        }
-      }
+      if (typeof item === 'string') this.learnByName(key, item);
       this.learnJson(item, depth + 1);
     }
   }
 
+  /** A value by the name that holds it: a JSON key or the `Name` of Sysmon's `Data`. */
+  private learnByName(name: string, value: string): void {
+    const k = keyOf(name);
+    if (USER_KEYS.has(k) || k.endsWith('username') || k.endsWith('accountname')) {
+      this.learnAccount(value);
+    } else if (HOST_KEYS.has(k)) {
+      this.learnHost(value);
+    } else if (DOMAIN_KEYS.has(k)) {
+      this.learnDomain(value);
+    } else if (DN_KEYS.has(k)) {
+      this.learnDistinguishedName(value);
+    } else if (JOURNAL_ID_KEYS.has(k)) {
+      if (JOURNAL_ID.test(value)) this.journalIds.of(value);
+    } else if (k === 'cursor') {
+      for (const match of value.matchAll(CURSOR_IDS)) {
+        if (match[1] !== undefined) this.journalIds.of(match[1]);
+      }
+    }
+  }
+
   private learnText(line: string): void {
-    const header = SYSLOG_HEADER.exec(line);
+    // Running text up to Sysmon's XML; the XML by its elements, their text decoded.
+    const xmlAt = line.search(XML_EVENT);
+    const text = xmlAt === -1 ? line : line.slice(0, xmlAt);
+    const header = SYSLOG_HEADER.exec(text);
     if (header?.[1] !== undefined) this.learnHost(header[1]);
-    const access = ACCESS_LOG.exec(line);
+    const access = ACCESS_LOG.exec(text);
     if (access?.[1] !== undefined) this.learnAccount(access[1]);
+    this.learnWords(text);
+    if (xmlAt === -1) return;
+    const xml = line.slice(xmlAt);
+    for (const match of xml.matchAll(XML_DATA)) {
+      const value = unescapeXml(match[2] ?? '');
+      if (value === '' || value === '-') continue;
+      if (match[1] !== undefined) this.learnByName(match[1], value);
+      this.learnWords(value);
+    }
+    for (const match of xml.matchAll(XML_COMPUTER)) {
+      if (match[1] !== undefined) this.learnHost(unescapeXml(match[1]));
+    }
+  }
+
+  /** Names by the words around them, in running text or in one value of Sysmon's XML. */
+  private learnWords(text: string): void {
     for (const pattern of USER_AFTER) {
-      for (const match of line.matchAll(pattern)) {
+      for (const match of text.matchAll(pattern)) {
         if (match[1] !== undefined) this.learnAccount(trimEnd(match[1], `"',`));
       }
     }
     for (const pattern of PROFILE_PATHS) {
-      for (const match of line.matchAll(pattern)) {
+      for (const match of text.matchAll(pattern)) {
         const name = match[1];
         if (name !== undefined && !KEPT_PROFILES.has(asciiLower(name))) this.learnUser(name);
       }
     }
-    for (const match of line.matchAll(UNC_HOST)) {
+    for (const match of text.matchAll(UNC_HOST)) {
       if (match[1] !== undefined) this.learnHost(match[1]);
     }
-    for (const match of line.matchAll(CERT_KEY_ID)) {
+    for (const match of text.matchAll(CERT_KEY_ID)) {
       if (match[1] !== undefined) this.learnAccount(match[1]);
     }
   }

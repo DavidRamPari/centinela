@@ -11,6 +11,9 @@ These detection rules are copied unchanged from the SigmaHQ repository and are l
 | Folder here | Upstream folder | Rules | Log source |
 | --- | --- | ---: | --- |
 | `linux/builtin/` | `rules/linux/builtin/` | 22 | Linux syslog / auth.log (keyword rules) |
+| `linux/process_creation/` | `rules/linux/process_creation/` | 123 | Sysmon for Linux event ID 1 (`sysmon_linux`, or `journald` entries of Sysmon, S15) |
+| `linux/network_connection/` | `rules/linux/network_connection/` | 5 | Sysmon for Linux event ID 3 |
+| `linux/file_event/` | `rules/linux/file_event/` | 8 | Sysmon for Linux event ID 11 |
 | `web/webserver_generic/` | `rules/web/webserver_generic/` | 13 | web server access logs |
 | `web/product/` | `rules/web/product/` | 3 | Apache and nginx specific |
 | `windows/process_creation/` | `rules/windows/process_creation/` | 1,193 | Sysmon event ID 1, Security event 4688 |
@@ -37,13 +40,13 @@ These detection rules are copied unchanged from the SigmaHQ repository and are l
 | `windows/sysmon/` | `rules/windows/sysmon/` | 6 | Sysmon's status, configuration and error events, blocked files (27, 28) and executables detected (29) |
 | `windows/wmi_event/` | `rules/windows/wmi_event/` | 3 | Sysmon event IDs 19, 20 and 21 |
 | `network/fortinet/fortigate/` | `rules/network/fortinet/fortigate/` | 7 | FortiGate event logs over syslog (`fortigate`, S16): configuration changes |
-| **Total** | | **2,416** | |
+| **Total** | | **2,552** | |
 
-Not included: `rules/windows/file/file_access/` and `rules/windows/file/file_rename/`, whose events come from an ETW provider that no shipper Centinela reads sends, and the PowerShell folders other than script blocks (`powershell_classic/`, `powershell_module/`), which Centinela does not read yet (`docs/decisions/S13.md`).
+Not included: `rules/windows/file/file_access/` and `rules/windows/file/file_rename/`, whose events come from an ETW provider that no shipper Centinela reads sends, the PowerShell folders other than script blocks (`powershell_classic/`, `powershell_module/`), which Centinela does not read yet (`docs/decisions/S13.md`), and `rules/linux/auditd/`, since Centinela does not read auditd (`docs/decisions/S15.md`).
 
 ## Regression samples
 
-`regression/windows/<folder>/<rule>/` holds SigmaHQ's JSON regression events (event logs from a test machine that must match the rule) and their `info.yml`, for the 441 vendored Windows rules that have them: 267 in `process_creation/` and 174 in the folders added in S13. `regression/pipelines/process_creation_fieldmapping.yml` is SigmaHQ's field mapping for the process creation samples (`Event.EventData.<Field>`). The original `.evtx` files are not included.
+`regression/windows/<folder>/<rule>/` holds SigmaHQ's JSON regression events (event logs from a test machine that must match the rule) and their `info.yml`, for the 441 vendored Windows rules that have them: 267 in `process_creation/` and 174 in the folders added in S13. `regression/pipelines/process_creation_fieldmapping.yml` is SigmaHQ's field mapping for the process creation samples (`Event.EventData.<Field>`). The original `.evtx` files are not included. At the pinned commit SigmaHQ has no regression samples for any Linux folder (its `regression_data/rules/` holds `cisco/` and `windows/` only), so the Linux folders come without them.
 
 ## Do not edit
 

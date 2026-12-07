@@ -13,6 +13,7 @@ import { ConfigError, loadConfig } from '../config.js';
 import { createPool } from '../db/pool.js';
 import { loadDotEnv } from '../env.js';
 import { createLogger } from '../logger.js';
+import { maxLineLength } from '../parsers/index.js';
 import { BACKGROUND_WORK_FAILED, createPipeline } from '../pipeline/index.js';
 import type { Detector, EventStore } from '../pipeline/types.js';
 import { formatSummary, parseCliArgs, USAGE, type IngestCliArgs } from './cli-options.js';
@@ -59,7 +60,8 @@ async function main(argv: string[]): Promise<number> {
       });
 
   try {
-    const summary = await pipeline.ingest(readLines(createReadStream(file)), {
+    const lines = readLines(createReadStream(file), maxLineLength(args.source));
+    const summary = await pipeline.ingest(lines, {
       source: args.source,
       host: args.host,
       timezone: args.tz,

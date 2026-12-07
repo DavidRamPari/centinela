@@ -10,8 +10,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseSanitizeArgs, runSanitize } from '../../src/captures/cli.js';
 import { Sanitizer, replaceWord, sanitizeLines } from '../../src/captures/sanitize.js';
 import { windowsEventParser } from '../../src/parsers/windows/index.js';
+import { journaldParser } from '../../src/parsers/journald.js';
 import { linuxAuthParser } from '../../src/parsers/linux-auth.js';
+import { sysmonLinuxParser } from '../../src/parsers/sysmon-linux/index.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
+import {
+  journalEntry,
+  processCreate,
+  syslogLine,
+  sysmonJournalEntry,
+  sysmonXml,
+} from '../parsers/sysmon-linux-samples.js';
 
 /** Fluent Bit's `winevtlog` record, as `pack.c` writes it. */
 function winevtlog(eventId: number, data: Record<string, unknown>, message: string) {
@@ -418,6 +427,286 @@ describe('capture sanitizer', () => {
     expect(replaceWord('a.b axb', 'a.b', 'X')).toBe('X axb');
     expect(replaceWord('(x+)+ y', '(x+)+', 'X')).toBe('X y');
     expect(replaceWord('ñana ana', 'ana', 'X')).toBe('ñana X');
+  });
+});
+
+describe('capture sanitizer: Sysmon for Linux (S15)', () => {
+  const xml = sysmonXml(
+    1,
+    processCreate({
+      User: 'mtorres',
+      ParentUser: 'jperez',
+      CurrentDirectory: '/home/mtorres/proyecto',
+      CommandLine: 'bash ./deploy.sh',
+    }),
+    { computer: 'srv-andes-02' },
+  );
+  const lines = [
+    syslogLine(xml, undefined, 'srv-andes-02'),
+    sysmonJournalEntry(xml, { _HOSTNAME: 'srv-andes-02' }),
+  ];
+
+  it("learns the names in Sysmon's Data elements and Computer, and none survives", () => {
+    const { lines: out } = sanitize(lines);
+    for (const line of out) {
+      for (const raw of ['mtorres', 'jperez', 'srv-andes-02']) {
+        expect(line.toLowerCase(), raw).not.toContain(raw);
+      }
+    }
+    expect(out[0]).toContain('<Data Name="User">user');
+    expect(out[0]).toContain('<Computer>host');
+  });
+
+  it('keeps the sanitized lines readable by the sysmon_linux and journald parsers', () => {
+    const { lines: out } = sanitize(lines);
+    const ctx: IngestContext = {
+      source: 'sysmon_linux',
+      host: 'h',
+      receivedAt: new Date('2026-10-21T19:10:00Z'),
+      timezone: 'UTC',
+    };
+    const fromSyslog = sysmonLinuxParser.parse(out[0] ?? '', ctx);
+    const fromJournal = journaldParser.parse(out[1] ?? '', { ...ctx, source: 'journald' });
+    for (const result of [fromSyslog, fromJournal]) {
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.event.action).toBe('process_start');
+      expect(result.event.user).toMatch(/^user\d+$/);
+      expect(result.event.host).toMatch(/^host\d+$/);
+    }
+  });
+
+  it('stays linear on hostile XML', () => {
+    const hostile = [
+      '<Data Name="User">'.repeat(6_000),
+      `<Data Name="User">${'a'.repeat(60_000)}`,
+      `${'<Computer>'.repeat(6_000)}x`,
+      `<Data Name="${'U'.repeat(60_000)}">x</Data>`,
+    ];
+    const sanitizer = new Sanitizer();
+    const started = performance.now();
+    for (const line of hostile) sanitizer.learn(line);
+    for (const line of hostile) sanitizer.sanitize(line);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("capture sanitizer: names next to Sysmon's markup (S15-R03)", () => {
+  const ctx: IngestContext = {
+    source: 'sysmon_linux',
+    host: 'h',
+    receivedAt: new Date('2026-10-21T19:10:00Z'),
+    timezone: 'UTC',
+  };
+  const line = (fields: Readonly<Record<string, string>>) =>
+    syslogLine(
+      sysmonXml(1, processCreate(fields), { computer: 'srv-andes-02' }),
+      undefined,
+      'srv-andes-02',
+    );
+  const readable = (text: string) => {
+    const result = sysmonLinuxParser.parse(text, ctx);
+    if (!result.ok) throw new Error(`${result.reason}: ${text.slice(-260)}`);
+    return result.event;
+  };
+
+  it.each([
+    [
+      'the working directory is a home folder',
+      { User: 'mtorres', CurrentDirectory: '/home/mtorres' },
+    ],
+    ['a command line ends in a home folder', { User: 'root', CommandLine: 'ls -la /home/jperez' }],
+    [
+      'a command line ends in a Windows profile',
+      { User: 'root', CommandLine: 'cat C:\\Users\\jperez' },
+    ],
+    [
+      'a command line ends in words an auth line has',
+      { User: 'root', CommandLine: 'logger session opened for user jperez' },
+    ],
+    ['a value ends in a UNC path', { User: 'root', CommandLine: 'mount \\\\srv-lima-07\\' }],
+  ])('keeps the XML whole when %s', (_label, fields) => {
+    // The name was learned with the `<` of `</Data>` after it, which went with it.
+    const { lines: out } = sanitize([line(fields)]);
+    const event = readable(out[0] ?? '');
+    expect(event.action).toBe('process_start');
+    for (const raw of ['mtorres', 'jperez', 'srv-lima-07', 'srv-andes-02']) {
+      expect(out[0]?.toLowerCase(), raw).not.toContain(raw);
+    }
+  });
+
+  it('learns a name a path ends in, and replaces it where nothing else marks it', () => {
+    const { lines: out } = sanitize([
+      line({ User: 'root', CommandLine: 'ls -la /home/jperez' }),
+      line({ User: 'root', CommandLine: 'chown -R jperez /srv/app' }),
+    ]);
+    // `jperez<` was the name learned, so the second line kept `jperez`.
+    expect(out.join('\n')).not.toContain('jperez');
+    const listed = String(readable(out[0] ?? '').fields.CommandLine);
+    expect(listed).toMatch(/^ls -la \/home\/user\d+$/);
+    const placeholder = listed.slice('ls -la /home/'.length);
+    expect(readable(out[1] ?? '').fields.CommandLine).toBe(`chown -R ${placeholder} /srv/app`);
+  });
+
+  it('replaces a name the XML escapes, with the placeholder it has outside the XML', () => {
+    const { lines: out } = sanitize([
+      line({ User: 'r&d-ops', CurrentDirectory: '/home/r&d-ops', CommandLine: 'id' }),
+      '2026-10-21T14:03:15.000000-05:00 srv-andes-02 sshd[4123]: Accepted password for r&d-ops from 192.168.1.50 port 50122 ssh2',
+    ]);
+    const text = out.join('\n');
+    // The XML holds `r&amp;d-ops`, which the name learned from it did not match.
+    expect(text).not.toContain('r&amp;d-ops');
+    expect(text).not.toContain('r&d-ops');
+    const event = readable(out[0] ?? '');
+    expect(event.user).toMatch(/^user\d+$/);
+    expect(event.fields.CurrentDirectory).toBe(`/home/${event.user ?? ''}`);
+    expect(out[1]).toContain(`Accepted password for ${event.user ?? ''} from`);
+  });
+
+  it('does the same inside a journal entry and in an event that was cut', () => {
+    const xml = sysmonXml(1, processCreate({ User: 'root', CommandLine: 'ls -la /home/jperez' }), {
+      computer: 'srv-andes-02',
+    });
+    const cut = syslogLine(
+      sysmonXml(
+        1,
+        processCreate({ User: 'root', CommandLine: 'tar czf /tmp/x.tgz /home/mtorres/secret' }),
+      ),
+    ).split('/secret')[0];
+    const { lines: out } = sanitize([
+      sysmonJournalEntry(xml, { _HOSTNAME: 'srv-andes-02' }),
+      cut ?? '',
+      line({ User: 'root', CommandLine: 'chown jperez:mtorres /srv/app' }),
+    ]);
+    const text = out.join('\n').toLowerCase();
+    for (const raw of ['jperez', 'mtorres', 'srv-andes-02']) expect(text, raw).not.toContain(raw);
+    const fromJournal = journaldParser.parse(out[0] ?? '', { ...ctx, source: 'journald' });
+    if (!fromJournal.ok) throw new Error(fromJournal.reason);
+    expect(fromJournal.event.fields.CommandLine).toMatch(/^ls -la \/home\/user\d+$/);
+    expect(readable(out[1] ?? '').fields['log.flags']).toBe('truncated');
+  });
+
+  it('stays linear on XML with long values and no end tags', () => {
+    const start = '<Event><System><EventID>1</EventID></System><EventData>';
+    const hostile = [
+      `${start}<Data Name="CommandLine">${'/home/a '.repeat(7_000)}`,
+      `${start}${'<Data Name="A">/home/x'.repeat(2_500)}`,
+      `${start}<Data Name="CommandLine">${'&amp;'.repeat(12_000)}</Data>`,
+      `${'<Event '.repeat(9_000)}`,
+      `<Event ${'a'.repeat(60_000)}`,
+    ];
+    const sanitizer = new Sanitizer();
+    const started = performance.now();
+    for (const text of hostile) sanitizer.learn(text);
+    for (const text of hostile) sanitizer.sanitize(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("capture sanitizer: the journal's identifiers (S15-R02)", () => {
+  // machine-id(5) asks to treat the machine ID as confidential and to keep it out of
+  // untrusted environments. Every journal entry carries it, with the boot's.
+  const MACHINE = '3b1e5f0a9c7d4e2f8a6b4c2d0e1f3a5b';
+  const BOOT = '9f8e7d6c5b4a39281706f5e4d3c2b1a0';
+  const SEQNUM = '6d0a7bd4a3c14c0d9d2a5b1e0f3c4a5b';
+  const INVOCATION = '7c6b5a4938271605f4e3d2c1b0a99887';
+  const STREAM = '0a1b2c3d4e5f60718293a4b5c6d7e8f9';
+  // systemd's catalog id of "a unit started": the same on every machine, so it stays.
+  const MESSAGE_ID = '39f53479d3a045ac8e11786248231fbf';
+  const PLACEHOLDER = /^0{24}[0-9a-f]{8}$/;
+  const cursor = (i: string) =>
+    `s=${SEQNUM};i=${i};b=${BOOT};m=5e2d3c1f;t=62a1b2c3d4e5f;x=1a2b3c4d5e6f7081`;
+  const entry = (i: string, extra: Readonly<Record<string, unknown>> = {}) =>
+    journalEntry({
+      __CURSOR: cursor(i),
+      _BOOT_ID: BOOT,
+      _MACHINE_ID: MACHINE,
+      _SYSTEMD_INVOCATION_ID: INVOCATION,
+      ...extra,
+    });
+  const lines = [
+    entry('1a2f', { _STREAM_ID: STREAM }),
+    entry('1a30', {
+      SYSLOG_IDENTIFIER: 'systemd',
+      _COMM: 'systemd',
+      MESSAGE_ID,
+      MESSAGE: `Journal file /var/log/journal/${MACHINE}/system.journal is used; machine ${MACHINE.toUpperCase()}.`,
+    }),
+    `2026-10-21T14:03:12.131204-05:00 srv-andes-02 systemd-journald[301]: Runtime Journal (/run/log/journal/${MACHINE}) is 8.0M`,
+  ];
+
+  it('leaves none of them: in their own fields, in the cursor, in a message or in a path', () => {
+    const { lines: out } = sanitize(lines);
+    const text = out.join('\n').toLowerCase();
+    // Each of these survived the sanitizer.
+    for (const raw of [MACHINE, BOOT, SEQNUM, INVOCATION, STREAM])
+      expect(text, raw).not.toContain(raw);
+    expect(text).toContain(MESSAGE_ID);
+  });
+
+  it('gives each one placeholder, the same wherever it appears, and keeps the cursor readable', () => {
+    const { lines: out } = sanitize(lines);
+    const first = JSON.parse(out[0] ?? '') as Record<string, string>;
+    const second = JSON.parse(out[1] ?? '') as Record<string, string>;
+    const machine = first._MACHINE_ID ?? '';
+    const boot = first._BOOT_ID ?? '';
+    expect(machine).toMatch(PLACEHOLDER);
+    expect(boot).toMatch(PLACEHOLDER);
+    expect(first._SYSTEMD_INVOCATION_ID).toMatch(PLACEHOLDER);
+    expect(first._STREAM_ID).toMatch(PLACEHOLDER);
+    expect(new Set([machine, boot, first._SYSTEMD_INVOCATION_ID, first._STREAM_ID]).size).toBe(4);
+    expect(second._MACHINE_ID).toBe(machine);
+    expect(second.MESSAGE).toBe(
+      `Journal file /var/log/journal/${machine}/system.journal is used; machine ${machine}.`,
+    );
+    expect(out[2]).toContain(`(/run/log/journal/${machine})`);
+    const [, seqnum = '', i = '', cursorBoot = ''] =
+      /^s=([0-9a-f]{32});i=([0-9a-f]+);b=([0-9a-f]{32});m=5e2d3c1f;t=62a1b2c3d4e5f;x=1a2b3c4d5e6f7081$/.exec(
+        first.__CURSOR ?? '',
+      ) ?? [];
+    expect(seqnum).toMatch(PLACEHOLDER);
+    expect(i).toBe('1a2f');
+    expect(cursorBoot).toBe(boot);
+  });
+
+  it('keeps the entries readable by the journald parser, and counts what it replaced', () => {
+    const { lines: out, summary } = sanitize(lines);
+    const parsed = journaldParser.parse(out[0] ?? '', {
+      source: 'journald',
+      host: 'h',
+      receivedAt: new Date('2026-10-21T19:10:00Z'),
+      timezone: 'UTC',
+    });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.event.fields['journald.cursor']).toMatch(/^s=0{24}[0-9a-f]{8};i=1a2f;b=0{24}/);
+    expect(summary.journalId).toBeGreaterThanOrEqual(9);
+    expect(JSON.stringify(summary)).not.toContain(MACHINE);
+  });
+
+  it('leaves alone hex of that length that no journal field names: a hash, a longer run', () => {
+    const md5 = '9e107d9d372bb6826bd81d3542a419d6';
+    const { lines: out } = sanitize([
+      entry('1a31', { MESSAGE: `Hashes: MD5=${md5} and ${MACHINE}ff and x${MACHINE}` }),
+    ]);
+    const message = (JSON.parse(out[0] ?? '') as Record<string, string>).MESSAGE ?? '';
+    expect(message).toContain(`MD5=${md5}`);
+    // Inside a longer run of hex digits or a word, it is not the id.
+    expect(message).toContain(`${MACHINE}ff`);
+    expect(message).toContain(`x${MACHINE}`);
+  });
+
+  it('takes the ids from Fluent Bit records with Strip_Underscores or Lowercase on', () => {
+    const { lines: out } = sanitize([
+      JSON.stringify({
+        MACHINE_ID: MACHINE,
+        BOOT_ID: BOOT,
+        MESSAGE: 'x',
+        HOSTNAME: 'srv-andes-02',
+      }),
+      JSON.stringify({ _machine_id: MACHINE, _boot_id: BOOT, message: `id ${MACHINE}` }),
+    ]);
+    const text = out.join('\n');
+    expect(text).not.toContain(MACHINE);
+    expect(text).not.toContain(BOOT);
   });
 });
 
