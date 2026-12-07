@@ -17,6 +17,7 @@ const VERSIONS: Readonly<Record<number, number>> = {
   4: 3,
   5: 3,
   9: 2,
+  10: 3,
   11: 2,
   16: 3,
   23: 5,
@@ -196,6 +197,23 @@ export const RAW_ACCESS_READ: DataPairs = [
   ['Image', '/usr/bin/dd'],
   ['Device', '/dev/sda'],
   ['User', 'root'],
+];
+
+/** Sysmon for Linux writes event 10 for ptrace: here gdb attaching to the JVM. */
+export const PROCESS_ACCESS: DataPairs = [
+  ['RuleName', '-'],
+  ['UtcTime', '2026-10-21 19:06:30.410'],
+  ['SourceProcessGUID', '{5a2c9f10-e886-6718-2b7d-4c1f9e550000}'],
+  ['SourceProcessId', '4602'],
+  ['SourceThreadId', '4602'],
+  ['SourceImage', '/usr/bin/gdb'],
+  ['TargetProcessGUID', '{5a2c9f10-e1a2-6718-5c3e-8a0b6d550000}'],
+  ['TargetProcessId', '2214'],
+  ['TargetImage', '/usr/lib/jvm/java-17-openjdk-amd64/bin/java'],
+  ['GrantedAccess', '0x10'],
+  ['CallTrace', '-'],
+  ['SourceUser', 'root'],
+  ['TargetUser', 'svc01'],
 ];
 
 export const STATE_CHANGE: DataPairs = [
