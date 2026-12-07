@@ -248,10 +248,13 @@ const SYSLOG_HEADER =
 /** An access log line: `address ident user [time] "request" ...`; the user is the third. */
 const ACCESS_LOG = /^\S+ \S+ (\S+) \[[^\]]{1,64}\] "/;
 
-/** `C:\Users\<name>` (backslashes doubled or not, as in JSON text) and Unix home folders. */
+/**
+ * `C:\Users\<name>` (backslashes doubled or not, as in JSON text) and Unix home folders.
+ * A name ends at markup too: no folder name holds `<` or `>`.
+ */
 const PROFILE_PATHS: readonly RegExp[] = [
-  /[A-Za-z]:\\+Users\\+([^\\"/\s]+)/gi,
-  /\/(?:home|Users)\/([^/"\\\s]+)/g,
+  /[A-Za-z]:\\+Users\\+([^\\"/\s<>]+)/gi,
+  /\/(?:home|Users)\/([^/"\\\s<>]+)/g,
 ];
 const KEPT_PROFILES: ReadonlySet<string> = new Set([
   'public',
@@ -267,11 +270,19 @@ const KEPT_PROFILES: ReadonlySet<string> = new Set([
 const UNC_HOST = /(?<!\\)\\{2,}([A-Za-z0-9][A-Za-z0-9._-]{0,62})\\/g;
 
 /**
- * Sysmon's XML, which Sysmon for Linux writes to syslog and the journal (S15): the text of a
- * `Data` element, learned by the name it carries as a JSON value is by its key, and the
- * host in `Computer`. Values have no `<` and the counts are bounded, so the search is linear.
+ * Sysmon's XML, which Sysmon for Linux writes to syslog and the journal (S15). From its
+ * start on, a line is learned from by its elements, never as running text: the text of a
+ * `Data` element by the name it carries, as a JSON value is by its key, and by the words in
+ * it, and the host in `Computer`. A pattern read over the markup took the `<` of `</Data>`
+ * for the end of a name: `/home/ana</Data>` taught the name `ana<`, which left `ana`
+ * elsewhere and broke the XML where it was replaced (S15-R03).
+ *
+ * A value has no `<`, so each element is read once, up to its end tag or to the end of an
+ * event that was cut (S15-R01), and the search is linear whatever the length of a value.
  */
-const XML_DATA = /<Data Name="([A-Za-z][A-Za-z0-9_]{0,63})">([^<]{1,512})<\/Data>/g;
+/** Where it starts: `<Event>` and its `System`, so text that only mentions an event is not it. */
+const XML_EVENT = /<Event[^<>]{0,256}>\s{0,8}<System\b/;
+const XML_DATA = /<Data Name="([A-Za-z][A-Za-z0-9_]{0,63})">([^<]*)(?:<\/Data>|$)/g;
 const XML_COMPUTER = /<Computer>([^<]{1,255})<\/Computer>/g;
 
 /** The five entities pugixml writes, decoded for learning. */
@@ -282,6 +293,17 @@ function unescapeXml(text: string): string {
     .replaceAll('&quot;', '"')
     .replaceAll('&apos;', "'")
     .replaceAll('&amp;', '&');
+}
+
+/**
+ * A learned value as Sysmon's XML spells it, when that differs: pugixml escapes `&`, `<`
+ * and `>` in text, and `"` too in an attribute. A name learned from the decoded text is
+ * searched under these spellings as well (S15-R03).
+ */
+function xmlSpellings(value: string): string[] {
+  const text = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const attribute = text.replaceAll('"', '&quot;');
+  return [...new Set([text, attribute])].filter((spelling) => spelling !== value);
 }
 
 /**
@@ -516,7 +538,12 @@ export class Sanitizer {
     if (this.sorted) return this.sorted;
     const all: Learned[] = [];
     const add = (mapping: Mapping, kind: SanitizedKind) => {
-      for (const [value, placeholder] of mapping.entries()) all.push({ value, placeholder, kind });
+      for (const [value, placeholder] of mapping.entries()) {
+        all.push({ value, placeholder, kind });
+        for (const spelling of xmlSpellings(value)) {
+          all.push({ value: spelling, placeholder, kind });
+        }
+      }
     };
     add(this.extras, 'extra');
     add(this.journalIds, 'journalId');
@@ -606,34 +633,45 @@ export class Sanitizer {
   }
 
   private learnText(line: string): void {
-    const header = SYSLOG_HEADER.exec(line);
+    // Running text up to Sysmon's XML; the XML by its elements, their text decoded.
+    const xmlAt = line.search(XML_EVENT);
+    const text = xmlAt === -1 ? line : line.slice(0, xmlAt);
+    const header = SYSLOG_HEADER.exec(text);
     if (header?.[1] !== undefined) this.learnHost(header[1]);
-    const access = ACCESS_LOG.exec(line);
+    const access = ACCESS_LOG.exec(text);
     if (access?.[1] !== undefined) this.learnAccount(access[1]);
+    this.learnWords(text);
+    if (xmlAt === -1) return;
+    const xml = line.slice(xmlAt);
+    for (const match of xml.matchAll(XML_DATA)) {
+      const value = unescapeXml(match[2] ?? '');
+      if (value === '' || value === '-') continue;
+      if (match[1] !== undefined) this.learnByName(match[1], value);
+      this.learnWords(value);
+    }
+    for (const match of xml.matchAll(XML_COMPUTER)) {
+      if (match[1] !== undefined) this.learnHost(unescapeXml(match[1]));
+    }
+  }
+
+  /** Names by the words around them, in running text or in one value of Sysmon's XML. */
+  private learnWords(text: string): void {
     for (const pattern of USER_AFTER) {
-      for (const match of line.matchAll(pattern)) {
+      for (const match of text.matchAll(pattern)) {
         if (match[1] !== undefined) this.learnAccount(trimEnd(match[1], `"',`));
       }
     }
     for (const pattern of PROFILE_PATHS) {
-      for (const match of line.matchAll(pattern)) {
+      for (const match of text.matchAll(pattern)) {
         const name = match[1];
         if (name !== undefined && !KEPT_PROFILES.has(asciiLower(name))) this.learnUser(name);
       }
     }
-    for (const match of line.matchAll(UNC_HOST)) {
+    for (const match of text.matchAll(UNC_HOST)) {
       if (match[1] !== undefined) this.learnHost(match[1]);
     }
-    for (const match of line.matchAll(CERT_KEY_ID)) {
+    for (const match of text.matchAll(CERT_KEY_ID)) {
       if (match[1] !== undefined) this.learnAccount(match[1]);
-    }
-    for (const match of line.matchAll(XML_DATA)) {
-      if (match[1] !== undefined && match[2] !== undefined && match[2] !== '-') {
-        this.learnByName(match[1], unescapeXml(match[2]));
-      }
-    }
-    for (const match of line.matchAll(XML_COMPUTER)) {
-      if (match[1] !== undefined) this.learnHost(unescapeXml(match[1]));
     }
   }
 

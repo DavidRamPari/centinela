@@ -490,6 +490,118 @@ describe('capture sanitizer: Sysmon for Linux (S15)', () => {
   });
 });
 
+describe("capture sanitizer: names next to Sysmon's markup (S15-R03)", () => {
+  const ctx: IngestContext = {
+    source: 'sysmon_linux',
+    host: 'h',
+    receivedAt: new Date('2026-10-21T19:10:00Z'),
+    timezone: 'UTC',
+  };
+  const line = (fields: Readonly<Record<string, string>>) =>
+    syslogLine(
+      sysmonXml(1, processCreate(fields), { computer: 'srv-andes-02' }),
+      undefined,
+      'srv-andes-02',
+    );
+  const readable = (text: string) => {
+    const result = sysmonLinuxParser.parse(text, ctx);
+    if (!result.ok) throw new Error(`${result.reason}: ${text.slice(-260)}`);
+    return result.event;
+  };
+
+  it.each([
+    [
+      'the working directory is a home folder',
+      { User: 'mtorres', CurrentDirectory: '/home/mtorres' },
+    ],
+    ['a command line ends in a home folder', { User: 'root', CommandLine: 'ls -la /home/jperez' }],
+    [
+      'a command line ends in a Windows profile',
+      { User: 'root', CommandLine: 'cat C:\\Users\\jperez' },
+    ],
+    [
+      'a command line ends in words an auth line has',
+      { User: 'root', CommandLine: 'logger session opened for user jperez' },
+    ],
+    ['a value ends in a UNC path', { User: 'root', CommandLine: 'mount \\\\srv-lima-07\\' }],
+  ])('keeps the XML whole when %s', (_label, fields) => {
+    // The name was learned with the `<` of `</Data>` after it, which went with it.
+    const { lines: out } = sanitize([line(fields)]);
+    const event = readable(out[0] ?? '');
+    expect(event.action).toBe('process_start');
+    for (const raw of ['mtorres', 'jperez', 'srv-lima-07', 'srv-andes-02']) {
+      expect(out[0]?.toLowerCase(), raw).not.toContain(raw);
+    }
+  });
+
+  it('learns a name a path ends in, and replaces it where nothing else marks it', () => {
+    const { lines: out } = sanitize([
+      line({ User: 'root', CommandLine: 'ls -la /home/jperez' }),
+      line({ User: 'root', CommandLine: 'chown -R jperez /srv/app' }),
+    ]);
+    // `jperez<` was the name learned, so the second line kept `jperez`.
+    expect(out.join('\n')).not.toContain('jperez');
+    const listed = String(readable(out[0] ?? '').fields.CommandLine);
+    expect(listed).toMatch(/^ls -la \/home\/user\d+$/);
+    const placeholder = listed.slice('ls -la /home/'.length);
+    expect(readable(out[1] ?? '').fields.CommandLine).toBe(`chown -R ${placeholder} /srv/app`);
+  });
+
+  it('replaces a name the XML escapes, with the placeholder it has outside the XML', () => {
+    const { lines: out } = sanitize([
+      line({ User: 'r&d-ops', CurrentDirectory: '/home/r&d-ops', CommandLine: 'id' }),
+      '2026-10-21T14:03:15.000000-05:00 srv-andes-02 sshd[4123]: Accepted password for r&d-ops from 192.168.1.50 port 50122 ssh2',
+    ]);
+    const text = out.join('\n');
+    // The XML holds `r&amp;d-ops`, which the name learned from it did not match.
+    expect(text).not.toContain('r&amp;d-ops');
+    expect(text).not.toContain('r&d-ops');
+    const event = readable(out[0] ?? '');
+    expect(event.user).toMatch(/^user\d+$/);
+    expect(event.fields.CurrentDirectory).toBe(`/home/${event.user ?? ''}`);
+    expect(out[1]).toContain(`Accepted password for ${event.user ?? ''} from`);
+  });
+
+  it('does the same inside a journal entry and in an event that was cut', () => {
+    const xml = sysmonXml(1, processCreate({ User: 'root', CommandLine: 'ls -la /home/jperez' }), {
+      computer: 'srv-andes-02',
+    });
+    const cut = syslogLine(
+      sysmonXml(
+        1,
+        processCreate({ User: 'root', CommandLine: 'tar czf /tmp/x.tgz /home/mtorres/secret' }),
+      ),
+    ).split('/secret')[0];
+    const { lines: out } = sanitize([
+      sysmonJournalEntry(xml, { _HOSTNAME: 'srv-andes-02' }),
+      cut ?? '',
+      line({ User: 'root', CommandLine: 'chown jperez:mtorres /srv/app' }),
+    ]);
+    const text = out.join('\n').toLowerCase();
+    for (const raw of ['jperez', 'mtorres', 'srv-andes-02']) expect(text, raw).not.toContain(raw);
+    const fromJournal = journaldParser.parse(out[0] ?? '', { ...ctx, source: 'journald' });
+    if (!fromJournal.ok) throw new Error(fromJournal.reason);
+    expect(fromJournal.event.fields.CommandLine).toMatch(/^ls -la \/home\/user\d+$/);
+    expect(readable(out[1] ?? '').fields['log.flags']).toBe('truncated');
+  });
+
+  it('stays linear on XML with long values and no end tags', () => {
+    const start = '<Event><System><EventID>1</EventID></System><EventData>';
+    const hostile = [
+      `${start}<Data Name="CommandLine">${'/home/a '.repeat(7_000)}`,
+      `${start}${'<Data Name="A">/home/x'.repeat(2_500)}`,
+      `${start}<Data Name="CommandLine">${'&amp;'.repeat(12_000)}</Data>`,
+      `${'<Event '.repeat(9_000)}`,
+      `<Event ${'a'.repeat(60_000)}`,
+    ];
+    const sanitizer = new Sanitizer();
+    const started = performance.now();
+    for (const text of hostile) sanitizer.learn(text);
+    for (const text of hostile) sanitizer.sanitize(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
 describe("capture sanitizer: the journal's identifiers (S15-R02)", () => {
   // machine-id(5): the machine ID "should be considered confidential, and must not be
   // exposed in untrusted environments". Every journal entry carries it, with the boot's.
