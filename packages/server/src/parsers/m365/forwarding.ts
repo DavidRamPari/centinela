@@ -12,10 +12,18 @@
  * organization's directory, unless an administrator made it a contact for an outside
  * address first, which this cannot see (S17, known gaps).
  *
+ * Whoever sets the forwarding chooses the address, so reading it fails closed (S17-R10):
+ * a piece with an `@` that is not a plain address (letters outside ASCII, a final dot, two
+ * `@`, an address literal) is still taken for an address, and it is outside unless its
+ * domain, brought to its ASCII form, is one of the organization's. Read as nothing, such
+ * an address would have passed for no forwarding at all.
+ *
  * Nothing here is a regular expression over the whole value: it is split on separators
  * and each piece is checked on its own, so a hostile value costs time in proportion to
  * its length.
  */
+
+import { domainToASCII } from 'node:url';
 
 /** Parameters that send mail on to another recipient. */
 export const FORWARDING_PARAMETERS: ReadonlySet<string> = new Set([
@@ -46,7 +54,28 @@ export function emailAddressOf(piece: string): string | undefined {
   return `${local}@${domain}`;
 }
 
-/** The email addresses in the forwarding parameters of a record, in order, without repeats. */
+/** Longest address kept (RFC 5321: 64 for the local part, 255 for the domain, and the sign). */
+export const MAX_ADDRESS_LENGTH = 320;
+
+/**
+ * What a piece with an `@` that is not a plain address is taken for: itself, lower-cased,
+ * with an `smtp:` prefix and a final dot removed and its domain in ASCII form when it has
+ * one (`exämple.net` becomes `xn--exmple-cua.net`). Undefined without an `@`, and for the
+ * sign alone, which a display name can hold.
+ */
+export function looseAddressOf(piece: string): string | undefined {
+  const text = piece.replace(/^smtp:/i, '').toLowerCase();
+  const at = text.lastIndexOf('@');
+  if (at < 0 || text.length < 2) return undefined;
+  const typed = text.slice(at + 1).replace(/\.$/, '');
+  const ascii = typed === '' ? '' : domainToASCII(typed);
+  return `${text.slice(0, at)}@${ascii === '' ? typed : ascii}`.slice(0, MAX_ADDRESS_LENGTH);
+}
+
+/**
+ * The addresses in the forwarding parameters of a record, in order, without repeats:
+ * plain email addresses, and anything else with an `@` as `looseAddressOf` reads it.
+ */
 export function forwardingAddresses(
   parameters: ReadonlyArray<{ name: string; value: string | number | boolean }>,
 ): string[] {
@@ -54,7 +83,7 @@ export function forwardingAddresses(
   for (const { name, value } of parameters) {
     if (typeof value !== 'string' || !FORWARDING_PARAMETERS.has(name.toLowerCase())) continue;
     for (const piece of value.split(SEPARATORS)) {
-      const address = emailAddressOf(piece);
+      const address = emailAddressOf(piece) ?? looseAddressOf(piece);
       if (address !== undefined) found.add(address);
       if (found.size >= MAX_FORWARDING_ADDRESSES) return [...found];
     }
@@ -90,6 +119,7 @@ export function forwardsOutside(
   if (own.length === 0) return undefined;
   return addresses.some((address) => {
     const domain = domainOf(address);
-    return domain !== undefined && !isInside(domain, own);
+    // An address whose domain cannot be read is not known to be inside.
+    return domain === undefined || !isInside(domain, own);
   });
 }

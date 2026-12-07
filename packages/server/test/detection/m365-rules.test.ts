@@ -210,6 +210,24 @@ describe('mail forwarded outside the organization', () => {
     expect(alerting([mailbox])).toEqual(['centinela-m365-mail-forwarding-external']);
   });
 
+  it('fires on an address written so that it is not a plain one (S17-R10)', () => {
+    for (const to of [
+      'drop@exämple.net',
+      'dröp@example.net',
+      '用户@例子.广告',
+      'drop@example.net.',
+      'drop@example.org@attacker.net',
+      'drop@[203.0.113.5]',
+    ]) {
+      expect(alerting([forwardingRule(at(0), 'ana@example.org', to)]), to).toEqual([
+        'centinela-m365-mail-forwarding-external',
+      ]);
+    }
+    // The organization's own domain written with a final dot, or a name without an address.
+    expect(alerting([forwardingRule(at(0), 'ana@example.org', 'luis@example.org.')])).toEqual([]);
+    expect(alerting([forwardingRule(at(0), 'ana@example.org', 'Ventas @ Lima')])).toEqual([]);
+  });
+
   it('does not fire inside the organization, for a refused cmdlet, or without forwarding', () => {
     expect(alerting([forwardingRule(at(0), 'ana@example.org', 'luis@example.org')])).toEqual([]);
     expect(

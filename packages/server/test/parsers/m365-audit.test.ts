@@ -18,6 +18,7 @@ import {
   emailAddressOf,
   forwardingAddresses,
   forwardsOutside,
+  looseAddressOf,
 } from '../../src/parsers/m365/forwarding.js';
 import { classifyOperation } from '../../src/parsers/m365/operations.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
@@ -236,6 +237,43 @@ describe('m365_audit parser', () => {
     expect(event.fields['m365.forward_external']).toBeUndefined();
   });
 
+  it('takes an address it cannot read for one outside the organization (S17-R10)', () => {
+    // Whoever sets the forwarding chooses the address. One written so that it is not a
+    // plain address must not pass for no forwarding at all.
+    const outside: Array<[string, string]> = [
+      ['drop@exämple.net', 'drop@xn--exmple-cua.net'],
+      ['dröp@example.net', 'dröp@example.net'],
+      ['用户@例子.广告', '用户@xn--fsqu00a.xn--4rr70v'],
+      ['drop@example.net.', 'drop@example.net'],
+      ['drop@example．net', 'drop@example.net'],
+      ['drop@example.org@attacker.net', 'drop@example.org@attacker.net'],
+      ['drop@[203.0.113.5]', 'drop@'],
+      ['drop@localhost', 'drop@localhost'],
+      ['a b@example.net', 'b@example.net'],
+    ];
+    for (const [typed, read] of outside) {
+      const event = parse(envelope(forwardingRule(AT, 'ana@example.org', typed)));
+      expect(event.fields['m365.forward_to'], typed).toBe(read);
+      expect(event.fields['m365.forward_external'], typed).toBe(true);
+    }
+    // The organization's own domain is inside however it is written.
+    for (const typed of ['luis@example.org.', 'luis@EXAMPLE．ORG', 'lüis@mail.example.org']) {
+      const event = parse(envelope(forwardingRule(AT, 'ana@example.org', typed)));
+      expect(event.fields['m365.forward_external'], typed).toBe(false);
+    }
+    // A recipient named without an address is still not one: a name, an alias, a lone sign.
+    for (const typed of ['Luis Pérez', 'lperez', 'Ventas @ Lima', '@']) {
+      const event = parse(envelope(forwardingRule(AT, 'ana@example.org', typed)));
+      expect(event.fields['m365.forward_to'], typed).toBeUndefined();
+      expect(event.fields['m365.forward_external'], typed).toBeUndefined();
+    }
+    expect(looseAddressOf('SMTP:Drop@Exämple.NET.')).toBe('drop@xn--exmple-cua.net');
+    expect(looseAddressOf('no address')).toBeUndefined();
+    expect(looseAddressOf('@')).toBeUndefined();
+    expect(looseAddressOf(`${'x'.repeat(8000)}@example.net`)).toHaveLength(320);
+    expect(forwardsOutside(['drop@'], DOMAINS, undefined)).toBe(true);
+  });
+
   it('keeps any other record, as other, with its own fields', () => {
     // The first record of the API reference's sample (record type 9), with placeholders.
     const sample = {
@@ -439,7 +477,15 @@ describe('m365_audit parser', () => {
       const started = performance.now();
       const event = parse(envelope(forwardingRule(AT, 'ana@example.org', value)));
       expect(performance.now() - started).toBeLessThan(200);
-      expect(event.fields['m365.forward_to']).toBeUndefined();
+      // Not a plain address, but it has an `@`: kept, cut, and outside (S17-R10).
+      expect(event.fields['m365.forward_to']).toHaveLength(320);
+      expect(event.fields['m365.forward_external']).toBe(true);
+      // The longest value a line can carry, made of what an IDN conversion works hardest on.
+      for (const domain of ['ä'.repeat(60_000), 'xn--'.repeat(15_000), '。'.repeat(60_000)]) {
+        const long = performance.now();
+        expect(looseAddressOf(`x@${domain}`)).toBeDefined();
+        expect(performance.now() - long).toBeLessThan(200);
+      }
     });
   });
 });
