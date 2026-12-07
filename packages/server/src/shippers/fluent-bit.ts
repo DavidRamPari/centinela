@@ -208,10 +208,14 @@ export const JOURNAL_TIME_KEY = 'date';
  * Centinela cannot be reached every failed try would add to what waits to be sent.
  *
  * Its entries are known by the program journald saw write them, `_EXE`: a name journald
- * reads from the kernel and no sender can set, unlike `SYSLOG_IDENTIFIER`. The value is a
- * path of letters, `/` and `-`, so it is its own regular expression; `^` because an entry
- * about Fluent Bit (sudo's, systemd's) names another program. A Fluent Bit installed
- * somewhere else is not matched: its messages are sent, and the rule needs its path.
+ * reads from the kernel and no sender can set, unlike `SYSLOG_IDENTIFIER`, so the rule
+ * hides only what that program writes about itself (what sudo or systemd log about it
+ * has their `_EXE`). The rule is `KEY REGEX`. The path holds letters, `/` and `-`, so it
+ * is its own expression, and `^` goes first for two reasons: the same path under another
+ * folder (`/home/…/opt/fluent-bit/bin/fluent-bit`) is another program, and Fluent Bit
+ * reads an expression that begins with `/` as `/expression/options` (`src/flb_regex.c`).
+ * A Fluent Bit installed somewhere else is not matched: its messages are sent, and the
+ * rule needs its path.
  */
 export const JOURNAL_OWN_ENTRIES = `_EXE ^${FLUENT_BIT_LINUX_PROGRAM}`;
 

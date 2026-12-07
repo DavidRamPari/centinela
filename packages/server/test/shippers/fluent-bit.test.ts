@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import {
+  JOURNAL_OWN_ENTRIES,
   ShipperConfigError,
   fluentBitConfig,
   parseServerUrl,
@@ -189,6 +190,9 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
         exclude: '_EXE ^/opt/fluent-bit/bin/fluent-bit',
       },
     ]);
+    // One key and one expression, which does not begin with `/`: Fluent Bit would read
+    // `/…/…` as an expression between slashes followed by its options.
+    expect(JOURNAL_OWN_ENTRIES).toMatch(/^_EXE \^\/[A-Za-z/-]+$/);
     const sent = (record: Record<string, unknown>) =>
       passesFilters(text, 'centinela.journald', record);
     const own = fluentBitOwnEntries('web-01', '2026-11-30T14:00:05.250000Z');
