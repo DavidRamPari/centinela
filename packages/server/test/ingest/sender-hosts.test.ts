@@ -71,4 +71,35 @@ describe("the hosts a collector's sender may name (S16-R08)", () => {
     );
     expect(streams.rows).toEqual([{ accepted: '3', rejected: '3' }]);
   });
+
+  it("scopes the collector's token to a device named by its IPv6 address (S16-R16)", async () => {
+    // A token's host patterns used to refuse `:`, so the best scope was `2001*`.
+    const created = await request(app)
+      .post('/api/tokens')
+      .send({ label: 'collector v6', sources: ['syslog'], hosts: ['edge-01', '2001:DB8::7'] })
+      .expect(201);
+    const { token, secret } = ingestTokenCreatedSchema.parse(created.body);
+    expect(token.hosts).toEqual(['edge-01', '2001:db8::7']);
+    const res = await request(app)
+      .post('/api/ingest?source=syslog&host=edge-01&ack=stored')
+      .set('Authorization', `Bearer ${secret}`)
+      .type('application/x-ndjson')
+      .send(
+        [
+          envelope('2001:db8::7', ['2001:db8::7']),
+          // The sender may name its whole network; the token allows the one device.
+          envelope('2001:db8::70', ['2001:db8::*']),
+        ].join('\n'),
+      )
+      .expect(200);
+    expect(ingestSummarySchema.parse(res.body)).toMatchObject({
+      accepted: 1,
+      rejected: 1,
+      rejections: [{ line: 2, reason: 'host not allowed for this token' }],
+    });
+    const { rows } = await db.pool.query<{ host: string }>(
+      `SELECT host FROM events WHERE host LIKE '2001:%' ORDER BY id`,
+    );
+    expect(rows.map((row) => row.host)).toEqual(['2001:db8::7']);
+  });
 });

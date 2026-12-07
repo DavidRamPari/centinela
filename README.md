@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs and the Windows event log (Security, Sysmon and PowerShell), detects attacks with 2,436 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
+Centinela is a small open-source SIEM: it ingests Linux auth logs, web server access logs, the Windows event log (Security, Sysmon and PowerShell) and syslog from network devices such as FortiGate firewalls, detects attacks with 2,436 Sigma rules and correlations, and shows each alert mapped to MITRE ATT&CK with a playbook in English or Spanish. You can run it on a laptop with three commands.
 
 ![The Overview: new alerts by severity and the ones to start with](docs/screenshots/overview.png)
 
@@ -32,7 +32,7 @@ Centinela is a learning project that implements the core of a SIEM end to end: i
 
 The operator's guide is [docs/SECURITY.md](docs/SECURITY.md).
 
-**Engineering practice.** TypeScript in strict mode with zod at every boundary; 1,374 tests in 97 files (Vitest, Supertest against a real PostgreSQL, React Testing Library); CI on every pull request (lint, typecheck, migrations, tests, build); and a decision record for every session ([docs/decisions](docs/decisions)).
+**Engineering practice.** TypeScript in strict mode with zod at every boundary; 2,192 tests in 138 files (Vitest, Supertest against a real PostgreSQL, React Testing Library); CI on every pull request (lint, typecheck, migrations, tests, build); and a decision record for every session ([docs/decisions](docs/decisions)).
 
 **A public dataset.** The same generator covered every rule folder of SigmaHQ (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance` and `rules-placeholder`): [DavidRamPari/sigma-playbooks](https://github.com/DavidRamPari/sigma-playbooks) holds bilingual playbooks for **3,784 of 3,804 rules**; Centinela's engine checked their test events wherever it supports the rule, and **14,660 of 14,661 fixtures pass (99.9%)**. The one that fails exposed a SigmaHQ rule that no event can match; SigmaHQ merged the fix ([SigmaHQ/sigma#6546](https://github.com/SigmaHQ/sigma/pull/6546)).
 
@@ -168,7 +168,7 @@ docker compose up -d --wait postgres
 npm run lint && npm run typecheck && npm run db:migrate && npm test && npm run build
 ```
 
-`npm test` runs 1,374 tests in 97 files across the four packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 23 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
+`npm test` runs 2,192 tests in 138 files across the five packages; database tests each create a throwaway schema. They cover every parser message type, every modifier and grammar construct, correlation windows at their boundaries, every API endpoint with its validation and pagination, authentication (lockout, CSRF, both cookie modes, a `401` for every protected route), the 23 scenarios end to end, the SigmaHQ regression samples, the content-pack fixtures, and the dashboard (i18n key parity, hostile strings rendered as text, keyboard navigation, contrast, the Content Security Policy). CI runs the same sequence on GitHub's two-CPU runner ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Roadmap and known gaps
 
@@ -183,7 +183,7 @@ Known gaps, from the session decision records:
 - **Firefox** was not reviewed; Chromium and WebKit were ([S7b-18](docs/decisions/S7b.md)).
 - One admin account without a second factor, and detection state in one process ([threat model](docs/THREAT_MODEL.md#residual-risks)).
 
-Next steps: the [roadmap](docs/ROADMAP.md) is the path to version 1.0. It starts with real ingestion: events shipped by Fluent Bit, syslog and Microsoft 365, detection on events that arrive out of order, and the Windows Security log.
+Next steps: the [roadmap](docs/ROADMAP.md) is the path to version 1.0. Its first phase, real ingestion, is well along: events shipped by Fluent Bit, syslog from network devices, detection on events that arrive out of order and the Windows Security log are in; Sysmon for Linux, journald and Microsoft 365 come next.
 
 ## Repository guide
 
@@ -193,6 +193,7 @@ Next steps: the [roadmap](docs/ROADMAP.md) is the path to version 1.0. It starts
 | `packages/server` | Express API, parsers, ingestion pipeline, detection engine, migrations |
 | `packages/web` | React dashboard (English and Spanish) |
 | `packages/loggen` | seeded demo data generator with ground truth |
+| `packages/collector` | syslog collector, its own process: TLS, TCP and UDP listeners, a spool on disk, forwarding to the ingest API ([example configuration](packages/collector/collector.example.yml)) |
 | `rules/` | vendored SigmaHQ rules (`sigma/`), Centinela's rules (`centinela/`, `correlation/`) |
 | `content/` | bilingual playbooks and test fixtures per rule ([content/README.md](content/README.md)) |
 | `data/mitre-attack/` | compact MITRE ATT&CK reference data |

@@ -21,9 +21,9 @@ Each session below is one Claude Code cloud session that ends with a pushed bran
 | S11 | Ingest v2 | S10, S12 | done (PRs #20 and #21) |
 | S12 | Live detection | S10 | done (PR #18) |
 | S13 | Windows event log | S10 | done (PR #22) |
-| S14 | Add a host with Fluent Bit | S11, S12, S13 | todo |
+| S14 | Add a host with Fluent Bit | S11, S12, S13 | done (PR #25) |
 | S15 | Sysmon for Linux and journald | S10 | todo |
-| S16 | Syslog receiver | S11, S12 | todo |
+| S16 | Syslog receiver | S11, S12 | done (PRs #24 and #26) |
 | S17 | Microsoft 365 connector | S11, S12 | todo |
 
 Status values: `todo`, `in progress`, `done (PR #n)`, `partial (see notes)`. David updates this table when he merges a session; sessions do not edit it (parallel edits to adjacent rows conflict).
