@@ -9,7 +9,7 @@ A capture is what a shipper really sent, kept as a test sample, so the parsers a
 
 `packages/server/test/captures/captures.test.ts` adds each capture's host through `POST /api/hosts`, sends the capture the way the host's generated configuration says (the same URI and header, gzip NDJSON, `ack=stored`) and checks the expectations in `captures.json`. It also fails if a capture holds an address, a SID, an e-mail address, an SSH key fingerprint or a journal machine or boot identifier that is not a placeholder.
 
-The two captures here now are built from Fluent Bit's documentation and source (`"recorded": false`): its `tail` record with the line under `message`, and the record its `winevtlog` input writes (`plugins/in_winevtlog/pack.c`). Replace them with recorded ones.
+The three captures here now are built from Fluent Bit's documentation and source (`"recorded": false`): its `tail` record with the line under `message`, the record its `winevtlog` input writes (`plugins/in_winevtlog/pack.c`), and its `systemd` record of a journal entry, with the fields journald documents and the entry's time under `date`, where the http output of a host's configuration writes it. Replace them with recorded ones.
 
 ## Record a capture with Fluent Bit
 
@@ -28,7 +28,13 @@ Use a test machine, never one with real users' data.
          mkdir: on
    ```
 
-   `format: plain` writes each record as one JSON object per line, the same record the `http` output sends, in a file named after its tag (`centinela.linux_auth`, `centinela.windows_event`). The token in the file is not used: revoke it in **Security** when you are done.
+   `format: plain` writes each record as one JSON object per line, the same record the `http` output sends, in a file named after its tag (`centinela.linux_auth`, `centinela.windows_event`). The journal is the exception: a journal entry's time is not one of its fields but the record's, which the `http` output of a host's configuration adds under `date` and `plain` leaves out. For `centinela.journald` use `format: out_file`, which writes `tag: [time, {record}]`, and put the time back into each record afterwards (the parser reads `date` as seconds too):
+
+   ```bash
+   sed 's/^[^:]*: //' centinela.journald | jq -c '.[1] + {date: .[0]}' > journald.ndjson
+   ```
+
+    The token in the file is not used: revoke it in **Security** when you are done.
 4. Create the folder where it keeps its place, as the add-host screen says (`sudo mkdir -p /var/lib/fluent-bit/centinela`; on Windows `New-Item -ItemType Directory -Force "C:\ProgramData\fluent-bit\centinela"`), and start Fluent Bit, which its packages do not put on the `PATH`: `sudo /opt/fluent-bit/bin/fluent-bit -c capture.yaml` on Linux, `& "C:\Program Files\fluent-bit\bin\fluent-bit.exe" -c capture.yaml` in PowerShell as an administrator on Windows. Then make the events you want to capture happen, for example:
    - Linux: a few failed SSH logins (`ssh nobody@localhost`), a successful one, `sudo -l` as a user without sudo;
    - Windows: a failed sign-in (`runas /user:nobody cmd`), a test account added to the local Administrators group, `whoami /priv` with Sysmon installed.
@@ -74,4 +80,4 @@ From S15 (`docs/decisions/S15.md`, S15-12), on a test machine with Ubuntu 24.04 
 - The same events from the journal, with the sshd and sudo entries of a failed and a successful SSH login and a sudo command: `journalctl -o json --all -t sysmon -t sshd -t sudo --since "15 minutes ago"`.
 - The same through Fluent Bit's `systemd` input, written to a file as above.
 
-Sanitize the three together. They replace the samples built in `packages/server/test/parsers/sysmon-linux-samples.ts`; `captures.json` cannot hold them until **Hosts → Add a host** offers `journald` and `sysmon_linux`.
+Sanitize the three together. They replace the samples built in `packages/server/test/parsers/sysmon-linux-samples.ts`, and the third replaces `fluent-bit/journald.ndjson`: **Hosts → Add a host** offers the journal now, so `captures.json` lists it. What to look at in the recorded one: which fields Fluent Bit sends for an entry, and whether any entry comes without `_SOURCE_REALTIME_TIMESTAMP`, so that its time is the record's.
