@@ -17,6 +17,7 @@ export const SOURCE_TYPES = [
   'windows_event',
   'syslog',
   'fortigate',
+  'm365_audit',
 ] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPES);
 export type SourceType = z.infer<typeof sourceTypeSchema>;

@@ -128,6 +128,9 @@ export const AUDIT_ACTIONS = [
   'ingest.upload',
   'host.create',
   'host.update',
+  'connector.create',
+  'connector.update',
+  'connector.delete',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

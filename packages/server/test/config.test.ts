@@ -8,6 +8,7 @@ import {
   DEV_INGEST_TOKEN,
   DEV_SESSION_SECRET,
   loadConfig,
+  parseConnectorKey,
 } from '../src/config.js';
 import { repoRoot } from '../src/paths.js';
 
@@ -255,6 +256,56 @@ describe('loadConfig', () => {
         ADMIN_PASSWORD_HASH: reordered,
       }).admin.passwordHash,
     ).toBe(reordered);
+  });
+
+  describe('CONNECTOR_SECRET_KEY (S17)', () => {
+    /** 32 bytes in standard base64, as `openssl rand -base64 32` prints them. */
+    const key = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 37 + 11) % 256));
+    const keyText = key.toString('base64');
+
+    it('is off by default, in development and in production', () => {
+      expect(loadConfig({}).connectors.secretKey).toBeNull();
+      const production = loadConfig({
+        NODE_ENV: 'production',
+        INGEST_TOKEN: strongToken,
+        DATABASE_URL: productionDb,
+        ...productionAuth,
+      });
+      expect(production.connectors.secretKey).toBeNull();
+    });
+
+    it('reads 32 bytes of standard base64', () => {
+      expect(loadConfig({ CONNECTOR_SECRET_KEY: keyText }).connectors.secretKey).toEqual(key);
+      expect(loadConfig({ CONNECTOR_SECRET_KEY: ` ${keyText}\n` }).connectors.secretKey).toEqual(
+        key,
+      );
+    });
+
+    it('refuses anything else, naming the variable and never the value', () => {
+      const bad = [
+        keyText.slice(0, -1),
+        `${keyText}=`,
+        keyText.replace(/=$/, ''),
+        Buffer.alloc(31, 7).toString('base64'),
+        Buffer.alloc(48, 7).toString('base64'),
+        key.toString('base64url'),
+        `${keyText.slice(0, 20)} ${keyText.slice(21)}`,
+        Buffer.alloc(32, 0).toString('base64'),
+        Buffer.alloc(32, 0x41).toString('base64'),
+        'dev-connector-key-change-me',
+      ];
+      for (const value of bad) {
+        expect(parseConnectorKey(value), value).toBeUndefined();
+        try {
+          loadConfig({ CONNECTOR_SECRET_KEY: value });
+          expect.unreachable(value);
+        } catch (err) {
+          expect(err).toBeInstanceOf(ConfigError);
+          expect(String(err)).toContain('CONNECTOR_SECRET_KEY');
+          expect(String(err)).not.toContain(value.trim());
+        }
+      }
+    });
   });
 
   it('never includes secret values in error messages', () => {

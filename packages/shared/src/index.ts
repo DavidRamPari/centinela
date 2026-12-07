@@ -6,3 +6,4 @@ export * from './api.js';
 export * from './attack.js';
 export * from './playbook.js';
 export * from './hosts.js';
+export * from './connectors.js';

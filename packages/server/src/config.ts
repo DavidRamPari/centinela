@@ -78,6 +78,24 @@ const intVar = (min: number, max: number, fallback: number) =>
 
 const ADMIN_USERNAME_PATTERN = /^[\x21-\x7e]{1,128}$/;
 
+/** Bytes of `CONNECTOR_SECRET_KEY` (S17): an AES-256 key. */
+export const CONNECTOR_KEY_BYTES = 32;
+
+/**
+ * `CONNECTOR_SECRET_KEY` (S17, ARCHITECTURE §15): 32 random bytes in standard base64, as
+ * `openssl rand -base64 32` prints them, which encrypt connector credentials. Undefined for
+ * anything else: other alphabets, missing padding, another length, or the same byte 32
+ * times (a placeholder such as `AAAA…`), which no random key is.
+ */
+export function parseConnectorKey(text: string): Buffer | undefined {
+  const value = text.trim();
+  // Buffer.from skips characters outside the alphabet without a word; check them first.
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(value)) return undefined;
+  const key = Buffer.from(value, 'base64');
+  if (key.length !== CONNECTOR_KEY_BYTES) return undefined;
+  return key.every((byte) => byte === key[0]) ? undefined : key;
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -129,6 +147,14 @@ const envSchema = z
     REORDER_MAX_EVENTS: intVar(1_000, 5_000_000, 100_000),
     MAX_FUTURE_SKEW_SECONDS: intVar(0, 604_800, 86_400),
     DETECTOR_CHECKPOINT_SECONDS: intVar(1, 3_600, 15),
+    CONNECTOR_SECRET_KEY: optionalString.pipe(
+      z
+        .string()
+        .refine((value) => parseConnectorKey(value) !== undefined, {
+          message: 'must be 32 random bytes in base64 (openssl rand -base64 32)',
+        })
+        .optional(),
+    ),
   })
   .superRefine((env, ctx) => {
     if (env.SESSION_IDLE_MINUTES > env.SESSION_MAX_HOURS * 60) {
@@ -262,6 +288,12 @@ export interface Config {
     /** How often the detector's state is saved while it changes. */
     checkpointMs: number;
   };
+  /**
+   * Connectors (S17): the key that encrypts their credentials, or null when
+   * `CONNECTOR_SECRET_KEY` is unset. Without it no connector runs and none can be added;
+   * the server says so when it starts.
+   */
+  connectors: { secretKey: Buffer | null };
 }
 
 const MINUTE_MS = 60_000;
@@ -328,6 +360,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       reorderMaxEvents: parsed.REORDER_MAX_EVENTS,
       maxFutureSkewMs: parsed.MAX_FUTURE_SKEW_SECONDS * 1000,
       checkpointMs: parsed.DETECTOR_CHECKPOINT_SECONDS * 1000,
+    },
+    connectors: {
+      secretKey:
+        parsed.CONNECTOR_SECRET_KEY === undefined
+          ? null
+          : (parseConnectorKey(parsed.CONNECTOR_SECRET_KEY) ?? null),
     },
   };
 }
