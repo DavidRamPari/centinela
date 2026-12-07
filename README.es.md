@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español**
 
-Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web y el registro de eventos de Windows (Seguridad, Sysmon y PowerShell), detecta ataques con 2,436 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
+Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web, el registro de eventos de Windows (Seguridad, Sysmon y PowerShell) y syslog de equipos de red como los firewalls FortiGate, detecta ataques con 2,436 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
 
 ![El Resumen: alertas nuevas por severidad y las primeras que conviene revisar](docs/screenshots/overview.png)
 
@@ -168,7 +168,7 @@ docker compose up -d --wait postgres
 npm run lint && npm run typecheck && npm run db:migrate && npm test && npm run build
 ```
 
-`npm test` ejecuta 1,374 pruebas en 97 archivos de los cuatro paquetes; cada prueba de base de datos crea un esquema desechable. Cubren cada tipo de mensaje de los parsers, cada modificador y construcción de la gramática, las ventanas de correlación en sus límites, cada endpoint de la API con su validación y paginación, la autenticación (bloqueo, CSRF, los dos modos de cookies, un `401` en cada ruta protegida), los 23 escenarios de punta a punta, las muestras de regresión de SigmaHQ, los casos del paquete de contenido y el panel (paridad de claves de i18n, cadenas hostiles mostradas como texto, navegación con teclado, contraste, la Content Security Policy). La CI ejecuta la misma secuencia en el runner de dos CPU de GitHub ([`ci.yml`](.github/workflows/ci.yml)).
+`npm test` ejecuta 1,374 pruebas en 97 archivos de los cinco paquetes; cada prueba de base de datos crea un esquema desechable. Cubren cada tipo de mensaje de los parsers, cada modificador y construcción de la gramática, las ventanas de correlación en sus límites, cada endpoint de la API con su validación y paginación, la autenticación (bloqueo, CSRF, los dos modos de cookies, un `401` en cada ruta protegida), los 23 escenarios de punta a punta, las muestras de regresión de SigmaHQ, los casos del paquete de contenido y el panel (paridad de claves de i18n, cadenas hostiles mostradas como texto, navegación con teclado, contraste, la Content Security Policy). La CI ejecuta la misma secuencia en el runner de dos CPU de GitHub ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Hoja de ruta y limitaciones conocidas
 
@@ -183,7 +183,7 @@ Limitaciones conocidas, tomadas de los registros de decisiones de cada sesión:
 - **Firefox** no se revisó; Chromium y WebKit sí ([S7b-18](docs/decisions/S7b.md)).
 - Una sola cuenta de administrador sin segundo factor, y el estado de detección en un solo proceso ([modelo de amenazas](docs/THREAT_MODEL.md#residual-risks)).
 
-Próximos pasos: la [hoja de ruta](docs/ROADMAP.md) es el camino a la versión 1.0. Empieza por la ingesta real: eventos enviados por Fluent Bit, syslog y Microsoft 365, detección con eventos que llegan desordenados, y el registro de seguridad de Windows.
+Próximos pasos: la [hoja de ruta](docs/ROADMAP.md) es el camino a la versión 1.0. Su primera fase, la ingesta real, va avanzada: ya están los eventos enviados por Fluent Bit, el syslog de equipos de red, la detección con eventos que llegan desordenados y el registro de seguridad de Windows; siguen Sysmon para Linux, journald y Microsoft 365.
 
 ## Guía del repositorio
 
@@ -193,6 +193,7 @@ Próximos pasos: la [hoja de ruta](docs/ROADMAP.md) es el camino a la versión 1
 | `packages/server` | API Express, parsers, pipeline de ingesta, motor de detección, migraciones |
 | `packages/web` | panel en React (español e inglés) |
 | `packages/loggen` | generador de datos de demostración con semilla y verdad de referencia |
+| `packages/collector` | colector de syslog en su propio proceso: escucha por TLS, TCP y UDP, guarda en disco lo pendiente y lo reenvía a la API de ingesta ([configuración de ejemplo](packages/collector/collector.example.yml)) |
 | `rules/` | reglas de SigmaHQ incluidas (`sigma/`) y reglas de Centinela (`centinela/`, `correlation/`) |
 | `content/` | guías de respuesta bilingües y casos de prueba por regla ([content/README.md](content/README.md)) |
 | `data/mitre-attack/` | datos de referencia compactos de MITRE ATT&CK |
