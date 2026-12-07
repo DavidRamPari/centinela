@@ -922,6 +922,48 @@ describe('Microsoft 365 connector', () => {
     });
   });
 
+  it('runs the other connectors when the row of one cannot be read (S17-R13)', async () => {
+    const seen: Array<{ level: string; details: Record<string, unknown>; message: string }> = [];
+    const pipeline = createPipeline({ pool: db.pool, detector: noDetection });
+    pipelines.push(pipeline);
+    const connectors = createConnectors({
+      pool: db.pool,
+      pipeline,
+      secretKey: KEY,
+      fetch: fake.fetch,
+      now: () => clock,
+      log: {
+        info: () => undefined,
+        warn: () => undefined,
+        error: (details, message) => seen.push({ level: 'error', details, message }),
+      },
+    });
+    services.push(connectors);
+    await addConnector(connectors);
+    // A second connector whose settings this version does not read: written by another
+    // version, or by hand.
+    const other = '01930f6e-8a4b-7c2d-9e1f-00000000c002';
+    await db.pool.query(
+      `INSERT INTO connectors (id, kind, name, settings, credentials)
+       SELECT $1, kind, 'm365-otro', settings || '{"pollSeconds": 5}', credentials
+         FROM connectors WHERE id = $2`,
+      [other, CONNECTOR_ID],
+    );
+    await connectors.runDue();
+    await expectEachOnce();
+    expect(await state()).toMatchObject({ failures: 0, lastError: null });
+    // Said once, however many times the scheduler comes by.
+    clock = new Date(NOW.getTime() + 15_000);
+    await connectors.runDue();
+    expect(seen).toEqual([
+      {
+        level: 'error',
+        details: { connector: 'm365-otro', id: other },
+        message: 'connector skipped: this version cannot read its stored settings',
+      },
+    ]);
+  });
+
   it('keeps the token for the next run, and asks again for new credentials', async () => {
     const { connectors } = process();
     await addConnector(connectors);

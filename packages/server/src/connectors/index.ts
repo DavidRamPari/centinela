@@ -224,6 +224,8 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     string,
     { fingerprint: string; token: { value: string; expiresAt: number } }
   >();
+  /** Rows the scheduler could not read and has said so about. */
+  const unreadable = new Set<string>();
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -414,7 +416,15 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   async function runDue(): Promise<void> {
     if (key === null || stopping) return;
     const at = now();
-    const due = await dueConnectors(pool, at, new Date(at.getTime() + LONGEST_WAIT_MS));
+    const due = await dueConnectors(pool, at, new Date(at.getTime() + LONGEST_WAIT_MS), (row) => {
+      // Said once for each row, not every fifteen seconds.
+      if (unreadable.has(row.id)) return;
+      unreadable.add(row.id);
+      log.error(
+        { connector: row.name, id: row.id },
+        'connector skipped: this version cannot read its stored settings',
+      );
+    });
     await Promise.allSettled(due.map((connector) => launch(connector, true)));
   }
 

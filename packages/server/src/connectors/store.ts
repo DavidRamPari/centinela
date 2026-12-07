@@ -14,6 +14,7 @@ import {
   type M365Settings,
 } from '@centinela/shared';
 import type { Pool, PoolClient } from 'pg';
+import { ZodError } from 'zod';
 import { toCount } from '../db/sql.js';
 
 export type Queryable = Pool | PoolClient;
@@ -206,6 +207,8 @@ export async function dueConnectors(
   db: Queryable,
   now: Date,
   tooFar: Date,
+  /** Told of a due row whose kind or settings do not validate; that row is left out. */
+  onUnreadable?: (row: { id: string; name: string }) => void,
 ): Promise<StoredConnector[]> {
   const { rows } = await db.query<ConnectorRow>(
     `SELECT ${COLUMNS} FROM connectors
@@ -214,7 +217,18 @@ export async function dueConnectors(
       ORDER BY next_run_at NULLS FIRST, name`,
     [DEFAULT_TENANT_ID, now, tooFar],
   );
-  return rows.map(fromRow);
+  const due: StoredConnector[] = [];
+  for (const row of rows) {
+    // One row another version wrote, or someone by hand, must not keep the scheduler
+    // from every other connector (S17-R13).
+    try {
+      due.push(fromRow(row));
+    } catch (err) {
+      if (!(err instanceof ZodError)) throw err;
+      onUnreadable?.({ id: row.id, name: row.name });
+    }
+  }
+  return due;
 }
 
 /**
