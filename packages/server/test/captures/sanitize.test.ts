@@ -603,8 +603,8 @@ describe("capture sanitizer: names next to Sysmon's markup (S15-R03)", () => {
 });
 
 describe("capture sanitizer: the journal's identifiers (S15-R02)", () => {
-  // machine-id(5): the machine ID "should be considered confidential, and must not be
-  // exposed in untrusted environments". Every journal entry carries it, with the boot's.
+  // machine-id(5) asks to treat the machine ID as confidential and to keep it out of
+  // untrusted environments. Every journal entry carries it, with the boot's.
   const MACHINE = '3b1e5f0a9c7d4e2f8a6b4c2d0e1f3a5b';
   const BOOT = '9f8e7d6c5b4a39281706f5e4d3c2b1a0';
   const SEQNUM = '6d0a7bd4a3c14c0d9d2a5b1e0f3c4a5b';

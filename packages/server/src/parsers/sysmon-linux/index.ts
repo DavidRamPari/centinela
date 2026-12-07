@@ -11,11 +11,10 @@
  * line can also be the bare `<Event>` XML. A header whose program is not `sysmon` is not a
  * Sysmon line and is rejected, as is XML that `xml.ts` does not accept.
  *
- * An event that ends early is read up to the cut and marked `log.flags: truncated`, the
- * mark Filebeat gives a line it cut (S15-R01): rsyslog cuts a message at its size limit,
- * 8 KB by default, and this parser reads `MAX_LINE_LENGTH` characters of a line. The rules
- * then see the fields before the cut, the last of them possibly in part, and none of the
- * fields after it.
+ * An event that ends early is read up to the cut and marked `log.flags: truncated`
+ * (S15-R01): rsyslog cuts a message at its size limit, 8 KB by default, and this parser
+ * reads `MAX_LINE_LENGTH` characters of a line. The rules then see the fields before the
+ * cut, the last of them possibly in part, and none of the fields after it.
  *
  * Time is Sysmon's `UtcTime`, else `SystemTime`, else the syslog header's; the host is the
  * event's `Computer`, else the header's, else the request's.
