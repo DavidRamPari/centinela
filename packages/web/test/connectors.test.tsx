@@ -30,6 +30,25 @@ function captureBodies(method: string, path: RegExp) {
   return bodies;
 }
 
+/**
+ * Nothing the page keeps holds the secret once it was sent (S17-R11): not the query cache,
+ * and not the mutation cache, which keeps the variables of every mutation for as long as
+ * the page shows its result and five minutes more.
+ */
+function expectSecretNotKept(queryClient: ReturnType<typeof renderApp>['queryClient']) {
+  const mutations = queryClient.getMutationCache().getAll();
+  expect(mutations.length).toBeGreaterThan(0);
+  for (const mutation of mutations) {
+    expect(JSON.stringify(mutation.state)).not.toContain(SECRET);
+    // What stands in for it there is empty by now.
+    const held = (mutation.state.variables as { secret?: { take(): string } } | undefined)?.secret;
+    if (held !== undefined) expect(held.take()).toBe('');
+  }
+  for (const query of queryClient.getQueryCache().getAll()) {
+    expect(JSON.stringify(query.state.data ?? null)).not.toContain(SECRET);
+  }
+}
+
 async function connector(name: string): Promise<HTMLElement> {
   return screen.findByRole('article', { name });
 }
@@ -94,7 +113,7 @@ describe('connectors page', () => {
   it('adds a connector: the secret is sent once, cleared at once and never shown', async () => {
     const user = userEvent.setup();
     const bodies = captureBodies('POST', /^\/api\/connectors$/);
-    const { container } = renderApp({ path: '/connectors', language: 'en' });
+    const { container, queryClient } = renderApp({ path: '/connectors', language: 'en' });
     await fillForm(user);
     const secret = screen.getByLabelText('Client secret');
     expect(secret).toHaveAttribute('type', 'password');
@@ -122,6 +141,7 @@ describe('connectors page', () => {
     for (const input of container.querySelectorAll('input, textarea')) {
       expect((input as HTMLInputElement).value).not.toContain(SECRET);
     }
+    expectSecretNotKept(queryClient);
     await user.click(screen.getByRole('button', { name: 'Add another' }));
     expect(screen.getByLabelText('Client secret')).toHaveValue('');
     expect(screen.getByLabelText('Name')).toHaveValue('');
@@ -179,7 +199,7 @@ describe('connectors page', () => {
   it('turns a connector off and replaces its secret without ever showing one', async () => {
     const user = userEvent.setup();
     const patches = captureBodies('PATCH', /^\/api\/connectors\//);
-    const { container } = renderApp({ path: '/connectors', language: 'en' });
+    const { container, queryClient } = renderApp({ path: '/connectors', language: 'en' });
     const card = await connector('m365-sucursal');
     await user.click(within(card).getByRole('button', { name: 'Turn off m365-sucursal' }));
     expect(await within(card).findByText('Turned off')).toBeInTheDocument();
@@ -198,6 +218,7 @@ describe('connectors page', () => {
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches).toEqual([{ enabled: false }, { credentials: { clientSecret: SECRET } }]);
     expect(container.innerHTML).not.toContain(SECRET);
+    expectSecretNotKept(queryClient);
   });
 
   it('removes a connector after asking', async () => {

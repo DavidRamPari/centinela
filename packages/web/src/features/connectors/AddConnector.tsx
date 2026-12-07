@@ -22,7 +22,7 @@ import { Checkbox, SelectField, TextArea, TextField } from '../../components/ui/
 import { Section } from '../../components/ui/Section';
 import { ErrorState } from '../../components/ui/States';
 import { useSingleFlight } from '../../lib/single-flight';
-import { useCreateConnector } from './hooks';
+import { oneTimeSecret, useCreateConnector } from './hooks';
 
 /** Turn auditing on (Microsoft 365 Business plans start with it off), then check it. */
 const AUDIT_COMMANDS = [
@@ -141,10 +141,12 @@ function AddConnectorForm({ onAdded }: { onAdded: (added: ConnectorSummary) => v
       );
       return;
     }
-    // The secret leaves the page's state as it leaves for the server, whatever the answer.
+    // The secret leaves the page's state as it leaves for the server, whatever the answer;
+    // what the mutation keeps of it is a holder that is empty once it was sent.
     setClientSecret('');
     setInvalid(null);
-    const value = body.data;
+    const { credentials, ...rest } = body.data;
+    const value = { body: rest, secret: oneTimeSecret(credentials.clientSecret) };
     flight.run(() =>
       create.mutateAsync(value, {
         onSuccess: (added) => {

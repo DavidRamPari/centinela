@@ -22,7 +22,7 @@ import { ErrorState } from '../../components/ui/States';
 import { StatusLine } from '../../components/ui/StatusLine';
 import { useFormat } from '../../lib/format';
 import { useSingleFlight } from '../../lib/single-flight';
-import { useRemoveConnector, useTestConnector, useUpdateConnector } from './hooks';
+import { oneTimeSecret, useRemoveConnector, useTestConnector, useUpdateConnector } from './hooks';
 
 export function ConnectorStatusLine({ status }: { status: ConnectorStatus }) {
   const { t } = useTranslation();
@@ -89,7 +89,7 @@ function ReplaceSecret({ connector, onDone }: { connector: ConnectorSummary; onD
     setInvalid(false);
     flight.run(() =>
       update.mutateAsync(
-        { id: connector.id, body: { credentials: { clientSecret } } },
+        { id: connector.id, body: {}, secret: oneTimeSecret(clientSecret) },
         { onSuccess: onDone },
       ),
     );
