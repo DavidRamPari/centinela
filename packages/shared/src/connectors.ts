@@ -93,7 +93,11 @@ const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 export const m365SettingsSchema = z.strictObject({
   tenantId: guidSchema,
   clientId: guidSchema,
-  contentTypes: z.array(m365ContentTypeSchema).min(1).max(M365_CONTENT_TYPES.length).transform(unique),
+  contentTypes: z
+    .array(m365ContentTypeSchema)
+    .min(1)
+    .max(M365_CONTENT_TYPES.length)
+    .transform(unique),
   domains: z.array(mailDomainSchema).min(1).max(MAX_CONNECTOR_DOMAINS).transform(unique),
   pollSeconds: z
     .number()

@@ -90,7 +90,12 @@ describe('connector schemas', () => {
   });
 
   it('take an M365 connector with its secret, and nothing else', () => {
-    const body = { kind: 'm365', name: 'm365-andes', settings, credentials: { clientSecret: SECRET } };
+    const body = {
+      kind: 'm365',
+      name: 'm365-andes',
+      settings,
+      credentials: { clientSecret: SECRET },
+    };
     expect(connectorCreateBodySchema.parse(body)).toMatchObject({ name: 'm365-andes' });
     expect(connectorCreateBodySchema.safeParse({ ...body, kind: 'gws' }).success).toBe(false);
     expect(connectorCreateBodySchema.safeParse({ ...body, extra: 1 }).success).toBe(false);
@@ -139,8 +144,10 @@ describe('connector schemas', () => {
       expect.arrayContaining(['credentials']),
     );
     expect(
-      connectorSummarySchema.safeParse({ ...summary, lastError: { code: 'nope', message: '', at: summary.createdAt } })
-        .success,
+      connectorSummarySchema.safeParse({
+        ...summary,
+        lastError: { code: 'nope', message: '', at: summary.createdAt },
+      }).success,
     ).toBe(false);
   });
 });

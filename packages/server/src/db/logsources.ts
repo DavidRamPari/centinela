@@ -7,6 +7,7 @@ import type { FieldValue, LogSource, SourceType } from '@centinela/shared';
 import {
   fortigateLogsources,
   linuxAuthLogsources,
+  m365Logsources,
   syslogLogsources,
   windowsLogsources,
 } from '../parsers/index.js';
@@ -39,5 +40,7 @@ export function logsourcesFor(
       );
     case 'fortigate':
       return fortigateLogsources(text(fields.type));
+    case 'm365_audit':
+      return m365Logsources();
   }
 }
