@@ -10,7 +10,7 @@ import { createDetector } from './detection/index.js';
 import { loadDotEnv } from './env.js';
 import { createLogger } from './logger.js';
 import { MONITOR_GRACE_MS, createMonitorRunner } from './monitors/index.js';
-import { createPipeline } from './pipeline/index.js';
+import { BACKGROUND_WORK_FAILED, createPipeline } from './pipeline/index.js';
 import { createRuleCatalog } from './pipeline/rule-catalog.js';
 import { createSseHub } from './realtime/hub.js';
 import { createShutdown } from './shutdown.js';
@@ -59,7 +59,7 @@ const pipeline = createPipeline({
     maxEvents: config.detection.reorderMaxEvents,
   },
   maxFutureSkewMs: config.detection.maxFutureSkewMs,
-  onBackgroundError: (err) => logger.error({ err }, 'evaluating buffered events failed'),
+  onBackgroundError: (err, work) => logger.error({ err, work }, BACKGROUND_WORK_FAILED[work]),
   // The alerts are held and written with the next write (S12-R08); dropped ones are lost.
   onAlertWriteError: ({ error, held, dropped }) =>
     logger.error({ err: error, held, dropped }, 'writing alerts failed'),

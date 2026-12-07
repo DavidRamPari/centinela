@@ -267,8 +267,11 @@ export interface OrchestratorOptions {
   /** Events dated further ahead of the receive time than this are rejected (default 24 h). */
   maxFutureSkewMs?: number;
   timers?: Timers;
-  /** Called when work that no request is waiting for fails (the idle release). */
-  onBackgroundError?: (err: unknown) => void;
+  /**
+   * Called when work fails that no request waits for, or that must not fail a call whose
+   * events are stored: `work` says which (see `BackgroundWork`).
+   */
+  onBackgroundError?: (err: unknown, work: BackgroundWork) => void;
   /**
    * Called when writing alerts fails (S12-R08). The alerts are held and written with the
    * next write, in order; an ingest call whose events were stored does not fail for it.
@@ -282,6 +285,27 @@ export interface OrchestratorOptions {
    */
   onEventWriteError?: (failure: EventWriteFailure) => void;
 }
+
+/**
+ * Work whose failure goes to `onBackgroundError` instead of failing an ingest call:
+ * - `idle-release`: evaluating buffered events when no call is running (S12);
+ * - `alert-publish`: telling the live view of alerts that are written (S11 review);
+ * - `event-refusal-report`: telling `onEventWriteError` of refused events, when the rest
+ *   of the batch is stored (S16-R17);
+ * - `stream-counters`: adding a call's counts to its stream, after its events are stored
+ *   (S16-R15). The stream then lacks that call's numbers, as it lacks those of every
+ *   call that failed.
+ */
+export type BackgroundWork =
+  'idle-release' | 'alert-publish' | 'event-refusal-report' | 'stream-counters';
+
+/** What the server's log says for each `BackgroundWork` that failed. */
+export const BACKGROUND_WORK_FAILED: Readonly<Record<BackgroundWork, string>> = {
+  'idle-release': 'evaluating buffered events failed',
+  'alert-publish': 'telling the live view of written alerts failed',
+  'event-refusal-report': 'reporting the events the database refused failed',
+  'stream-counters': "adding a call's counts to its stream failed; its events are stored",
+};
 
 interface PendingLine {
   lineNumber: number;
@@ -351,7 +375,7 @@ export function createOrchestrator(
       try {
         publisher.publish(event);
       } catch (err) {
-        options.onBackgroundError?.(err);
+        options.onBackgroundError?.(err, 'alert-publish');
       }
     }
   }
@@ -543,7 +567,7 @@ export function createOrchestrator(
         try {
           options.onEventWriteError?.({ error: refused[0]?.error, refused: lines });
         } catch (err) {
-          options.onBackgroundError?.(err);
+          options.onBackgroundError?.(err, 'event-refusal-report');
         }
       }
     }
@@ -625,13 +649,19 @@ export function createOrchestrator(
     await sinkAndPublish([], summary);
 
     if (streams && state.streamId !== null) {
-      await streams.record(state.streamId, {
-        accepted: summary.accepted,
-        rejected: summary.rejected,
-        late: summary.late,
-        lastEventTs: state.newestEventTime === undefined ? null : new Date(state.newestEventTime),
-        at: ctx.receivedAt,
-      });
+      // Every event of this call is stored and in the buffer by now. A call that failed
+      // here would be sent again, and its events stored and evaluated twice (S16-R15).
+      try {
+        await streams.record(state.streamId, {
+          accepted: summary.accepted,
+          rejected: summary.rejected,
+          late: summary.late,
+          lastEventTs: state.newestEventTime === undefined ? null : new Date(state.newestEventTime),
+          at: ctx.receivedAt,
+        });
+      } catch (err) {
+        options.onBackgroundError?.(err, 'stream-counters');
+      }
     }
     summary.durationMs = Math.round((performance.now() - started) * 100) / 100;
     return summary;
@@ -658,7 +688,7 @@ export function createOrchestrator(
         // Alerts held after a failed write are tried again here when nothing else writes.
         await sinkAndPublish([], counts);
         armIdleTimer();
-      }).catch((err: unknown) => options.onBackgroundError?.(err));
+      }).catch((err: unknown) => options.onBackgroundError?.(err, 'idle-release'));
     }, idleMs);
   }
 

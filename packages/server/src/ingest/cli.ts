@@ -13,7 +13,7 @@ import { ConfigError, loadConfig } from '../config.js';
 import { createPool } from '../db/pool.js';
 import { loadDotEnv } from '../env.js';
 import { createLogger } from '../logger.js';
-import { createPipeline } from '../pipeline/index.js';
+import { BACKGROUND_WORK_FAILED, createPipeline } from '../pipeline/index.js';
 import type { Detector, EventStore } from '../pipeline/types.js';
 import { formatSummary, parseCliArgs, USAGE, type IngestCliArgs } from './cli-options.js';
 import { readLines } from './lines.js';
@@ -54,6 +54,8 @@ async function main(argv: string[]): Promise<number> {
         // Held alerts are written by `drain()` or make it fail; dropped ones are reported here.
         onAlertWriteError: ({ error, held, dropped }) =>
           logger.error({ err: error, held, dropped }, 'writing alerts failed'),
+        // Failures that do not fail the run, such as the stream's counters (S16-R15).
+        onBackgroundError: (err, work) => logger.error({ err, work }, BACKGROUND_WORK_FAILED[work]),
       });
 
   try {
