@@ -116,10 +116,11 @@ describe('loggen CLI', () => {
     const b = run(['--small', '--seed', '9', '--out', second]);
     expect(a.status).toBe(0);
     expect(b.status).toBe(0);
-    expect(a.stdout).toContain('23 scenarios');
+    expect(a.stdout).toContain('24 scenarios');
     const treeA = readTree(first);
     const treeB = readTree(second);
     expect(Object.keys(treeA).sort()).toEqual([
+      'app-01/journal.jsonl',
       'bastion-01/auth.log',
       'db-01/auth.log',
       'ground-truth.json',

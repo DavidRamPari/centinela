@@ -4,6 +4,7 @@
  * byte-identical output.
  */
 import type { SourceType } from '@centinela/shared';
+import { generateBackgroundApp } from './background-app.js';
 import { generateBackgroundAuth } from './background-auth.js';
 import { generateBackgroundSecurity } from './background-security.js';
 import { generateBackgroundWeb } from './background-web.js';
@@ -52,7 +53,7 @@ export interface GeneratedFile {
 export interface GenerationResult {
   /**
    * Every line, each file's lines in time order (files in host order: auth, access, sysmon,
-   * security).
+   * security, journal).
    */
   lines: GeneratedLine[];
   files: GeneratedFile[];
@@ -96,7 +97,7 @@ export function generate(options: GeneratorOptions): GenerationResult {
   const collector = new LineCollector();
 
   // Scenarios first: in --small mode they decide where background traffic goes.
-  const ctx: ScenarioContext = { out: (id) => collector.forScenario(id), seed };
+  const ctx: ScenarioContext = { out: (id) => collector.forScenario(id), seed, startMs };
   const scale = days / SCHEDULE_DAYS;
   for (const [id, hours] of Object.entries(SCHEDULE_HOURS)) {
     const offsetSeconds = Math.round(hours * scale * 3600);
@@ -141,6 +142,7 @@ export function generate(options: GeneratorOptions): GenerationResult {
   generateBackgroundWeb(collector, seed, intervals);
   generateBackgroundWindows(collector, seed, intervals);
   generateBackgroundSecurity(collector, seed, intervals);
+  generateBackgroundApp(collector, seed, startMs, intervals);
 
   const byFile = new Map<string, GeneratedLine[]>();
   for (const line of collector.lines) {
@@ -153,7 +155,7 @@ export function generate(options: GeneratorOptions): GenerationResult {
   const files: GeneratedFile[] = [];
   const lines: GeneratedLine[] = [];
   for (const host of HOSTS) {
-    for (const file of ['auth', 'access', 'sysmon', 'security'] as const) {
+    for (const file of ['auth', 'access', 'sysmon', 'security', 'journal'] as const) {
       const list = byFile.get(`${host}/${file}`);
       if (!list) continue;
       // Array.prototype.sort is stable: equal timestamps keep their generation order.

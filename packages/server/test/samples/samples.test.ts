@@ -80,7 +80,9 @@ function groupTimes(
   return groups;
 }
 
-const rules = loadLiteRules(join(repoRoot, 'rules', 'sigma'), ['linux', 'web']);
+// The keyword rules of linux/builtin and the web rules; the Linux folders of Sysmon for
+// Linux (S15) use modifiers sigma-lite does not have and are checked with the real engine.
+const rules = loadLiteRules(join(repoRoot, 'rules', 'sigma'), ['linux/builtin', 'web']);
 const isFailedSsh = (e: NormalizedEvent) => e.action === 'ssh_login' && e.outcome === 'failure';
 
 describe('default sample (seed 42, 3 days)', () => {
@@ -126,8 +128,11 @@ describe('default sample (seed 42, 3 days)', () => {
   });
 
   it('makes every expected SigmaHQ rule match a line of its scenario', () => {
-    // Windows scenarios (S5) are checked with the real engine in test/detection/.
-    const linuxAndWeb = result.groundTruth.scenarios.filter((s) => !s.host.startsWith('ws-'));
+    // Windows scenarios (S5) and the Sysmon for Linux one on app-01 (S15) are checked with
+    // the real engine in test/detection/.
+    const linuxAndWeb = result.groundTruth.scenarios.filter(
+      (s) => !s.host.startsWith('ws-') && s.host !== 'app-01',
+    );
     for (const truth of linuxAndWeb) {
       const events = parsed.filter((p) => p.line.scenario === truth.id).map((p) => p.event);
       for (const expected of truth.expected.filter((name) => !name.startsWith('centinela-'))) {
@@ -140,8 +145,11 @@ describe('default sample (seed 42, 3 days)', () => {
   });
 
   it('background traffic matches no high or critical SigmaHQ rule', () => {
+    // app-01's background is checked with the real engine, at every level
+    // (test/detection/linux-server.test.ts, S15); its Sysmon XML would slow sigma-lite's
+    // wildcard regexes down for no gain.
     const offenders = parsed
-      .filter((p) => p.line.scenario === null)
+      .filter((p) => p.line.scenario === null && p.line.host !== 'app-01')
       .flatMap((p) =>
         matchingRules(rules, p.event)
           .filter((r) => r.level === 'high' || r.level === 'critical')
@@ -248,6 +256,7 @@ describe('small sample through the pipeline and PostgreSQL', () => {
     expect(Number(rows[0]?.count)).toBe(total);
     const hosts = await db.pool.query<{ host: string }>('SELECT DISTINCT host FROM events ORDER BY host');
     expect(hosts.rows.map((r) => r.host)).toEqual([
+      'app-01',
       'bastion-01',
       'db-01',
       'web-01',

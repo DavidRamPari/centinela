@@ -9,6 +9,8 @@
  * - sysmon.jsonl: one Sysmon event per line as JSON, with UTC times as Sysmon writes them
  *   (see `windows.ts`).
  * - security.jsonl: one Security log event per line as JSON (see `security-windows.ts`).
+ * - journal.jsonl: one journal entry per line as `journalctl -o json --all` writes it,
+ *   Sysmon for Linux's events among them (see `journal.ts` and `sysmon-linux.ts`).
  */
 import type { GeneratedLine, Host, LogFile } from './model.js';
 
@@ -108,5 +110,10 @@ export class LineCollector {
   /** One JSON line in `<host>/security.jsonl`, already formatted. */
   security(host: Host, tsUs: number, json: string): void {
     this.push(host, 'security', Math.round(tsUs), json);
+  }
+
+  /** One journal entry in `<host>/journal.jsonl`, already formatted. */
+  journal(host: Host, tsUs: number, json: string): void {
+    this.push(host, 'journal', Math.round(tsUs), json);
   }
 }
