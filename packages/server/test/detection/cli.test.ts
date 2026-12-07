@@ -31,7 +31,11 @@ describe('npm run rules:report', () => {
     expect(result.stdout).toContain('npm run rules:report');
     expect(result.stdout).toMatch(/sigma\/windows\/process_creation\s+1193 files/);
     expect(result.stdout).toMatch(/sigma\/windows\/builtin\/security\s+146 files/);
-    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/2416/);
+    expect(result.stdout).toMatch(/SigmaHQ rules compiled: \d+\/2552/);
+    expect(result.stdout).toMatch(/sigma\/linux\/process_creation\s+123 files/);
+    expect(result.stdout).toContain(
+      'Linux rules reading the parent process (SysmonForLinux#253): 12 (9 in a selection, 3 only in a filter)',
+    );
     expect(result.stdout).toMatch(/sigma\/windows\/registry\/registry_set\s+43\/43\s+files/);
     const report = readFileSync(join(scratch, 'report.md'), 'utf8');
     expect(report).toContain('# Rules report');
@@ -39,6 +43,7 @@ describe('npm run rules:report', () => {
     expect(report).toContain('## SigmaHQ regression samples');
     expect(report).toContain('| `sigma/windows/powershell/powershell_script` | 65 |');
     expect(report).toContain('`centinela-ssh-bruteforce-success` | temporal_ordered');
+    expect(report).toContain('## Linux rules that read the parent process');
   }, 120_000);
 
   it('exits 2 on unknown options', () => {

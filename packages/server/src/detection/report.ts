@@ -5,6 +5,7 @@
  * timestamps), so the committed report only changes when the rules or the engine do.
  */
 import type { RuleMeta } from '@centinela/shared';
+import { parentFieldUses, type ParentFieldUse } from './parent-fields.js';
 import type {
   RegressionFileResult,
   RegressionFolderResult,
@@ -102,6 +103,13 @@ export function sigmaHqCompileRate(ruleSet: RuleSet): { supported: number; total
   };
 }
 
+/** `N (S in a selection, F only in a filter)` for the parent-field section and the console. */
+function parentFieldCounts(uses: readonly ParentFieldUse[]): string {
+  const selection = uses.filter((u) => u.inSelection).length;
+  const filterOnly = uses.filter((u) => u.inFilter && !u.inSelection).length;
+  return `${uses.length} (${selection} in a selection, ${filterOnly} only in a filter)`;
+}
+
 /** Short text summary for the console. */
 export function reportSummary(input: ReportInput): string {
   const { ruleSet, regression, regressionFiles, regressionFolders } = input;
@@ -117,6 +125,7 @@ export function reportSummary(input: ReportInput): string {
     `SigmaHQ rules compiled: ${rate.supported}/${rate.total} (${percent(rate.supported, rate.total)})`,
     `Unsupported rules: ${unsupported.length}; load errors: ${ruleSet.errors.length}`,
     `Correlation rules: ${ruleSet.correlations.length} supported`,
+    `Linux rules reading the parent process (SysmonForLinux#253): ${parentFieldCounts(parentFieldUses(ruleSet))}`,
     `Regression samples: ${regression.filter((r) => r.passed).length}/${regression.length} events matched (${percent(regression.filter((r) => r.passed).length, regression.length)}); ${regressionFiles.filter((f) => f.passed).length}/${regressionFiles.length} files`,
     ...regressionFolders.map(
       (f) =>
@@ -223,6 +232,29 @@ export function buildRulesReport(input: ReportInput): string {
     out.push('| File | Reason |', '| --- | --- |');
     for (const error of [...ruleSet.errors].sort((a, b) => compare(a.path, b.path))) {
       out.push(`| \`${cell(error.path)}\` | \`${cell(error.reason)}\` |`);
+    }
+    out.push('');
+  }
+
+  const parentUses = parentFieldUses(ruleSet);
+  out.push(
+    '## Linux rules that read the parent process',
+    '',
+    "Sysmon for Linux logs a process started by a thread other than its parent's first with `-` in `ParentImage` and `ParentCommandLine` (microsoft/SysmonForLinux#253), and every child of a Java service is started that way ([DETECTION.md](DETECTION.md#sysmon-for-linux-and-the-parent-process)). These vendored rules read those fields: where a selection the condition needs reads them, the rule cannot match such a process; where only a filter does, the filter cannot exclude it.",
+    '',
+    `- Rules: ${parentFieldCounts(parentUses)}`,
+    '',
+  );
+  if (parentUses.length === 0) out.push('None.', '');
+  else {
+    out.push('| Rule | Title | Level | Fields | Read in |', '| --- | --- | --- | --- | --- |');
+    for (const use of parentUses) {
+      const where = [use.inSelection ? 'selection' : null, use.inFilter ? 'filter' : null]
+        .filter((w) => w !== null)
+        .join(', ');
+      out.push(
+        `| \`${cell(use.path.replace(/^rules\//, ''))}\` | ${cell(use.title)} | ${use.level} | ${use.fields.map((f) => `\`${f}\``).join(', ')} | ${where} |`,
+      );
     }
     out.push('');
   }
