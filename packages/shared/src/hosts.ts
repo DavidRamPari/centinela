@@ -163,9 +163,15 @@ export const FLUENT_BIT_STATE_DIR: Readonly<Record<ShipperSystem, string>> = {
   windows: 'C:\\ProgramData\\fluent-bit\\centinela',
 };
 
+/**
+ * Where the official Linux packages install Fluent Bit. A host that reads its journal
+ * leaves out the entries this program wrote, its own messages (S14b-R01).
+ */
+export const FLUENT_BIT_LINUX_PROGRAM = '/opt/fluent-bit/bin/fluent-bit';
+
 /** Where the official packages install Fluent Bit (it is not on the PATH). */
 const FLUENT_BIT_BINARY: Readonly<Record<ShipperSystem, string>> = {
-  linux: '/opt/fluent-bit/bin/fluent-bit',
+  linux: FLUENT_BIT_LINUX_PROGRAM,
   windows: '& "C:\\Program Files\\fluent-bit\\bin\\fluent-bit.exe"',
 };
 

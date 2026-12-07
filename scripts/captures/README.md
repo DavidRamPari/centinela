@@ -17,7 +17,7 @@ Use a test machine, never one with real users' data.
 
 1. Install Fluent Bit from its official page, <https://docs.fluentbit.io/manual/installation/getting-started-with-fluent-bit>, and verify the download as that page says: on Linux use its package repository and compare the signing key's fingerprint with the one on the page; on Windows compare `Get-FileHash` of the installer with the SHA256 the page lists.
 2. In Centinela, open **Hosts → Add a host**, choose the system and the sources, and save the configuration it gives you as `capture.yaml`.
-3. In `capture.yaml`, keep `service` and `inputs` and replace the whole `outputs` section with a file output, so nothing is sent anywhere:
+3. In `capture.yaml`, keep `service`, `inputs` and, where the journal is read, `filters`, and replace the whole `outputs` section with a file output, so nothing is sent anywhere:
 
    ```yaml
      outputs:

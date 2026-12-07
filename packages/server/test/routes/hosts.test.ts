@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { createTestApp } from '../helpers/app.js';
 import { TEST_USERNAME } from '../helpers/auth.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
+import { fluentBitOwnEntries, passesFilters } from '../helpers/fluent-bit.js';
 import { MAX_ACTIVE_TOKENS, createToken } from '../../src/auth/ingest-tokens.js';
 import { hostTokenLabel, hostTokenScope } from '../../src/routes/hosts.js';
 
@@ -376,6 +377,34 @@ describe('hosts API', () => {
         .type('text/plain')
         .send('x')
         .expect(403);
+      await db.pool.query(`DELETE FROM events WHERE source = 'journald'`);
+    });
+
+    it("gives a journal host a configuration that leaves Fluent Bit's own messages out (S14b-R01)", async () => {
+      const app01 = await addHost(
+        { ...LINUX_BODY, name: 'app-01', sources: ['journald'] },
+        'journald',
+      );
+      // After a delivery Fluent Bit writes its status and the answer's body, and as a
+      // service it writes them to the journal. Centinela takes them like any entry and
+      // answers with a body again, so sending them would make two more, every flush.
+      const own = fluentBitOwnEntries('app-01', '2026-11-30T14:00:05.250000Z');
+      const answer = await app01.send(own.map((entry) => JSON.stringify(entry)));
+      expect(answer).toMatchObject({ accepted: 2, rejected: 0 });
+      expect(JSON.stringify(answer)).not.toBe('');
+
+      // So the file tells Fluent Bit to leave its own entries out, and only those.
+      const sshd = {
+        SYSLOG_IDENTIFIER: 'sshd',
+        MESSAGE: 'Failed password for root from 203.0.113.45 port 40001 ssh2',
+        _COMM: 'sshd',
+        _EXE: '/usr/sbin/sshd',
+        _HOSTNAME: 'app-01',
+      };
+      const sent = [...own, sshd].filter((record) =>
+        passesFilters(app01.created.config.text, 'centinela.journald', record),
+      );
+      expect(sent).toEqual([sshd]);
       await db.pool.query(`DELETE FROM events WHERE source = 'journald'`);
     });
 

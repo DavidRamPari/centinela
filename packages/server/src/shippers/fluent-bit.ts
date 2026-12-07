@@ -8,7 +8,8 @@
  *   the systemd journal with the `systemd` input, each entry as journald names its fields,
  *   which the `journald` parser reads (§4.8). The journal's own time of an entry is not
  *   among its fields: Fluent Bit carries it as the record's time, so the output for the
- *   journal writes it under `date`, where the parser looks for it.
+ *   journal writes it under `date`, where the parser looks for it. A `grep` filter leaves
+ *   out the entries Fluent Bit itself wrote (`JOURNAL_OWN_ENTRIES`).
  * - Windows: `winevtlog` of the Security and Sysmon channels, with the event data as a map
  *   of named fields (`event_data_as_map`), which the `windows_event` parser reads (§4.4).
  * - One `http` output per source, since a request carries one source: NDJSON with gzip,
@@ -22,6 +23,7 @@
  */
 import {
   FLUENT_BIT_INSTALL_URL,
+  FLUENT_BIT_LINUX_PROGRAM,
   FLUENT_BIT_STATE_DIR,
   SHIPPER_SOURCES,
   fluentBitCommands,
@@ -197,6 +199,22 @@ function checkOptions(options: FluentBitOptions): ServerTarget {
  */
 export const JOURNAL_TIME_KEY = 'date';
 
+/**
+ * The rule of the `grep` filter that keeps Fluent Bit's own messages out of what the
+ * journal sends (S14b-R01). Its `http` output writes a line for every delivery (the
+ * status, then the answer's body) and for every one that failed, and run as a service it
+ * writes them to the journal, which this file reads: sent like any other entry, each
+ * delivery would make the next one, every flush for as long as the host runs, and while
+ * Centinela cannot be reached every failed try would add to what waits to be sent.
+ *
+ * Its entries are known by the program journald saw write them, `_EXE`: a name journald
+ * reads from the kernel and no sender can set, unlike `SYSLOG_IDENTIFIER`. The value is a
+ * path of letters, `/` and `-`, so it is its own regular expression; `^` because an entry
+ * about Fluent Bit (sudo's, systemd's) names another program. A Fluent Bit installed
+ * somewhere else is not matched: its messages are sent, and the rule needs its path.
+ */
+export const JOURNAL_OWN_ENTRIES = `_EXE ^${FLUENT_BIT_LINUX_PROGRAM}`;
+
 function output(target: ServerTarget, options: FluentBitOptions, source: SourceType): string[] {
   const uri = `${target.prefix}/api/ingest?source=${source}&host=${options.host}&ack=stored`;
   return [
@@ -281,6 +299,14 @@ export function fluentBitConfig(options: FluentBitOptions): ShipperConfig {
         `      storage.type: filesystem`,
       );
     }
+  }
+  if (sources.includes('journald')) {
+    lines.push(
+      `  filters:`,
+      `    - name: grep`,
+      `      match: ${q('centinela.journald')}`,
+      `      exclude: ${q(JOURNAL_OWN_ENTRIES)}`,
+    );
   }
   lines.push(`  outputs:`);
   for (const source of sources) lines.push(...output(target, options, source));
