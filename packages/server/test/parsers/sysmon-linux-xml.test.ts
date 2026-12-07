@@ -82,6 +82,7 @@ describe('readSysmonXml: the schema it is written for', () => {
       computer: 'host01',
       systemTime: '2026-10-21T19:03:12.130871000Z',
       data: PROCESS.map(([name, value]) => [name, value]),
+      cut: false,
     });
   });
 
@@ -125,6 +126,7 @@ describe('readSysmonXml: the schema it is written for', () => {
       computer: undefined,
       systemTime: undefined,
       data: [],
+      cut: false,
     });
   });
 
@@ -272,19 +274,31 @@ describe('readSysmonXml: hostile input', () => {
     expect(ms).toBeLessThan(BOUND_MS);
   });
 
+  // Input that ends after System is read up to the cut since the review (S15-R01,
+  // `sysmon-linux-cut.test.ts`); before that, the event cannot be told what it is.
   it.each([
-    ['in a start tag', '<Event><System><EventID>1</EventID></System><EventData><Data Name="Image"'],
     ['in an attribute value', '<Event><System><Provider Name="Linux-Sysm'],
     ['in an element name', '<Event><Sys'],
+    ['in the text of System', sysmonXml(PROCESS).slice(0, 300)],
+    ['at the start', '<'],
+  ])('rejects input that ends before System does: %s', (_label, text) => {
+    const { reason, ms } = timedRejection(text);
+    expect(reason).toBe('invalid Sysmon XML: unterminated');
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it.each([
+    ['in a start tag', '<Event><System><EventID>1</EventID></System><EventData><Data Name="Image"'],
     ['in text, as rsyslog cuts a long line', sysmonXml(PROCESS).slice(0, 700)],
     ['after the last element', sysmonXml(PROCESS).slice(0, -'</Event>'.length)],
     ['in the last end tag', sysmonXml(PROCESS).slice(0, -1)],
     ['in a reference', `${sysmonXml([['CommandLine', 'a']]).split('>a<')[0] ?? ''}>&am`],
-    ['at the start', '<'],
-  ])('rejects input that ends %s', (_label, text) => {
-    const { reason, ms } = timedRejection(text);
-    expect(reason).toBe('invalid Sysmon XML: unterminated');
-    expect(ms).toBeLessThan(BOUND_MS);
+  ])('reads input that ends %s up to the cut, in bounded time', (_label, text) => {
+    const started = performance.now();
+    const event = read(text);
+    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+    expect(event.cut).toBe(true);
+    expect(event.eventId).toBe(1);
   });
 
   it.each([

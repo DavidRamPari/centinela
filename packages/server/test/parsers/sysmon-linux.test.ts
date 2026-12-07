@@ -323,17 +323,20 @@ describe('sysmon_linux: lines it refuses', () => {
     expect(rejection('Oct 21 14:03:12 host01 sysmon: Sysmon started')).toBe(
       'not a Sysmon event (no <Event> element)',
     );
-    const cut = syslogLine(sysmonXml(1, processCreate())).slice(0, 900);
+    // Cut before System ends. A cut after it is read up to the cut (S15-R01).
+    const cut = syslogLine(sysmonXml(1, processCreate())).slice(0, 200);
     expect(rejection(cut)).toBe('invalid Sysmon XML: unterminated');
     const doctype = syslogLine(`<!DOCTYPE x [<!ENTITY a "b">]>${sysmonXml(1, processCreate())}`);
     expect(rejection(doctype)).toBe('invalid Sysmon XML: DOCTYPE not allowed');
   });
 
-  it('refuses a line longer than the parsers read, before reading it', () => {
-    const huge = syslogLine(sysmonXml(1, processCreate({ CommandLine: 'a'.repeat(1_000_000) })));
+  it('reads no more of a line than the parsers read, and does not refuse it for its length', () => {
+    // A megabyte that is not an event: cut at the length of a line, then refused as XML.
+    const attributes = Array.from({ length: 150_000 }, (_, i) => `a${i}="b"`).join(' ');
+    const huge = syslogLine(`<Event ${attributes}>`);
     expect(huge.length).toBeGreaterThan(MAX_LINE_LENGTH);
     const started = performance.now();
-    expect(rejection(huge)).toBe('line too long');
+    expect(rejection(huge)).toBe('invalid Sysmon XML: too many attributes');
     expect(performance.now() - started).toBeLessThan(250);
   });
 

@@ -22,8 +22,15 @@
  *
  * Rejected: a DOCTYPE, any other entity (so nothing is ever expanded or fetched), comments,
  * CDATA, processing instructions (the XML declaration included), a fourth level, text where
- * the schema has elements, input that ends early (a line rsyslog cut at its message size)
- * and anything after the event. Reasons are fixed strings and never quote the input.
+ * the schema has elements and anything after the event. Reasons are fixed strings and never
+ * quote the input.
+ *
+ * Input that ends early is not hostile: rsyslog cuts a message at its size limit, 8 KB by
+ * default, and a long command line passes it. When the input ends after `System` does, the
+ * event is read up to the cut and says so (`cut`): the `Data` elements that arrived whole,
+ * and what arrived of the value the cut fell in. Everything before the cut is checked as
+ * above. Input that ends before `System` does is rejected, because the event cannot be
+ * told what it is (S15-R01; the session rejected every cut event, S15-03).
  *
  * The reader makes one pass with an index, so its work is linear in the input, which it
  * refuses past `MAX_XML_LENGTH` before reading anything; the only patterns it applies are
@@ -55,6 +62,11 @@ export interface SysmonXmlEvent {
   systemTime: string | undefined;
   /** `Data` elements in document order: `Name` and decoded text. */
   data: Array<[name: string, value: string]>;
+  /**
+   * True when the input ended before the event did. `data` then holds what came before the
+   * cut, and its last value may be a part of what Sysmon wrote (S15-R01).
+   */
+  cut: boolean;
 }
 
 export type SysmonXmlResult = { ok: true; event: SysmonXmlEvent } | { ok: false; reason: string };
@@ -69,6 +81,20 @@ class XmlError extends Error {
 
 function fail(reason: string): never {
   throw new XmlError(`${PREFIX}${reason}`);
+}
+
+/** The input ended where the event went on: a cut line, which is not malformed XML. */
+class XmlCut extends XmlError {
+  /** What was read of the text of the element the cut fell in, when it fell in one. */
+  text: string | undefined;
+
+  constructor() {
+    super(`${PREFIX}unterminated`);
+  }
+}
+
+function cutShort(): never {
+  throw new XmlCut();
 }
 
 const LT = 0x3c; // <
@@ -122,7 +148,7 @@ class Reader {
   constructor(private readonly text: string) {}
 
   private code(): number {
-    if (this.pos >= this.text.length) fail('unterminated');
+    if (this.pos >= this.text.length) cutShort();
     return this.text.charCodeAt(this.pos);
   }
 
@@ -147,7 +173,7 @@ class Reader {
     const limit = Math.min(this.text.length, start + MAX_REFERENCE_LENGTH);
     let end = start;
     while (end < limit && this.text.charCodeAt(end) !== SEMICOLON) end += 1;
-    if (end >= this.text.length) fail('unterminated');
+    if (end >= this.text.length) cutShort();
     if (end === limit) fail('invalid reference');
     const body = this.text.slice(start, end);
     this.pos = end + 1;
@@ -237,7 +263,7 @@ class Reader {
     if (rest.startsWith('!DOCTYPE')) fail('DOCTYPE not allowed');
     if (rest.startsWith('!--')) fail('comment not allowed');
     if (rest.startsWith('![CDATA[')) fail('CDATA not allowed');
-    if (rest.length < 9 && '!DOCTYPE'.startsWith(rest)) fail('unterminated');
+    if (rest.length < 9 && '!DOCTYPE'.startsWith(rest)) cutShort();
     fail('markup not allowed');
   }
 
@@ -264,29 +290,40 @@ class Reader {
     return false;
   }
 
-  /** The text of a leaf element up to its end tag; another element there is a fourth level. */
+  /**
+   * The text of a leaf element up to its end tag; another element there is a fourth level.
+   * When the input ends first, the `XmlCut` it throws carries the text read so far.
+   */
   private leafText(tag: StartTag, depth: number): string {
     if (tag.selfClosing) return '';
     let value = '';
     let runStart = this.pos;
-    for (;;) {
-      const c = this.code();
-      if (c === LT) {
-        value += this.text.slice(runStart, this.pos);
-        if (this.text.charCodeAt(this.pos + 1) === SLASH) {
-          this.endTag(tag.name);
-          return value;
+    try {
+      for (;;) {
+        const c = this.code();
+        if (c === LT) {
+          value += this.text.slice(runStart, this.pos);
+          // The text is whole from here on, wherever the input ends.
+          runStart = this.text.length;
+          if (this.text.charCodeAt(this.pos + 1) === SLASH) {
+            this.endTag(tag.name);
+            return value;
+          }
+          // A start tag (or `<!`, `<?`) inside a leaf: checked by the same rules as any other.
+          this.startTag(depth + 1);
+          fail('too deeply nested');
         }
-        // A start tag (or `<!`, `<?`) inside a leaf: checked by the same rules as any other.
-        this.startTag(depth + 1);
-        fail('too deeply nested');
+        if (c === AMP) {
+          value += this.text.slice(runStart, this.pos) + this.reference();
+          runStart = this.pos;
+        } else {
+          this.pos += 1;
+        }
       }
-      if (c === AMP) {
-        value += this.text.slice(runStart, this.pos) + this.reference();
-        runStart = this.pos;
-      } else {
-        this.pos += 1;
-      }
+    } catch (error) {
+      // A reference the cut fell in is not part of the text: `pos` is still at its `&`.
+      if (error instanceof XmlCut) error.text = value + this.text.slice(runStart, this.pos);
+      throw error;
     }
   }
 
@@ -305,26 +342,36 @@ class Reader {
       computer: undefined,
       systemTime: undefined,
       data: [],
+      cut: false,
     };
     let eventIdText: string | undefined;
     let system = false;
+    let systemRead = false;
     let eventData = false;
-    if (!root.selfClosing) {
-      while (!this.nextChild('Event')) {
-        const child = this.startTag(2);
-        if (child.name === 'System' && !system) {
-          system = true;
-          eventIdText = this.system(child, event);
-        } else if (child.name === 'EventData' && !eventData) {
-          eventData = true;
-          this.eventData(child, event);
-        } else {
-          fail('unexpected element');
+    try {
+      if (!root.selfClosing) {
+        while (!this.nextChild('Event')) {
+          const child = this.startTag(2);
+          if (child.name === 'System' && !system) {
+            system = true;
+            eventIdText = this.system(child, event);
+            systemRead = true;
+          } else if (child.name === 'EventData' && !eventData) {
+            eventData = true;
+            this.eventData(child, event);
+          } else {
+            fail('unexpected element');
+          }
         }
       }
+      this.skipSpace();
+      if (this.pos < this.text.length) fail('content after the event');
+    } catch (error) {
+      // Cut after System: the event is what arrived of it (S15-R01). Before that it has
+      // no EventID to be read by, and anything else is not a cut.
+      if (!(error instanceof XmlCut) || !systemRead) throw error;
+      event.cut = true;
     }
-    this.skipSpace();
-    if (this.pos < this.text.length) fail('content after the event');
     if (!system) fail('missing System');
     if (eventIdText === undefined) fail('missing EventID');
     if (!/^\d{1,5}$/.test(eventIdText.trim())) fail('invalid EventID');
@@ -369,8 +416,17 @@ class Reader {
     while (!this.nextChild('EventData')) {
       const child = this.startTag(3);
       if (child.name !== 'Data') fail('unexpected element');
-      const text = this.leafText(child, 3);
       const name = child.attributes.get('Name');
+      let text: string;
+      try {
+        text = this.leafText(child, 3);
+      } catch (error) {
+        // The input ended in this element: what arrived of its value is kept.
+        if (error instanceof XmlCut && error.text !== undefined && name !== undefined) {
+          event.data.push([name, error.text]);
+        }
+        throw error;
+      }
       if (name !== undefined) event.data.push([name, text]);
     }
   }

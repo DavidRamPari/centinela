@@ -9,7 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { logsourcesFor } from '../../src/db/logsources.js';
 import { MAX_LINE_LENGTH } from '../../src/parsers/common.js';
 import { parserInputOf } from '../../src/parsers/index.js';
-import { MESSAGE_OMITTED_REASON, parseJournald } from '../../src/parsers/journald.js';
+import {
+  MAX_JOURNAL_ENTRY_LENGTH,
+  MESSAGE_OMITTED_REASON,
+  parseJournald,
+} from '../../src/parsers/journald.js';
 import { parseLinuxAuth } from '../../src/parsers/linux-auth.js';
 import { parseSysmonLinux } from '../../src/parsers/sysmon-linux/index.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
@@ -260,7 +264,8 @@ describe('journald: Sysmon for Linux', () => {
   });
 
   it('rejects Sysmon XML the reader refuses', () => {
-    const cut = sysmonXml(1, processCreate()).slice(0, 600);
+    // Cut before System ends. A cut after it is read up to the cut (S15-R01).
+    const cut = sysmonXml(1, processCreate()).slice(0, 200);
     expect(rejection(sysmonJournalEntry(cut))).toBe('invalid Sysmon XML: unterminated');
     expect(rejection(sysmonJournalEntry(`<!DOCTYPE x>${sysmonXml(1, processCreate())}`))).toBe(
       'invalid Sysmon XML: DOCTYPE not allowed',
@@ -464,11 +469,23 @@ describe('journald: entries it refuses', () => {
     expect(rejection(line)).toBe(reason);
   });
 
-  it('refuses a line longer than the parsers read, before parsing it', () => {
-    const huge = journalEntry({ MESSAGE: 'a'.repeat(MAX_LINE_LENGTH) });
+  it('refuses an entry longer than the longest it reads, before parsing it', () => {
+    const huge = journalEntry({ MESSAGE: 'a'.repeat(MAX_JOURNAL_ENTRY_LENGTH) });
     const started = performance.now();
     expect(rejection(huge)).toBe('line too long');
     expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it('reads an entry longer than a line, its message cut like every line (S15-R01)', () => {
+    const long = journalEntry({
+      MESSAGE: `Failed password for root from 203.0.113.45 ${'a'.repeat(MAX_LINE_LENGTH)}`,
+    });
+    expect(long.length).toBeGreaterThan(MAX_LINE_LENGTH);
+    const started = performance.now();
+    const parsed = parse(long);
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(parsed.message).toHaveLength(8_192);
+    expect(parsed.message.startsWith('Failed password for root from 203.0.113.45 a')).toBe(true);
   });
 
   it('copies none of the keys a sender chooses into the fields', () => {

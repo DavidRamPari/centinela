@@ -9,14 +9,19 @@
  * event per message (`outputxml.cpp`). The header is read like any syslog line (RFC 3164,
  * the RFC 3339 time rsyslog writes in its place, or RFC 5424, with or without `<PRI>`); a
  * line can also be the bare `<Event>` XML. A header whose program is not `sysmon` is not a
- * Sysmon line and is rejected, as are lines longer than `MAX_LINE_LENGTH` and XML that
- * `xml.ts` does not accept, such as an event rsyslog cut at its message size.
+ * Sysmon line and is rejected, as is XML that `xml.ts` does not accept.
+ *
+ * An event that ends early is read up to the cut and marked `log.flags: truncated`, the
+ * mark Filebeat gives a line it cut (S15-R01): rsyslog cuts a message at its size limit,
+ * 8 KB by default, and this parser reads `MAX_LINE_LENGTH` characters of a line. The rules
+ * then see the fields before the cut, the last of them possibly in part, and none of the
+ * fields after it.
  *
  * Time is Sysmon's `UtcTime`, else `SystemTime`, else the syslog header's; the host is the
  * event's `Computer`, else the header's, else the request's.
  */
 import type { IngestContext, Parser, ParseResult } from '../../pipeline/types.js';
-import { buildEvent, MAX_LINE_LENGTH, reject, sanitizeLine } from '../common.js';
+import { buildEvent, reject, sanitizeLine } from '../common.js';
 import { readSyslogHeader } from '../syslog/header.js';
 import { asciiLower } from '../windows/channels.js';
 import { parseWindowsTime } from '../windows/index.js';
@@ -38,6 +43,9 @@ export { readSysmonXml, type SysmonXmlEvent } from './xml.js';
 export const SYSMON_LINUX_PROGRAM = 'sysmon';
 
 export const NOT_SYSMON_LINE_REASON = 'not a Sysmon for Linux line';
+/** The field and the value that mark an event read up to a cut (S15-R01). */
+export const LOG_FLAGS_FIELD = 'log.flags';
+export const TRUNCATED_FLAG = 'truncated';
 export const OTHER_PROVIDER_REASON = 'not a Sysmon for Linux event (another provider)';
 
 export interface SysmonLinuxEvent {
@@ -83,11 +91,12 @@ export function readSysmonLinuxEvent(text: string): SysmonLinuxEvent | string {
     (time): time is string => time !== undefined,
   );
   const ts = times.map(parseWindowsTime).find((time) => time !== undefined);
+  if (xml.cut) parts.fields[LOG_FLAGS_FIELD] = TRUNCATED_FLAG;
   return { xml, parts, ts, invalidTime: ts === undefined && times.length > 0, computer };
 }
 
 export function parseSysmonLinux(raw: string, ctx: IngestContext): ParseResult {
-  if (raw.length > MAX_LINE_LENGTH) return reject('line too long');
+  // A longer line is cut at `MAX_LINE_LENGTH` here, and its event read up to the cut.
   const line = sanitizeLine(raw);
   const header = readSyslogHeader(line, {
     zone: ctx.timezone,

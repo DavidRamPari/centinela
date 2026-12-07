@@ -10,7 +10,8 @@
  * An entry is routed by `SYSLOG_IDENTIFIER` (else the trusted `_COMM`):
  *
  * - `sysmon`, with XML in MESSAGE: a Sysmon for Linux event, read and mapped exactly as the
- *   `sysmon_linux` parser does (`sysmon-linux/`). Only when journald's trusted `_COMM` is
+ *   `sysmon_linux` parser does (`sysmon-linux/`), an event that ends early included: it is
+ *   read up to the cut and marked `log.flags: truncated`. Only when journald's trusted `_COMM` is
  *   `sysmon` or absent and `_UID` is 0 or absent: any local user can log with that
  *   identifier (`logger -t sysmon`), and such an entry stays an ordinary message.
  * - anything else: classified like a line of auth.log (§4.1) with the syslog logsources of
@@ -22,6 +23,11 @@
  * or arrays when an entry repeats a field (the first value is used). `journalctl` writes
  * null for a field over 4,096 bytes unless it runs with `--all`: such a MESSAGE rejects the
  * entry with a reason that says so.
+ *
+ * An entry may be longer than a line: it holds its message inside JSON, as text or as one
+ * number per byte, and Sysmon writes events longer than a line (its README: "particularly
+ * large events (e.g. >64KB)"). Entries up to `MAX_JOURNAL_ENTRY_LENGTH` are read, and the
+ * message of each is cut at `MAX_LINE_LENGTH` like every line (S15-R01).
  *
  * Time: Sysmon's own time for its events; else `_SOURCE_REALTIME_TIMESTAMP` (when the
  * message was sent), `__REALTIME_TIMESTAMP` (when journald received it), the syslog
@@ -197,8 +203,15 @@ function isSysmonEntry(program: string | undefined, entry: JournalEntry, message
   return message.trimStart().startsWith('<');
 }
 
+/**
+ * The longest entry read: sixteen lines' worth, 1 MiB. A syslog datagram carries about
+ * 200 KB, so no entry Sysmon's message can make is longer, also when journald writes the
+ * message as one number per byte. A longer entry is rejected, not cut: cut JSON is not JSON.
+ */
+export const MAX_JOURNAL_ENTRY_LENGTH = 16 * MAX_LINE_LENGTH;
+
 export function parseJournald(raw: string, ctx: IngestContext): ParseResult {
-  if (raw.length > MAX_LINE_LENGTH) return reject('line too long');
+  if (raw.length > MAX_JOURNAL_ENTRY_LENGTH) return reject('line too long');
   let value: unknown;
   try {
     value = JSON.parse(raw);
