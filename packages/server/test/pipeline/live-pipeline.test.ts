@@ -342,10 +342,10 @@ describe('idle release', () => {
 
   it('reports a failure nobody is waiting for', async () => {
     vi.useFakeTimers();
-    const errors: unknown[] = [];
+    const errors: Array<[unknown, string]> = [];
     const { pipeline } = livePipeline({
       reorder: { idleMs: 1_000 },
-      onBackgroundError: (err) => errors.push(err),
+      onBackgroundError: (err, work) => errors.push([err, work]),
     });
     await pipeline.ingest([line(1, 'mallory', 'alert')], stored);
     // The detector breaks while nobody waits: the idle release reports it.
@@ -354,7 +354,8 @@ describe('idle release', () => {
     };
     await vi.advanceTimersByTimeAsync(1_000);
     expect(errors).toHaveLength(1);
-    expect(String(errors[0])).toContain('detector is broken');
+    expect(String(errors[0]?.[0])).toContain('detector is broken');
+    expect(errors[0]?.[1]).toBe('idle-release');
   });
 
   it('holds the alerts of a failed write and tries again on the idle timer (S12-R08)', async () => {

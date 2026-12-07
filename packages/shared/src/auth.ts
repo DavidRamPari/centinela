@@ -55,16 +55,18 @@ export const MAX_TOKEN_LABEL_LENGTH = 100;
 export const MAX_TOKEN_HOSTS = 100;
 
 /**
- * A host a scoped token may send for (ARCHITECTURE §9): a host name as `POST /api/ingest`
- * accepts it, or the start of one followed by `*`. Hosts compare without regard to case,
- * so patterns are stored lower-cased. Nothing here is ever compiled as a regex.
+ * A host a scoped token may send for (ARCHITECTURE §9): a host name as a request or one of
+ * its lines may carry it, or the start of one followed by `*`. A name holds letters,
+ * digits, `.`, `_` and `-`, and `:` for a device that names itself by an IPv6 address, as
+ * a collector sender's `hosts` do (S16-R16). Hosts compare without regard to case, so
+ * patterns are stored lower-cased. Nothing here is ever compiled as a regex.
  */
 export const tokenHostPatternSchema = z
   .string()
   .trim()
   .min(1)
   .max(256)
-  .regex(/^[A-Za-z0-9._-]*\*?$/, 'a host name, or the start of one followed by "*"')
+  .regex(/^[A-Za-z0-9._:-]*\*?$/, 'a host name, or the start of one followed by "*"')
   .toLowerCase();
 
 const unique = <T>(values: T[]): T[] => [...new Set(values)];

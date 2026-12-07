@@ -33,11 +33,13 @@ import { createRuleCatalog, type RuleCatalog } from './rule-catalog.js';
 import type { Detector } from './types.js';
 
 export type {
+  BackgroundWork,
   Pipeline,
   PipelineComponents,
   PipelineStats,
   RestoreSummary,
 } from './orchestrator.js';
+export { BACKGROUND_WORK_FAILED } from './orchestrator.js';
 export type { RuleCatalog, RuleDetail } from './rule-catalog.js';
 export * from './types.js';
 
