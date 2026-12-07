@@ -35,6 +35,7 @@ const DEFAULT_HOST: Readonly<Record<SourceType, string>> = {
   windows_event: 'ws-0142',
   syslog: 'db-01',
   fortigate: 'fw-01',
+  m365_audit: 'm365-andes',
 };
 
 export default function IngestPage() {
