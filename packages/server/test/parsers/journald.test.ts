@@ -400,6 +400,21 @@ describe('journald: values, time and host', () => {
     }
   });
 
+  it("gives crontab's messages the cron service, where SigmaHQ's cron rule reads them", () => {
+    const replace = parse(
+      journalEntry({
+        SYSLOG_IDENTIFIER: 'crontab',
+        SYSLOG_FACILITY: '9',
+        MESSAGE: '(user01) REPLACE (user01)',
+        _COMM: 'crontab',
+      }),
+    );
+    expect(replace.logsources).toEqual([
+      { product: 'linux', service: 'cron' },
+      { product: 'linux', service: 'syslog' },
+    ]);
+  });
+
   it('is an object source: an NDJSON object reaches it whole', () => {
     expect(parserInputOf('journald')).toBe('object');
   });
