@@ -19,6 +19,7 @@ flowchart LR
     B[nginx / Apache access logs]
     C[Windows event log JSON]
     E[Syslog: firewalls, servers]
+    MS[Microsoft 365 unified audit log]
   end
   A --> FB[Fluent Bit on each host]
   B --> FB
@@ -30,6 +31,8 @@ flowchart LR
   E --> CO[Syslog collector, its own process: TLS, TCP, UDP, disk spool]
   CO --> I
   I[Ingest: POST /api/ingest or CLI] --> P[Parsers to NormalizedEvent]
+  MS -->|polled over HTTPS| CN[Connectors: scheduler, sealed credentials, position]
+  CN --> P
   P --> S[(events)]
   P --> D[Sigma matchers]
   R[rules/*.yml] --> D
@@ -66,7 +69,7 @@ centinela/
       src/
         config.ts  logger.ts  app.ts  index.ts
         pipeline/              interfaces and orchestrator (S0, finalized in S4)
-        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13), syslog/, fortigate/ (S16)
+        parsers/               linux_auth, nginx/apache access, windows/ (sysmon, windows_event; S1, S5, S13), syslog/, fortigate/ (S16), m365/ (S17)
         ingest/                HTTP router and CLI (S1)
         detection/             loader, compiler, matcher, correlation, alerts (S2)
         db/                    migration runner, events-write (S1), queries and alert sink (S4)
@@ -77,6 +80,7 @@ centinela/
         shippers/              the Fluent Bit configuration of a host (S14)
         monitors/              checks on Centinela's own inputs, raising system alerts (S14)
         captures/              the capture sanitizer, npm run captures:sanitize (S14)
+        connectors/            sources Centinela polls: scheduler, sealed credentials, m365/ (S17)
     web/
       src/
         app/  pages/  features/<area>/  components/ui/  api/  i18n/  mocks/
@@ -103,6 +107,7 @@ export interface IngestContext {
   stream?: { kind: StreamKind; tokenId: string | null };  // who delivers (§8.1); default: the command line
   ack?: 'evaluated' | 'stored';                            // when the call ends (§6.2); default 'evaluated'
   acceptsHost?: (host: string) => boolean;                 // a scoped token's hosts (§9); events outside are rejected
+  store?: EventStore;      // this call's own store instead of the pipeline's (S17, below); at most one batch
 }
 
 export type StreamKind = 'token' | 'upload' | 'cli' | 'collector' | 'connector';
@@ -212,6 +217,8 @@ Orchestrator order per batch (up to 1,000 lines): parse each line → reject an 
 
 An event the database can never store does not fail its batch (S16-R09). `EventStore.insertMany` writes a batch with one multi-row insert. When PostgreSQL refuses the data itself (SQLSTATE class 22, 23 or 54, the classes of the next paragraph), the store writes the batch again in one transaction: each group behind a savepoint, a refused group rolled back and stored as two halves, groups of eight or fewer one event at a time, until the events PostgreSQL refuses on their own are known. It returns those and commits the rest. The orchestrator rejects their lines with `refused by the database: <class> (SQLSTATE <code>)`, where the class is PostgreSQL's name for it (`data exception`, `integrity constraint violation`, `program limit exceeded`) and never its message, which can quote the value; `onEventWriteError` hears the error itself (the server logs it, with the index or constraint that refused). A refused event is counted once, in `IngestSummary.rejected` and in the stream's `rejected`, is not stored, and so never reaches the reorder buffer, the detector, a checkpoint or a restart. Any other failure (a lost connection, a deadlock, a full disk, an error Centinela does not know) rolls the transaction back and fails the call, as before: nothing of that batch is stored, and the shipper sends it again. The search costs about two inserts for each halving around a refused event: 23 for one among 1,000 and never more than 1,255 for a batch, which all 1,000 refused reach and one refused event in every eight nearly does, so the work grows with the refused events and not with their square (`test/db/events-write.test.ts`). The transaction's client is listened to while it is held: a connection lost during the search fails the call like any other failure, where an `error` event nobody listened for ended the server (`withTransaction`, S16-R12).
 
+A call may bring its own `EventStore` (`IngestContext.store`, S17): the orchestrator then writes that call's events with it instead of its own. A connector uses it to write each chunk of records and the position that counts them in one transaction (§2.6), so a call with a store holds at most one batch of lines; the store throws if it is called twice. Everything after the insert (rejected lines, the reorder buffer, detection) is the same as for any call.
+
 A failed `AlertSink.upsert` does not fail the call (S11, closing S12-R08). Its events are stored and the detector has counted them, so nothing would raise those alerts again: the orchestrator holds the candidates and writes them, in order and before any newer one, with the next write: the next batch, the end of the next call, the idle release, `drain` or `checkpoint`. Held candidates are tried again before every newer write, and on their own at most once per queued task. When PostgreSQL refuses the data itself (SQLSTATE class 22, data exception; 23, integrity constraint violation; or 54, program limit exceeded, such as a value too large for an index), the candidates are written one at a time and the ones it refuses are dropped and reported, so one bad alert cannot block every later one; any other failure (a dropped connection, a deadlock, a read-only standby during a failover, a lock timeout) holds them. At most 10,000 candidates are held; past that the oldest are dropped and reported. `onAlertWriteError` hears every failure (the server logs it). No checkpoint is saved while candidates are held: after a restart the last checkpoint is still before their events, which are evaluated again. `drain()` rejects with `AlertWriteError` while candidates are still held, so a command-line run fails instead of ending without its alerts. Publishing written alerts to the live view never throws into this: a publisher error is reported through `onBackgroundError`, so it cannot pass for a failed write and have the alerts written twice.
 
 Wiring: `packages/server/src/pipeline/index.ts` (S0) exports `createPipeline(overrides?)`, which assembles the default implementation of each interface from its owner's module:
@@ -268,6 +275,25 @@ The host name must match the ingest endpoint's rule (`^[A-Za-z0-9._-]{1,255}$`).
 
 What Centinela observes about hosts and how it notices one going quiet are in §8.3 and §7.1. Captures of what Fluent Bit really sends live in `scripts/captures/` (§13).
 
+### 2.6 Connectors (S17)
+
+A connector is a source Centinela reads by polling it itself, instead of waiting for a shipper: `packages/server/src/connectors/`, one kind so far, `m365` (Microsoft 365's unified audit log, `docs/decisions/S17.md`). It is marked experimental: it was built from Microsoft's documentation, without a tenant to record from.
+
+- **Row** (`connectors`, §8.4): kind, name, settings, credentials sealed with `CONNECTOR_SECRET_KEY`, position, last run, last success, last error, failures in a row and next run. The name is the host of its events and of its delivery stream (kind `connector`, §8.1), lower-cased, and cannot change; nor can a Microsoft 365 connector's tenant, since the position belongs to that tenant's feed (S17-12).
+- **Credentials** (`secrets.ts`): AES-256-GCM from Node's `crypto` under a key HKDF-SHA256 derives from `CONNECTOR_SECRET_KEY` (32 random bytes, base64), a random 96-bit nonce, a 128-bit tag, and the organization, connector id and kind as additional data, stored as `version || nonce || tag || ciphertext`. They are write-only: no answer, log line, error or audit row carries them. Without the key nothing runs and nothing can be added (§9), and the server says why when it starts: an error in production when connectors exist, a warning otherwise. A key that changed cannot open them: the connector shows `unavailable` and asks for its secret again.
+- **Scheduler** (`index.ts`): on the wall clock, outside the deterministic detection engine, like the monitors (§7.1). Every 15 seconds it runs each enabled connector whose next run is due, one run per connector at a time. A run that succeeds is due again after the connector's interval (60 to 3,600 seconds, 300 by default); one that fails waits 1, 2, 4 ... up to 60 minutes, or what `Retry-After` asks on a `429` (1 second to 1 hour). A change through the API makes it due at once and forgets its backoff. The network work happens before anything reaches the pipeline, so a slow, throttled or failing source never holds back shippers or detection. Stopping the server aborts runs in progress and waits for them.
+- **Writing** (`ingestChunk`): records go to the pipeline in chunks of at most 1,000, one ingest call each, with source `m365_audit`, the connector's name as host, `ack: 'stored'`, a `connector` stream, and a store of the call's own (§2.3) that inserts the events and writes the position in one transaction. A restart at any point resumes after the last chunk committed and never stores a record twice.
+- **Errors** (`describeFailure`): a run's error is one of `auth_failed`, `forbidden`, `throttled`, `unavailable`, `invalid_response`, `subscription`, `credentials_unreadable`, `missing_key`, `storage` or `internal`, with a message in Centinela's words plus codes checked by pattern (HTTP status, `AF20022`, `AADSTS7000215`, `ECONNRESET`, a SQLSTATE), never the source's own text, which can quote what was sent. An error of unknown origin says to read the server's log, where it is logged whole. Status: `waiting` before the first run, `ok`, `failing`, `throttled`, `disabled`, or `unavailable` without the key or with credentials the key cannot open.
+
+The Microsoft 365 connector (`m365/`) reads the Office 365 Management Activity API with an application the organization registers (permission `ActivityFeed.Read`, a client secret):
+
+1. A token from `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` (client credentials, `scope=https://manage.office.com/.default`), kept until five minutes before it expires, between runs too, for the same credentials.
+2. `GET subscriptions/list`, and `POST subscriptions/start?contentType=` for each content type the settings name that is not enabled (`Audit.AzureActiveDirectory` and `Audit.Exchange` by default; `Audit.SharePoint` and `Audit.General` on request). Centinela never stops a subscription.
+3. Per content type: finish the blob in progress, then `GET subscriptions/content?contentType=&startTime=&endTime=` in windows of at most 24 hours from the position's `listedTo` minus one hour (a new connector: the last 24 hours; never further back than Microsoft's seven days), following `NextPageUri`; then `GET` each blob not stored yet, oldest `contentCreated` first.
+4. A blob's records are sorted by `CreationTime` and `Id` and stored in chunks with the position: per content type `listedTo`, `done` (the blobs of the last hour already stored, at most 20,000) and `current` (the blob being stored and how many of its records are); `lost` counts what could never be read.
+
+Every request carries `PublisherIdentifier`, the tenant's own id, has a 60-second deadline and a size limit on its answer (8 MiB, 64 MiB for a blob); a listing follows at most 500 pages. Every answer is checked with zod. A URL Microsoft hands back gets the token only when it is `https://manage.office.com/api/v1.0/<this tenant>/activity/feed/...` (or `/api/v1/`), without port, user or fragment. `401` and `403` are `forbidden` (a `401` drops the cached token), `429` is `throttled` with its `Retry-After`, `AF20022` and `AF20023` are `subscription`, other `5xx` and network failures `unavailable`. A blob that is gone (`AF20050`, `AF20051`), larger than 64 MiB, not JSON or not a list is passed and counted in `lost`, since it would fail the same way every time; a connector stopped for more than seven days counts the gap the same way and logs it.
+
 ## 3. Data model (`packages/shared`)
 
 All types are inferred from zod schemas so the server validates and the web client parses with the same definitions.
@@ -276,7 +302,8 @@ All types are inferred from zod schemas so the server validates and the web clie
 
 ```ts
 export type SourceType = 'linux_auth' | 'nginx_access' | 'apache_access' | 'sysmon' | 'windows_event'
-  | 'syslog' | 'fortigate';  // the last two came with S16
+  | 'syslog' | 'fortigate'   // came with S16
+  | 'm365_audit';            // came with S17
 export type EventCategory = 'authentication' | 'iam' | 'session' | 'process' | 'web' | 'network' | 'file'
   | 'configuration' | 'registry' | 'driver' | 'library' | 'other';  // ECS values; the last four came with S13
 export type Outcome = 'success' | 'failure' | 'unknown';
@@ -314,6 +341,7 @@ export interface NormalizedEvent {
 | ECS syslog | `log.syslog.priority`, `log.syslog.facility.code`, `log.syslog.facility.name`, `log.syslog.severity.code`, `log.syslog.severity.name`, `log.syslog.version`, `log.syslog.hostname`, `log.syslog.appname`, `log.syslog.procid`, `log.syslog.msgid`, `log.syslog.structured_data` | `syslog`, `fortigate` |
 | Collector | `syslog.product`, `syslog.transport` (`udp`, `tcp`, `tls`, `mtls`), `syslog.peer` (the sender's address) | `syslog`, `fortigate` received by the collector |
 | FortiGate | every pair under FortiOS's name (`type`, `subtype`, `logid`, `action`, `cfgpath`, `srcip`, `dstport`, `user`, `msg`, ...); `observer.*`, `destination.ip`, `destination.port`, `network.transport` | `fortigate` |
+| Microsoft 365 | the record's scalar properties under their own names (`Operation`, `Workload`, `ResultStatus`, `UserId`, `ApplicationId`, ...), the pairs of `ExtendedProperties` and `Parameters` (`RequestType`, `ForwardTo`), `ModifiedProperties.<Name>.NewValue` and `.OldValue`; `event.provider`, `event.code`, `organization.id`, `user.target.name`, `m365.role`, `m365.forward_to`, `m365.forward_external` (§4.7) | `m365_audit` |
 
 SigmaHQ rules use Sigma field names or keyword lists (matched against `message`). Centinela's own rules use the ECS-style keys.
 
@@ -385,7 +413,7 @@ The SigmaHQ commit is the one recorded in `rules/sigma/README.md`.
 
 ## 4. Log sources and parsers
 
-Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access` and `apache_access`, a log line; `object` for `sysmon`, `windows_event` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9). `syslog` and `fortigate` are `object` too, so the collector's envelope reaches them whole; a line of plain text still reaches them as text (§4.5).
+Each parser says what it reads (`Parser.input`, S11): `line` for `linux_auth`, `nginx_access` and `apache_access`, a log line; `object` for `sysmon`, `windows_event` and every later source whose events are JSON objects, the JSON text of one event. It decides what an NDJSON line becomes (§9). `syslog` and `fortigate` are `object` too, so the collector's envelope reaches them whole; a line of plain text still reaches them as text (§4.5). So is `m365_audit` (S17), one audit record of Microsoft 365 per line (§4.7).
 
 Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 
@@ -403,6 +431,7 @@ Rule routing uses `logsources` (§5.2). Each parser sets them as follows:
 | `sysmon` | as `windows_event` for Sysmon; an event from another provider `{product: windows}`; an event that names neither provider nor channel is taken for Sysmon |
 | `syslog` | `{product: <configured for the sender>, service: <program>}`; for `linux`, then `{product: linux, service: auth}` for the `auth` and `authpriv` facilities and `{product: linux, service: syslog}` for the others (§4.5); without a product, `{service: <program>}` |
 | `fortigate` | `{product: fortigate, service: <type>}` for `traffic`, `event` and `utm`; `{product: fortigate}` for anything else (§4.6) |
+| `m365_audit` | `{product: m365, service: audit}` for every record type (§4.7) |
 
 ### 4.1 Linux auth.log
 
@@ -604,6 +633,39 @@ Time: `eventtime` (epoch seconds, milliseconds, microseconds or nanoseconds, by 
 
 `user` is `user` (for traffic, also `unauthuser`); `source.ip` is `srcip`, `remip` for VPN logs, or the address in `ui` (`https(203.0.113.9)`). `destination.ip`, `destination.port`, `network.transport` (from `proto`) and `observer.vendor`, `observer.product`, `observer.name` and `observer.serial_number` are added. Logsources are `{product: fortigate, service: <type>}`, the shape SigmaHQ's seven FortiGate rules use (`service: event`). Traffic logs do not get `{category: firewall}`: SigmaHQ's generic firewall rules name their fields `src_ip` and `dst_port`, and mapping field names per source is S25's.
 
+### 4.7 Microsoft 365 (S17)
+
+`packages/server/src/parsers/m365/`: one record of Microsoft 365's unified audit log as the Office 365 Management Activity API returns it (Microsoft's "Office 365 Management Activity API schema"), or the connector's envelope around one (§2.6):
+
+```json
+{"m365":{"Id":"…","RecordType":15,"CreationTime":"2026-12-07T10:55:00","Operation":"UserLoginFailed","OrganizationId":"…","UserId":"ana@example.org","ActorIpAddress":"203.0.113.20","LogonError":"InvalidUserNameOrPassword","ErrorCode":"50126"},"domains":["example.org","example.onmicrosoft.com"]}
+```
+
+A record must be a JSON object with the common schema's `Id`, `RecordType` (an integer), `CreationTime` and `Operation`; otherwise the line is rejected (`not a Microsoft 365 audit record`). The envelope adds the organization's mail domains from the connector's settings (at most 50 domain names; anything else in it makes the line `invalid Microsoft 365 envelope`) and is read once: a record that is itself an envelope stays a record. A record sent by a shipper or read from a file has no envelope and no domains.
+
+- Time: `CreationTime`, which Microsoft documents as UTC and writes without an offset; one with an offset keeps it. A record without a readable time is rejected (`invalid timestamp`).
+- Host: the request's; for the connector, its name. A record names no machine.
+- User: `UserId`, the user principal name of whoever acted, with A to Z lower-cased, so one account is one correlation group however it was typed.
+- Address: `ClientIP`, else `ActorIpAddress` (Entra ID records, where the schema says `ClientIP` is null), else `ClientIPAddress` (mailbox records); a port after an address is removed.
+- Fields (§3.1): the record's scalar properties under their own names, then the pairs of `ExtendedProperties` and `Parameters` where the record has no property of that name, then `ModifiedProperties.<Name>.NewValue` and `.OldValue`; names outside `^[A-Za-z][A-Za-z0-9_]{0,127}$` (dots allowed after the first character for `ModifiedProperties`, which Entra ID writes as `Role.DisplayName`) stay out, at most 256, the first value of a name winning. `event.provider` is `Workload`, `event.code` the record type, `organization.id` the tenant, `user.target.name` the account an Entra ID change (record type 8) was made to, from `ObjectId` or `Target`, and `m365.role` the role of a role change.
+- Forwarding: the addresses in `ForwardTo`, `ForwardAsAttachmentTo` and `RedirectTo` (inbox rules) and `ForwardingSmtpAddress` and `ForwardingAddress` (`Set-Mailbox`), split on separators, each piece checked on its own, `smtp:` removed, at most 100, are `m365.forward_to`. `m365.forward_external` is true when one of them is outside the envelope's domains and the domains below them, or, without an envelope, outside the domain of the user who made the change. A recipient named by display name, alias or GUID, which these parameters also take, is not an address and is not resolved.
+
+Operations are compared without regard to case, spaces around them or a final period (Microsoft writes `Add user.` in one page and `Add User.` in another):
+
+| Operation | action | category | outcome |
+| --- | --- | --- | --- |
+| `UserLoggedIn`, `UserLoginFailed` | `m365_signin` | authentication | `failure` for `UserLoginFailed`, any `LogonError`, or an `ErrorCode` other than `0`; `success` otherwise. `ResultStatus` is not used: for these records it says only that the HTTP operation succeeded |
+| `Add member to role.`, `Remove member from role.` | `m365_role_member_added`, `m365_role_member_removed` | iam | from `ResultStatus` |
+| `Add user.`, `Update user.`, `Reset user password.` | `m365_user_created`, `m365_user_changed`, `m365_password_reset` | iam | from `ResultStatus` |
+| `Disable Strong Authentication.` | `m365_mfa_disabled` | iam | from `ResultStatus` |
+| `User deleted security info`, `Admin deleted security info` | `m365_mfa_method_removed` | iam | from `ResultStatus` |
+| `New-InboxRule`, `Set-InboxRule`, `Remove-InboxRule` | `m365_inbox_rule_created`, `m365_inbox_rule_changed`, `m365_inbox_rule_removed` | configuration | from `ResultStatus` |
+| `UpdateInboxRules` (desktop Outlook) | `m365_inbox_rules_updated` | configuration | from `ResultStatus` |
+| `Set-Mailbox` | `m365_mailbox_changed` | configuration | from `ResultStatus` |
+| anything else | `other` | other | from `ResultStatus` |
+
+`ResultStatus` gives `success` for `Succeeded`, `Success` and `True` (Exchange administration), `failure` for `Failed`, `Failure` and `False`, and `unknown` for anything else, `PartiallySucceeded` included. Logsources are `{product: m365, service: audit}` for every record: SigmaHQ's `m365` rules under `service: audit` test these records' own field names, while its `exchange`, `threat_detection` and `threat_management` rules test another collector's shape (`eventSource`, `eventName`, `status`), so routing records there would only look like coverage (S17-10). `db/logsources.ts` gives stored `m365_audit` events the same.
+
 ## 5. Sigma engine (`packages/server/src/detection`)
 
 Reference semantics: the Sigma specification (https://github.com/SigmaHQ/sigma-specification) and pySigma's behavior. When this section and pySigma disagree, follow pySigma and record it in your session's `docs/decisions/S<N>.md` — except where this document states a deliberate deviation (D-010 in §6).
@@ -754,6 +816,11 @@ Base rules (`rules/centinela/`, Sigma format, ECS-style fields from §3.1):
 | `centinela-win-logon-success` | `product: windows`, `service: security` | `event.action: windows_logon` and `event.outcome: success` (S13) | informational | win-bruteforce-success (building block) |
 | `centinela-win-audit-log-cleared` | `product: windows`, `service: security` | `event.action: audit_log_cleared` (S13) | high | alerts on its own |
 | `centinela-win-local-admin-group-member-added` | `product: windows`, `service: security` | `event.action: user_added_to_group` and `group.id: S-1-5-32-544`, the built-in Administrators group in every language (S13) | medium | alerts on its own |
+| `centinela-m365-signin-failure` | `product: m365`, `service: audit` | `event.action: m365_signin` and `event.outcome: failure` (S17, `rules/centinela/m365/`) | low | m365-bruteforce (building block) |
+| `centinela-m365-signin-success` | `product: m365`, `service: audit` | `event.action: m365_signin` and `event.outcome: success` (S17) | informational | m365-bruteforce-success (building block) |
+| `centinela-m365-mail-forwarding-external` | `product: m365`, `service: audit` | `event.action` in `m365_inbox_rule_created`, `m365_inbox_rule_changed`, `m365_mailbox_changed`, `m365.forward_external: 'true'`, not `event.outcome: failure` (S17) | high | alerts on its own |
+| `centinela-m365-admin-role-granted` | `product: m365`, `service: audit` | `event.action: m365_role_member_added`, not `event.outcome: failure` (S17) | high | alerts on its own |
+| `centinela-m365-mfa-removed` | `product: m365`, `service: audit` | `event.action` in `m365_mfa_disabled`, `m365_mfa_method_removed`, not `event.outcome: failure` (S17) | high | alerts on its own |
 
 Correlation rules (`rules/correlation/`):
 
@@ -766,8 +833,10 @@ Correlation rules (`rules/correlation/`):
 | `centinela-web-scanning-burst` | `event_count` | `centinela-web-not-found` | `source.ip`, `host.name` | 2m | `gte: 50` | false | medium | T1595.002 |
 | `centinela-win-bruteforce` | `event_count` | `centinela-win-logon-failure` | `source.ip`, `host.name` | 5m | `gte: 10` | false | high | T1110.001 |
 | `centinela-win-bruteforce-success` | `temporal_ordered` | `centinela-win-bruteforce`, `centinela-win-logon-success` | `source.ip` | 30m | — | false | critical | T1110.001, T1078 |
+| `centinela-m365-bruteforce` | `event_count` | `centinela-m365-signin-failure` | `user.name`, `host.name` | 10m | `gte: 10` | false | high | T1110.001 |
+| `centinela-m365-bruteforce-success` | `temporal_ordered` | `centinela-m365-bruteforce`, `centinela-m365-signin-success` | `user.name`, `host.name` | 30m | — | false | high | T1110.001, T1078.004 |
 
-A staff member who mistypes a password twice and then logs in never reaches `centinela-ssh-bruteforce`, so `centinela-ssh-bruteforce-success` (which chains on it) cannot fire on background traffic. The Windows pair works the same way; a sign-in at the console carries no source address (Windows logs `127.0.0.1` or `-`), and a match without a `group-by` field takes no part, so only typos from the network could add up.
+A staff member who mistypes a password twice and then logs in never reaches `centinela-ssh-bruteforce`, so `centinela-ssh-bruteforce-success` (which chains on it) cannot fire on background traffic. The Windows pair works the same way; a sign-in at the console carries no source address (Windows logs `127.0.0.1` or `-`), and a match without a `group-by` field takes no part, so only typos from the network could add up. The Microsoft 365 pair (S17) groups by account and connector instead of address: attacks on cloud accounts come from many addresses, and the host is the connector, so the same account name in two organizations is two groups. Its success is `high`, not `critical`: without the device or the address, a sign-in after failures says less than a shell on a server ([decisions/S17.md](decisions/S17.md), S17-11).
 
 ### 6.2 Ordering of live events (S12)
 
@@ -976,6 +1045,34 @@ Status (`HostStatus`): `waiting` before the first signal, `silent` when the last
 
 Going down from migration 006 deletes the `system` alerts, which cannot outlive their type, and drops `hosts`. The `host.create` and `host.update` rows of `audit_log` stay: the audit log is never rewritten. A version from before S14 refuses to list a page of the audit log that holds an action it does not know, so after that rollback its audit log can be read only filtered by action. From S14 on the reader takes any action name (`storedAuditActionSchema` in `packages/shared`): `GET /api/audit` returns the entry and the dashboard shows the action as it is stored, so a later rollback leaves the log readable. Writing an entry and the `action` filter still take only `AUDIT_ACTIONS` (S14-R10).
 
+### 8.4 Connectors (S17, migration 007)
+
+```sql
+CREATE TABLE connectors (
+  tenant_id        uuid NOT NULL DEFAULT '00000000-0000-7000-8000-000000000001' REFERENCES tenants (id),
+  id               uuid NOT NULL,
+  kind             text NOT NULL CHECK (kind IN ('m365')),
+  name             text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  settings         jsonb NOT NULL,           -- the kind's settings, validated on every read
+  credentials      bytea NOT NULL CHECK (octet_length(credentials) BETWEEN 30 AND 8192),  -- sealed (§2.6)
+  enabled          boolean NOT NULL DEFAULT true,
+  position         jsonb,                    -- the kind's position; null before the first run
+  last_run_at      timestamptz,
+  last_success_at  timestamptz,
+  last_error_code  text,
+  last_error       text CHECK (last_error IS NULL OR length(last_error) <= 500),
+  last_error_at    timestamptz,
+  failures         integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  next_run_at      timestamptz,              -- null: due now
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, name)
+);
+```
+
+`position` is written only in the transaction that stores the events it covers, or alone when a chunk stores none (§2.6). A connector deleted while it runs makes that write find no row, which rolls the chunk back and ends the run. Rows are read back through zod (settings, kind, error code), and the position by the kind before use: a position that does not validate stops the connector with an error rather than starting over. An installation keeps at most 20 connectors. The events a connector stored stay when it is deleted, with their stream; going down from migration 007 drops the table and leaves events, streams and the `connector.*` rows of `audit_log`, which an older version lists as stored actions (S14-R10).
+
 ## 9. HTTP API
 
 JSON over HTTP, all under `/api`. Request and response schemas live in `packages/shared/src/api.ts`. Errors use `application/problem+json`: `{ "type", "title", "status", "detail", "errors"? }`. List endpoints use keyset pagination: `limit` (default 50, max 200) and an opaque `cursor` (base64url of `ts|id`); responses are `{ "items": [...], "nextCursor": string | null }`. Times are ISO 8601; `from`/`to` default to the last 24 hours. The `status` and `level` filters accept comma-separated lists (`level=high,critical`); boolean filters are `true`/`false`.
@@ -1012,6 +1109,8 @@ JSON over HTTP, all under `/api`. Request and response schemas live in `packages
 | `DELETE /api/connectors/:id` | remove a connector (S17); its events stay | — | `204` |
 | `POST /api/connectors/:id/test` | ask the source for a token and its subscriptions with the stored credentials (S17); changes nothing; `409` while a test of it runs | — | `ConnectorTestResult`: `{ ok, error, subscriptions, checkedAt }` |
 
+Connectors (S17, §2.6): every route is behind the dashboard session, and changes behind CSRF too. `POST` validates the body, seals the credentials with the new connector's id, and in one transaction checks the bound of 20 and the name, inserts the row and records `connector.create` with the kind, name and settings; a name taken by a request at the same moment is `409` too. `PATCH` records `connector.update` with what changed, and `credentials: 'replaced'` for a new secret, never the secret; a different `tenantId` is `409` (S17-12), the name cannot be sent (`400`), and any change makes the connector due at once. `DELETE` records `connector.delete`; the events stay. The test asks for a token and the subscriptions with the stored credentials and records nothing: its answer has `ok`, the error (`code`, a message in Centinela's words, the time) and the subscriptions enabled; a second test of the same connector while one runs is `409`. Without `CONNECTOR_SECRET_KEY`, `GET` answers with `available: false`, while `POST`, the test and a `PATCH` with credentials answer `503` with the reason; `PATCH` without credentials and `DELETE` still work. Validation errors name the field and never repeat the secret. The audit actions are `connector.create`, `connector.update` and `connector.delete`.
+
 `POST /api/hosts` checks the server address before it stores anything (`400` with the error on `serverUrl`), then in one transaction declares the host, creates a token labelled `host <name>` scoped to the sources chosen and to the host's name alone, lower-cased (`web-01`, never `web-01.*`: a wider scope let one host's token write for another host whose name extends it, S14-R08), and records `host.create` and `token.create` in the audit log. Adding a host that exists gives it another token; the old one stays until it is revoked. `PATCH` records `host.update`; the alert detail answers `{ alert, rule, monitor, events }`, with `monitor` (`MonitorMeta`, §7.1) for a `system` alert and `rule` null.
 
 Since S6 every endpoint except `GET /api/health`, `POST /api/ingest` (bearer token) and `POST /api/auth/login` requires the dashboard session (`401` without it); state-changing requests also need the `X-CSRF-Token` header (`403` without it). See `docs/SECURITY.md`.
@@ -1047,7 +1146,7 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each s
 
 ## 11. Frontend (`packages/web`)
 
-- Structure: `src/app` (router, providers, layout), `src/pages`, `src/features/<area>` (alerts, events, attack, rules, ingest, hosts, overview), `src/components/ui`, `src/api` (typed client and TanStack Query hooks), `src/i18n` (`en.json`, `es.json`), `src/mocks` (MSW handlers and fixtures).
+- Structure: `src/app` (router, providers, layout), `src/pages`, `src/features/<area>` (alerts, events, attack, rules, ingest, hosts, connectors, overview), `src/components/ui`, `src/api` (typed client and TanStack Query hooks), `src/i18n` (`en.json`, `es.json`), `src/mocks` (MSW handlers and fixtures).
 - URL search params are the source of truth for filters, so every view is shareable.
 - Visual direction (S7b, `docs/decisions/S7b.md`): a true black base (dark theme by default, light alternative) with neutral greys for structure and off-white text; colour only in small areas that carry meaning: yellow for primary actions, selection and focus, red for danger only, a calm blue for links and information; severities run red, orange, amber, muted blue and grey, and charts and heat maps use one calm sequential scale. Base text 14 px with tabular numbers in Atkinson Hyperlegible Next; Atkinson Hyperlegible Mono only for raw logs, ids and code. Both fonts are self-hosted, so the dashboard makes no request to another origin.
 - Severity must be readable without color: badges carry the text label and a five-pip level meter.
@@ -1056,7 +1155,8 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each s
 
 ## 12. Security design
 
-- Trust boundaries: log sources → ingest endpoint (authenticated by token); network senders → syslog collector (S16: each listener's allowed networks; TLS, with client certificates to authenticate senders; plain TCP and UDP only where configured); browser → API (session cookie plus CSRF header, S6); repository → rules (trusted).
+- Trust boundaries: log sources → ingest endpoint (authenticated by token); network senders → syslog collector (S16: each listener's allowed networks; TLS, with client certificates to authenticate senders; plain TCP and UDP only where configured); browser → API (session cookie plus CSRF header, S6); server → Microsoft 365 (S17: outbound HTTPS only, to `login.microsoftonline.com` and `manage.office.com`, with the organization's own application credentials); repository → rules (trusted).
+- Connectors (S17, §2.6): what a source answers is untrusted like a log line. Every answer is checked with zod, cut at a size limit and given a deadline; a URL it hands back gets the bearer token only inside the tenant's feed on `manage.office.com`; error messages are Centinela's words with codes checked by pattern, never the source's text. Credentials are sealed with AES-256-GCM under a key derived from `CONNECTOR_SECRET_KEY`, bound to their row, and never leave the server: no API answer, log line, error or audit row carries them. Polling runs on the wall clock outside the detection engine, and the network work never holds the pipeline's queue.
 - Attacker-controlled data: every log line and every field derived from it. Rendered as text only, stored with parameterized queries, matched with linear-time regexes, never executed.
 - Limits: 5 MB per ingest request once decoded (gzip included), 8,192 characters per message and per field, 512 per user name (an index entry holds at most 2,704 bytes), 1,000 lines per batch, rate limits per token on ingest and per client address on `/api/auth/*` and on ingest requests without a valid token, at most `INGEST_MAX_PENDING` ingest requests in progress (`503` past it), sign-in lockout, bounded SSE clients, 100,000 events waiting in the reorder buffer, 1,000 streams per token, 10,000 alerts held after a failed write.
 - A token may be scoped to source types and hosts (S11): checked on the request and on the host each parsed event names, so a compromised shipper writes only for its own hosts (§9).
@@ -1079,8 +1179,9 @@ A token is created with `POST /api/tokens` `{ label, sources?, hosts? }`: each s
 | Captures | Vitest + real PostgreSQL | each sanitized capture in `scripts/captures/captures.json` through the ingest endpoint, with the accepted lines and alerts it must give; no address, SID, e-mail address or SSH key fingerprint outside the placeholders (S14) |
 | UI | Vitest + React Testing Library + MSW | filters, triage actions, i18n parity, hostile strings |
 | Collector | Vitest, real sockets, certificates made with `openssl` in the test | framing, TLS, allowed networks, the hosts and certificate names of senders, limits, the spool across an outage and a restart; end to end with the server (S16) |
+| Connectors | Vitest + real PostgreSQL, an injected `fetch` and clock | pages built from Microsoft's documented format replayed through the connector: every record stored once across restarts, a failed transaction and failed pages; backoff, `Retry-After` and lost content without waiting; the token kept to the tenant's feed; no credential in any answer, audit row or log line (S17) |
 
-Tests never call external networks. Database tests use a throwaway schema.
+Tests never call external networks: the test app gives connectors a `fetch` that fails. Database tests use a throwaway schema.
 
 ## 14. Dependencies (installed by S0)
 
@@ -1117,6 +1218,7 @@ Tests never call external networks. Database tests use a throwaway schema.
 | `REORDER_MAX_EVENTS` | `100000` | S12; bound on buffered events (1,000 to 5,000,000) |
 | `MAX_FUTURE_SKEW_SECONDS` | `86400` | S12; events dated further ahead of the receive time are rejected. The same day of tolerance RFC 3164 timestamps already have (§4.1); at most a week |
 | `DETECTOR_CHECKPOINT_SECONDS` | `15` | S12; how often the detector's state is saved while it changes (§6.3) |
+| `CONNECTOR_SECRET_KEY` | none | S17; 32 random bytes in base64 (`openssl rand -base64 32`), from which the key that seals connector credentials is derived (§2.6). Without it connectors neither run nor can be added, and the server says so at start-up. Changing it makes the stored secrets unreadable: each connector then asks for its secret again |
 | `VITE_USE_MOCKS` | `false` | web: use MSW instead of the API |
 | `COLLECTOR_CONFIG` | `collector.yml` | collector (S16): its YAML file, also `--config <path>`. Its keys are explained in `packages/collector/collector.example.yml`, and those of a sender in §2.4 |
 | `COLLECTOR_TOKEN` | none | collector (S16): its ingest token; without it, the file `server.token_file` names |
@@ -1127,21 +1229,14 @@ Tests never call external networks. Database tests use a throwaway schema.
 
 **Status: planned.** This section is the contract for the sessions of phase 1 that are not built yet ([PLAN.md](PLAN.md), [ROADMAP.md](ROADMAP.md)). The session that builds a part moves it into the sections above (§2.3, §3, §4, §6, §8, §9, §12, §15) and removes it from here, so this section empties as phase 1 closes; the numbers of removed parts are not reused. A session may change a detail when building shows it is wrong: it records the change in its decision file and updates this section in the same pull request.
 
-Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S14 (hosts and system alerts, which was §16.7) is now §2.5, §3.2, §4.4, §7.1, §8.3 and §9. S16 (syslog and the firewall, two rows of §16.6) is now §2.1, §2.4, §3.1, §4, §4.5, §4.6, §12, §13, §14 and §15.
+Built so far: S12 (organizations, streams, the ordering of live events and the detector checkpoint, which were §16.1 and §16.3 to §16.5) is now §6.2, §6.3 and §8.1. S11 (ingest v2, which was §16.2) is now §2.3, §4, §5.3, §8.2, §9, §12 and §15. S13 (the Windows event log, the `windows_event` and `sysmon` rows of §16.6) is now §3.1, §4, §4.3, §4.4 and §6.1. S14 (hosts and system alerts, which was §16.7) is now §2.5, §3.2, §4.4, §7.1, §8.3 and §9. S16 (syslog and the firewall, two rows of §16.6) is now §2.1, §2.4, §3.1, §4, §4.5, §4.6, §12, §13, §14 and §15. S17 (the Microsoft 365 connector, the `m365_audit` row of §16.6 and `CONNECTOR_SECRET_KEY`, which was §16.8) is now §2.1, §2.3, §2.6, §3.1, §4, §4.7, §6.1, §8.4, §9, §12, §13 and §15.
 
-### 16.6 Sources of phase 1 (S15, S17)
+### 16.6 Sources of phase 1 (S15)
 
 | Source type | Session | Input | Logsources (primary first) |
 | --- | --- | --- | --- |
 | `sysmon_linux` | S15 | line | `{product: linux, category: <as for Sysmon in §4.4>}`, `{product: linux, service: sysmon}` |
 | `journald` | S15 | object | Routed by `SYSLOG_IDENTIFIER` to the logsources of §4 for `sshd`, `sudo` and the rest of auth, and to `sysmon_linux` |
-| `m365_audit` | S17 | object | The logsources SigmaHQ's cloud rules use for each record type; S17 records the table |
 
 Rules for every new parser: the event's own time and host when it carries them, the `IngestContext` otherwise; keys that are not valid field names are left out of `fields`; XML is read by a small parser for the one schema it expects, with no entities and no DOCTYPE; no library that evaluates what it reads.
-
-### 16.8 Configuration added in phase 1
-
-| Variable | Default | Session | Notes |
-| --- | --- | --- | --- |
-| `CONNECTOR_SECRET_KEY` | none | S17 | 32 bytes, base64; encrypts connector credentials; connectors refuse to run without it |
 
