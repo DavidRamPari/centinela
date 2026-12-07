@@ -15,6 +15,7 @@ import { linuxAuthParser } from '../../src/parsers/linux-auth.js';
 import { sysmonLinuxParser } from '../../src/parsers/sysmon-linux/index.js';
 import type { IngestContext } from '../../src/pipeline/types.js';
 import {
+  journalEntry,
   processCreate,
   syslogLine,
   sysmonJournalEntry,
@@ -486,6 +487,114 @@ describe('capture sanitizer: Sysmon for Linux (S15)', () => {
     for (const line of hostile) sanitizer.learn(line);
     for (const line of hostile) sanitizer.sanitize(line);
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("capture sanitizer: the journal's identifiers (S15-R02)", () => {
+  // machine-id(5): the machine ID "should be considered confidential, and must not be
+  // exposed in untrusted environments". Every journal entry carries it, with the boot's.
+  const MACHINE = '3b1e5f0a9c7d4e2f8a6b4c2d0e1f3a5b';
+  const BOOT = '9f8e7d6c5b4a39281706f5e4d3c2b1a0';
+  const SEQNUM = '6d0a7bd4a3c14c0d9d2a5b1e0f3c4a5b';
+  const INVOCATION = '7c6b5a4938271605f4e3d2c1b0a99887';
+  const STREAM = '0a1b2c3d4e5f60718293a4b5c6d7e8f9';
+  // systemd's catalog id of "a unit started": the same on every machine, so it stays.
+  const MESSAGE_ID = '39f53479d3a045ac8e11786248231fbf';
+  const PLACEHOLDER = /^0{24}[0-9a-f]{8}$/;
+  const cursor = (i: string) =>
+    `s=${SEQNUM};i=${i};b=${BOOT};m=5e2d3c1f;t=62a1b2c3d4e5f;x=1a2b3c4d5e6f7081`;
+  const entry = (i: string, extra: Readonly<Record<string, unknown>> = {}) =>
+    journalEntry({
+      __CURSOR: cursor(i),
+      _BOOT_ID: BOOT,
+      _MACHINE_ID: MACHINE,
+      _SYSTEMD_INVOCATION_ID: INVOCATION,
+      ...extra,
+    });
+  const lines = [
+    entry('1a2f', { _STREAM_ID: STREAM }),
+    entry('1a30', {
+      SYSLOG_IDENTIFIER: 'systemd',
+      _COMM: 'systemd',
+      MESSAGE_ID,
+      MESSAGE: `Journal file /var/log/journal/${MACHINE}/system.journal is used; machine ${MACHINE.toUpperCase()}.`,
+    }),
+    `2026-10-21T14:03:12.131204-05:00 srv-andes-02 systemd-journald[301]: Runtime Journal (/run/log/journal/${MACHINE}) is 8.0M`,
+  ];
+
+  it('leaves none of them: in their own fields, in the cursor, in a message or in a path', () => {
+    const { lines: out } = sanitize(lines);
+    const text = out.join('\n').toLowerCase();
+    // Each of these survived the sanitizer.
+    for (const raw of [MACHINE, BOOT, SEQNUM, INVOCATION, STREAM])
+      expect(text, raw).not.toContain(raw);
+    expect(text).toContain(MESSAGE_ID);
+  });
+
+  it('gives each one placeholder, the same wherever it appears, and keeps the cursor readable', () => {
+    const { lines: out } = sanitize(lines);
+    const first = JSON.parse(out[0] ?? '') as Record<string, string>;
+    const second = JSON.parse(out[1] ?? '') as Record<string, string>;
+    const machine = first._MACHINE_ID ?? '';
+    const boot = first._BOOT_ID ?? '';
+    expect(machine).toMatch(PLACEHOLDER);
+    expect(boot).toMatch(PLACEHOLDER);
+    expect(first._SYSTEMD_INVOCATION_ID).toMatch(PLACEHOLDER);
+    expect(first._STREAM_ID).toMatch(PLACEHOLDER);
+    expect(new Set([machine, boot, first._SYSTEMD_INVOCATION_ID, first._STREAM_ID]).size).toBe(4);
+    expect(second._MACHINE_ID).toBe(machine);
+    expect(second.MESSAGE).toBe(
+      `Journal file /var/log/journal/${machine}/system.journal is used; machine ${machine}.`,
+    );
+    expect(out[2]).toContain(`(/run/log/journal/${machine})`);
+    const [, seqnum = '', i = '', cursorBoot = ''] =
+      /^s=([0-9a-f]{32});i=([0-9a-f]+);b=([0-9a-f]{32});m=5e2d3c1f;t=62a1b2c3d4e5f;x=1a2b3c4d5e6f7081$/.exec(
+        first.__CURSOR ?? '',
+      ) ?? [];
+    expect(seqnum).toMatch(PLACEHOLDER);
+    expect(i).toBe('1a2f');
+    expect(cursorBoot).toBe(boot);
+  });
+
+  it('keeps the entries readable by the journald parser, and counts what it replaced', () => {
+    const { lines: out, summary } = sanitize(lines);
+    const parsed = journaldParser.parse(out[0] ?? '', {
+      source: 'journald',
+      host: 'h',
+      receivedAt: new Date('2026-10-21T19:10:00Z'),
+      timezone: 'UTC',
+    });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.event.fields['journald.cursor']).toMatch(/^s=0{24}[0-9a-f]{8};i=1a2f;b=0{24}/);
+    expect(summary.journalId).toBeGreaterThanOrEqual(9);
+    expect(JSON.stringify(summary)).not.toContain(MACHINE);
+  });
+
+  it('leaves alone hex of that length that no journal field names: a hash, a longer run', () => {
+    const md5 = '9e107d9d372bb6826bd81d3542a419d6';
+    const { lines: out } = sanitize([
+      entry('1a31', { MESSAGE: `Hashes: MD5=${md5} and ${MACHINE}ff and x${MACHINE}` }),
+    ]);
+    const message = (JSON.parse(out[0] ?? '') as Record<string, string>).MESSAGE ?? '';
+    expect(message).toContain(`MD5=${md5}`);
+    // Inside a longer run of hex digits or a word, it is not the id.
+    expect(message).toContain(`${MACHINE}ff`);
+    expect(message).toContain(`x${MACHINE}`);
+  });
+
+  it('takes the ids from Fluent Bit records with Strip_Underscores or Lowercase on', () => {
+    const { lines: out } = sanitize([
+      JSON.stringify({
+        MACHINE_ID: MACHINE,
+        BOOT_ID: BOOT,
+        MESSAGE: 'x',
+        HOSTNAME: 'srv-andes-02',
+      }),
+      JSON.stringify({ _machine_id: MACHINE, _boot_id: BOOT, message: `id ${MACHINE}` }),
+    ]);
+    const text = out.join('\n');
+    expect(text).not.toContain(MACHINE);
+    expect(text).not.toContain(BOOT);
   });
 });
 

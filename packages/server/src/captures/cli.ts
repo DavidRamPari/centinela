@@ -16,9 +16,9 @@ import { SANITIZED_KINDS, Sanitizer } from './sanitize.js';
 export const USAGE = `Usage: npm run captures:sanitize -- --out-dir <folder> [--extra <word>]... [--force] <raw file>...
 
 Replaces user names, host names, domains, SIDs, IP and MAC addresses, e-mail addresses, SSH
-key fingerprints and the names in profile paths with placeholders, the same placeholder
-for the same value in every file of the run, and writes each file under its own name in
-<folder>.
+key fingerprints, the journal's machine and boot identifiers and the names in profile paths
+with placeholders, the same placeholder for the same value in every file of the run, and
+writes each file under its own name in <folder>.
 
   --out-dir <folder>  where the sanitized files go (created if missing)
   --extra <word>      also replace this word wherever it appears (a company, a full name);

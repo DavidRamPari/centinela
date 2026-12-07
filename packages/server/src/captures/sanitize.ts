@@ -1,8 +1,9 @@
 /**
  * Capture sanitizer (S14, PLAN phase 1 rule 5): turns what a shipper really sent into a
  * sample that can be committed to a public repository. User names, host names, domains,
- * SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints and the names in
- * paths under a user's profile become placeholders. The same value always becomes the
+ * SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints, the journal's machine
+ * and boot identifiers and the names in paths under a user's profile become placeholders.
+ * The same value always becomes the
  * same placeholder within a run (`ana` is `user01` on every line and every host), so what
  * the events say about each other survives: one user signing in on two hosts, a brute
  * force from one address, two logins with one key.
@@ -13,8 +14,10 @@
  *    `Computer` or `TargetDomainName`, `DOMAIN\user` and `user@domain` values, the host
  *    of a syslog header, `for <user> from` and the like in authentication lines, the key
  *    ID of an SSH certificate, the remote user of an access log, profile paths
- *    (`C:\Users\<name>`, `/home/<name>`), and in Sysmon's XML the `Data` elements by their
- *    name, as JSON keys, and `Computer`.
+ *    (`C:\Users\<name>`, `/home/<name>`), in Sysmon's XML the `Data` elements by their
+ *    name, as JSON keys, and `Computer`, and in a journal entry the identifiers of the
+ *    machine, the boot, the journal file, a unit's invocation and a stream, by their keys
+ *    and inside the cursor (S15-R02).
  * 2. `sanitize` first replaces what has a shape: key fingerprints, SIDs, e-mail, MAC and
  *    IP addresses. Then it replaces every occurrence of what was learned (a user name
  *    inside a command line or a rendered message) in the text between them. The order
@@ -41,6 +44,7 @@ export const SANITIZED_KINDS = [
   'mac',
   'email',
   'fingerprint',
+  'journalId',
   'extra',
 ] as const;
 export type SanitizedKind = (typeof SANITIZED_KINDS)[number];
@@ -184,6 +188,28 @@ const DOMAIN_KEYS: ReadonlySet<string> = new Set([
   'accountdomain',
   'targetuserdomain',
 ]);
+
+/**
+ * journald's 128-bit identifiers, by the key that holds them (`_MACHINE_ID`, `_BOOT_ID`,
+ * `__SEQNUM_ID`, `_SYSTEMD_INVOCATION_ID`, `INVOCATION_ID`, `USER_INVOCATION_ID`,
+ * `_STREAM_ID`; Fluent Bit may strip the underscores or lower-case them). The machine ID
+ * names the machine for good, and machine-id(5) asks to keep it out of untrusted hands;
+ * the others name a boot, a journal file or one run of a unit, and tie captures of one
+ * machine together. `MESSAGE_ID` is not one: it names a kind of message, the same
+ * everywhere (S15-R02).
+ */
+const JOURNAL_ID_KEYS: ReadonlySet<string> = new Set([
+  'machineid',
+  'bootid',
+  'seqnumid',
+  'systemdinvocationid',
+  'invocationid',
+  'userinvocationid',
+  'streamid',
+]);
+const JOURNAL_ID = /^[0-9A-Fa-f]{32}$/;
+/** In a cursor (`s=<file>;i=...;b=<boot>;m=...;t=...;x=...`): the journal file and the boot. */
+const CURSOR_IDS = /(?:^|;)[sb]=([0-9A-Fa-f]{32})(?=;|$)/g;
 
 /** JSON keys whose values are distinguished names (`CN=Ana Torres,OU=IT,DC=corp,DC=pe`). */
 const DN_KEYS: ReadonlySet<string> = new Set([
@@ -431,6 +457,8 @@ export class Sanitizer {
   private readonly dnsDomains = new Mapping((n) => `corp${pad(n)}.example`);
   private readonly labels = new Mapping((n) => `org${pad(n)}`);
   private readonly extras = new Mapping((n) => `redacted${pad(n)}`);
+  /** 32 hex digits, as a real one has, and plainly not one. */
+  private readonly journalIds = new Mapping((n) => n.toString(16).padStart(32, '0'));
   private readonly sids = new Map<string, string>();
   private readonly entraSids = new Map<string, string>();
   private readonly ipv4 = new Map<string, string>();
@@ -491,6 +519,7 @@ export class Sanitizer {
       for (const [value, placeholder] of mapping.entries()) all.push({ value, placeholder, kind });
     };
     add(this.extras, 'extra');
+    add(this.journalIds, 'journalId');
     add(this.dnsDomains, 'dnsDomain');
     add(this.hosts, 'host');
     add(this.users, 'user');
@@ -567,6 +596,12 @@ export class Sanitizer {
       this.learnDomain(value);
     } else if (DN_KEYS.has(k)) {
       this.learnDistinguishedName(value);
+    } else if (JOURNAL_ID_KEYS.has(k)) {
+      if (JOURNAL_ID.test(value)) this.journalIds.of(value);
+    } else if (k === 'cursor') {
+      for (const match of value.matchAll(CURSOR_IDS)) {
+        if (match[1] !== undefined) this.journalIds.of(match[1]);
+      }
     }
   }
 

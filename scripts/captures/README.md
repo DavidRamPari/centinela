@@ -7,7 +7,7 @@ A capture is what a shipper really sent, kept as a test sample, so the parsers a
 | `captures.json` | One entry per capture: its file, the system and source it comes from, the placeholder name of its host, and what it must give (lines accepted and rejected, the titles of the alerts it raises) |
 | `fluent-bit/*.ndjson` | Fluent Bit records, one JSON object per line, exactly as its `http` output sends them |
 
-`packages/server/test/captures/captures.test.ts` adds each capture's host through `POST /api/hosts`, sends the capture the way the host's generated configuration says (the same URI and header, gzip NDJSON, `ack=stored`) and checks the expectations in `captures.json`. It also fails if a capture holds an address, a SID, an e-mail address or an SSH key fingerprint that is not a placeholder.
+`packages/server/test/captures/captures.test.ts` adds each capture's host through `POST /api/hosts`, sends the capture the way the host's generated configuration says (the same URI and header, gzip NDJSON, `ack=stored`) and checks the expectations in `captures.json`. It also fails if a capture holds an address, a SID, an e-mail address, an SSH key fingerprint or a journal machine or boot identifier that is not a placeholder.
 
 The two captures here now are built from Fluent Bit's documentation and source (`"recorded": false`): its `tail` record with the line under `message`, and the record its `winevtlog` input writes (`plugins/in_winevtlog/pack.c`). Replace them with recorded ones.
 
@@ -44,7 +44,7 @@ npm run captures:sanitize -- --out-dir scripts/captures/fluent-bit \
   /path/to/centinela.linux_auth /path/to/centinela.windows_event
 ```
 
-It replaces user names, host names, domains, SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints (`SHA256:…` and the older sixteen pairs of hex digits), the key ID of an SSH certificate and the names in profile paths (`C:\Users\<name>`, `/home/<name>`) with placeholders (`user01`, `host01`, `DOMAIN01`, `203.0.113.1`, `SHA256:fingerprint0…01`, ...), keeping names that identify nobody and that rules match (`root`, `SYSTEM`, `Administrators`, well-known SIDs, loopback addresses). It prints how many values of each kind it replaced, never the values.
+It replaces user names, host names, domains, SIDs, IP and MAC addresses, e-mail addresses, SSH key fingerprints (`SHA256:…` and the older sixteen pairs of hex digits), the key ID of an SSH certificate, the journal's identifiers of the machine, the boot, the journal file and a unit's run (`_MACHINE_ID`, `_BOOT_ID` and the like, also inside `__CURSOR`) and the names in profile paths (`C:\Users\<name>`, `/home/<name>`) with placeholders (`user01`, `host01`, `DOMAIN01`, `203.0.113.1`, `SHA256:fingerprint0…01`, ...), keeping names that identify nobody and that rules match (`root`, `SYSTEM`, `Administrators`, well-known SIDs, loopback addresses). It prints how many values of each kind it replaced, never the values.
 
 Names in free text cannot be found by their shape: pass every word that could identify you, your company or your network with `--extra`. Then rename the files (`linux-auth-ubuntu-24.04.ndjson`) and **read every line**, searching for your name, your company, your domain and your network's addresses:
 
