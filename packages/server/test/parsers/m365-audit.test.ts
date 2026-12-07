@@ -271,6 +271,13 @@ describe('m365_audit parser', () => {
     expect(looseAddressOf('no address')).toBeUndefined();
     expect(looseAddressOf('@')).toBeUndefined();
     expect(looseAddressOf(`${'x'.repeat(8000)}@example.net`)).toHaveLength(320);
+    // A cut never leaves half a character, which PostgreSQL's jsonb would refuse.
+    const cut = looseAddressOf(`${'x'.repeat(319)}😀😀@example.net`);
+    expect(cut).toBe(`${'x'.repeat(319)}\uFFFD`);
+    const stored = parse(
+      envelope(forwardingRule(AT, 'ana@example.org', `${'x'.repeat(319)}😀😀@example.net`)),
+    );
+    expect(stored.fields['m365.forward_to']).toBe(cut);
     expect(forwardsOutside(['drop@'], DOMAINS, undefined)).toBe(true);
   });
 

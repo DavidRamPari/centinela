@@ -24,6 +24,7 @@
  */
 
 import { domainToASCII } from 'node:url';
+import { truncate } from '../common.js';
 
 /** Parameters that send mail on to another recipient. */
 export const FORWARDING_PARAMETERS: ReadonlySet<string> = new Set([
@@ -69,7 +70,8 @@ export function looseAddressOf(piece: string): string | undefined {
   if (at < 0 || text.length < 2) return undefined;
   const typed = text.slice(at + 1).replace(/\.$/, '');
   const ascii = typed === '' ? '' : domainToASCII(typed);
-  return `${text.slice(0, at)}@${ascii === '' ? typed : ascii}`.slice(0, MAX_ADDRESS_LENGTH);
+  // Cut between two characters, never inside one: PostgreSQL refuses half a surrogate pair.
+  return truncate(`${text.slice(0, at)}@${ascii === '' ? typed : ascii}`, MAX_ADDRESS_LENGTH);
 }
 
 /**
