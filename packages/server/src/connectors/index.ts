@@ -278,11 +278,36 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     if (!stored) await savePosition(pool, connector.id, position);
   }
 
-  async function run(connector: StoredConnector): Promise<void> {
+  /** Enabled, and its next run not in the future. */
+  function isDue(connector: StoredConnector, at: Date): boolean {
+    return (
+      connector.enabled &&
+      (connector.nextRunAt === null || connector.nextRunAt.getTime() <= at.getTime())
+    );
+  }
+
+  /**
+   * One run of a connector. `listed` is the row as the scheduler read it, and it can be
+   * older than the end of the connector's last run: the scheduler asks which connectors
+   * are due while runs are going, and an answer that arrives after a run ended still
+   * carries the position from the middle of it. A run that started from that row would
+   * store again what the last one stored after it (S17-R05). So the row is read again
+   * here, where this run already holds the connector's place and no other run of it can
+   * be writing, and `onlyIfDue` drops the run when the row is not due any more.
+   */
+  async function run(listed: StoredConnector, onlyIfDue: boolean): Promise<void> {
     const started = now();
-    const fingerprint = fingerprintOf(connector);
-    const kept = tokens.get(connector.id);
+    let connector = listed;
     try {
+      const current = await getConnector(pool, listed.id);
+      if (current === undefined) {
+        tokens.delete(listed.id);
+        return;
+      }
+      if (onlyIfDue && !isDue(current, started)) return;
+      connector = current;
+      const fingerprint = fingerprintOf(connector);
+      const kept = tokens.get(connector.id);
       const client = createM365Client({
         settings: connector.settings,
         credentials: credentialsOf(connector),
@@ -354,10 +379,10 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   }
 
   /** One run per connector at a time: a run still going is waited for, not doubled. */
-  function launch(connector: StoredConnector): Promise<void> {
+  function launch(connector: StoredConnector, onlyIfDue: boolean): Promise<void> {
     const existing = running.get(connector.id);
     if (existing !== undefined) return existing;
-    const promise = run(connector).finally(() => running.delete(connector.id));
+    const promise = run(connector, onlyIfDue).finally(() => running.delete(connector.id));
     running.set(connector.id, promise);
     return promise;
   }
@@ -365,7 +390,7 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   async function runDue(): Promise<void> {
     if (key === null || stopping) return;
     const due = await dueConnectors(pool, now());
-    await Promise.allSettled(due.map((connector) => launch(connector)));
+    await Promise.allSettled(due.map((connector) => launch(connector, true)));
   }
 
   return {
@@ -410,7 +435,7 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
 
     async runNow(id) {
       const connector = await getConnector(pool, id);
-      if (connector !== undefined) await launch(connector);
+      if (connector !== undefined) await launch(connector, false);
     },
 
     async start() {

@@ -560,6 +560,70 @@ describe('Microsoft 365 connector', () => {
     expect(rows).toEqual([{ accepted: '1', rejected: '0' }]);
   });
 
+  it('starts no run from a row read before the last run ended (S17-R05)', async () => {
+    // The scheduler's next tick asks which connectors are due while a run is going. Here
+    // PostgreSQL answers at once and the answer reaches the scheduler late, after that run
+    // has ended: the row it carries has the position from the middle of the run.
+    let dueQueries = 0;
+    let deliver = () => undefined as void;
+    const late = new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
+    const pool = new Proxy(db.pool, {
+      get(target, property, receiver) {
+        if (property !== 'query') return Reflect.get(target, property, receiver) as unknown;
+        return async (...args: unknown[]) => {
+          const query = target.query.bind(target) as (...a: unknown[]) => Promise<unknown>;
+          const result = await query(...args);
+          if (typeof args[0] === 'string' && args[0].includes('next_run_at IS NULL OR')) {
+            dueQueries += 1;
+            if (dueQueries === 2) await late;
+          }
+          return result;
+        };
+      },
+    });
+    const pipeline = createPipeline({ pool: db.pool, detector: noDetection });
+    pipelines.push(pipeline);
+    const connectors = createConnectors({
+      pool,
+      pipeline,
+      secretKey: KEY,
+      fetch: fake.fetch,
+      now: () => clock,
+    });
+    services.push(connectors);
+    await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+
+    let release = () => undefined as void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The first run waits for the blob of 2,500 records, after it stored two blobs.
+    fake.fail((r) => r.url.pathname.endsWith(encodeURI(blobId(3))), { hold });
+    const first = connectors.runDue();
+    while (!fake.seen('audit/').some((r) => r.url.pathname.endsWith(encodeURI(blobId(3))))) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const second = connectors.runDue();
+    while (dueQueries < 2) await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await first;
+    deliver();
+    await second;
+
+    await expectEachOnce(14 + 2 + 2500);
+    expect(
+      fake.seen('audit/').filter((r) => r.url.pathname.endsWith(encodeURI(blobId(3)))),
+    ).toHaveLength(1);
+    // The run that ended decided when the next one is due; the late answer changed nothing.
+    expect(await state()).toMatchObject({
+      failures: 0,
+      lastError: null,
+      nextRunAt: new Date(NOW.getTime() + 300_000),
+    });
+  });
+
   it('never sends the token to a URL outside the tenant feed', async () => {
     const { connectors } = process();
     await addConnector(connectors);
