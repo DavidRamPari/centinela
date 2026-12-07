@@ -6,7 +6,10 @@
  */
 import type { ConnectorErrorCode } from '@centinela/shared';
 
-/** The part of `fetch` connectors use, so tests replay recorded pages without a network. */
+/**
+ * The part of `fetch` connectors use, so tests replay recorded pages without a network.
+ * `redirect` is always `manual`: a redirect is handed back, never followed (`send`).
+ */
 export type Fetch = (
   url: string,
   init: {
@@ -14,6 +17,7 @@ export type Fetch = (
     headers: Record<string, string>;
     body?: string;
     signal: AbortSignal;
+    redirect: 'manual';
   },
 ) => Promise<Response>;
 
@@ -75,21 +79,44 @@ export interface SendOptions {
   signal?: AbortSignal | undefined;
 }
 
-/** Send a request; a network failure or a timeout becomes `SourceError('unavailable')`. */
+/**
+ * Send a request; a network failure or a timeout becomes `SourceError('unavailable')`.
+ *
+ * A redirect is never followed (S17-R01). Followed, a `307` or `308` repeats the request
+ * with its body at whatever address the answer names, so one forged or mistaken answer to
+ * the token request would post the client secret to another host; any redirect would make
+ * the connector ask a host nobody checked, with the bearer token when it is the same host,
+ * and take that host's answer for the source's. The sources connectors read do not
+ * redirect these requests: an answer that does is refused.
+ */
 export async function send(options: SendOptions): Promise<Response> {
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]);
+  let response: Response;
   try {
-    return await options.fetch(options.url, {
+    response = await options.fetch(options.url, {
       method: options.method,
       headers: options.headers,
       ...(options.body === undefined ? {} : { body: options.body }),
       signal,
+      redirect: 'manual',
     });
   } catch (err) {
     throw new SourceError('unavailable', `${options.what} failed: ${networkCode(err)}`);
   }
+  // Node hands a redirect back with its status; a browser's fetch would hide it as status 0.
+  const redirected =
+    response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+  if (redirected) {
+    await response.body?.cancel().catch(() => undefined);
+    const status = response.status >= 300 ? ` (HTTP ${response.status})` : '';
+    throw new SourceError(
+      'invalid_response',
+      `${options.what}: answered with a redirect${status}, which is never followed`,
+    );
+  }
+  return response;
 }
 
 /**
