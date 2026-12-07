@@ -6,6 +6,7 @@
 import {
   SHIPPER_SOURCES,
   WINDOWS_CHANNELS,
+  sourcesWithSameEvents,
   type SourceType,
   type WindowsChannel,
 } from '@centinela/shared';
@@ -75,7 +76,10 @@ function refusal(options: FluentBitOptions): string {
 }
 
 describe('Fluent Bit configuration: snapshots', () => {
-  const linuxCases = subsets(SHIPPER_SOURCES.linux);
+  // Every choice a host can make: the auth log and the journal are one or the other.
+  const linuxCases = subsets(SHIPPER_SOURCES.linux).filter(
+    (sources) => sourcesWithSameEvents(sources) === undefined,
+  );
   const windowsCases = subsets(WINDOWS_CHANNELS);
 
   it.each(linuxCases.map((sources) => [sources.join('+'), sources] as const))(
@@ -135,6 +139,49 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
       ['centinela.linux_auth', '/api/ingest?source=linux_auth&host=web-01&ack=stored'],
       ['centinela.nginx_access', '/api/ingest?source=nginx_access&host=web-01&ack=stored'],
     ]);
+  });
+
+  it('reads the systemd journal from now on, with its own field names, and sends each entry with its time', () => {
+    const file = read(fluentBitConfig(linux(['journald', 'nginx_access'])).text);
+    expect(file.pipeline.inputs).toEqual([
+      {
+        name: 'systemd',
+        tag: 'centinela.journald',
+        db: '/var/lib/fluent-bit/centinela/journald.db',
+        // Off by default in Fluent Bit: without it the first start sends the whole journal.
+        read_from_tail: 'on',
+        lowercase: 'off',
+        strip_underscores: 'off',
+        'storage.type': 'filesystem',
+      },
+      expect.objectContaining({ name: 'tail', tag: 'centinela.nginx_access' }),
+    ]);
+    const [journal, nginx] = file.pipeline.outputs;
+    expect(journal).toMatchObject({
+      match: 'centinela.journald',
+      uri: '/api/ingest?source=journald&host=web-01&ack=stored',
+      format: 'json_lines',
+      // The journal's time of an entry is the record's, not one of its fields.
+      json_date_key: 'date',
+      json_date_format: 'iso8601',
+      compress: 'gzip',
+      'tls.verify_hostname': 'on',
+    });
+    // A line carries its own time: no key is added to it.
+    expect(nginx).toMatchObject({ match: 'centinela.nginx_access', json_date_key: false });
+    expect(nginx).not.toHaveProperty('json_date_format');
+  });
+
+  it('reads the auth log or the journal, never both: every sign-in would be sent twice', () => {
+    expect(refusal(linux(['linux_auth', 'journald']))).toBe(
+      'linux_auth and journald carry the same events: choose one',
+    );
+    expect(refusal(linux(['journald', 'apache_access', 'linux_auth']))).toBe(
+      'linux_auth and journald carry the same events: choose one',
+    );
+    expect(refusal(windows(['security'], { sources: ['journald'] }))).toBe(
+      'journald is not read on windows',
+    );
   });
 
   it('sends NDJSON with gzip, the token, TLS verifying the certificate and its name, and unlimited retries', () => {

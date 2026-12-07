@@ -84,9 +84,31 @@ export type ShipperSystem = z.infer<typeof shipperSystemSchema>;
 
 /** What Fluent Bit reads on each system (ARCHITECTURE §2.5). */
 export const SHIPPER_SOURCES: Readonly<Record<ShipperSystem, readonly SourceType[]>> = {
-  linux: ['linux_auth', 'nginx_access', 'apache_access'],
+  linux: ['linux_auth', 'journald', 'nginx_access', 'apache_access'],
   windows: ['windows_event'],
 };
+
+/**
+ * Sources of one host that carry the same events. The systemd journal holds what
+ * `/var/log/auth.log` holds (sshd, sudo and the rest log to both where both exist), so a
+ * host that sent the two would have every sign-in stored twice, and a rule that counts
+ * failures would reach its threshold with half of them. A host reads one of the pair.
+ */
+export const SAME_EVENTS_SOURCES: ReadonlyArray<readonly [SourceType, SourceType]> = [
+  ['linux_auth', 'journald'],
+];
+
+/** The first pair of `sources` that carry the same events, if any. */
+export function sourcesWithSameEvents(
+  sources: readonly SourceType[],
+): readonly [SourceType, SourceType] | undefined {
+  return SAME_EVENTS_SOURCES.find(([a, b]) => sources.includes(a) && sources.includes(b));
+}
+
+/** Why a host cannot read both sources of such a pair, in the API's words. */
+export function sameEventsMessage(pair: readonly [SourceType, SourceType]): string {
+  return `${pair[0]} and ${pair[1]} carry the same events: choose one`;
+}
 
 /** Windows channels Fluent Bit reads into `windows_event`. */
 export const WINDOWS_CHANNELS = ['security', 'sysmon'] as const;
@@ -97,7 +119,7 @@ export const hostCreateBodySchema = z
   .object({
     name: hostNameSchema,
     system: shipperSystemSchema,
-    sources: z.array(sourceTypeSchema).min(1).max(3),
+    sources: z.array(sourceTypeSchema).min(1).max(SHIPPER_SOURCES.linux.length),
     /** For Windows: the channels to read. */
     channels: z.array(windowsChannelSchema).max(2).optional(),
     /** Where Fluent Bit sends: Centinela's address as the host reaches it. */
@@ -117,6 +139,10 @@ export const hostCreateBodySchema = z
     }
     if (new Set(body.sources).size !== body.sources.length) {
       ctx.addIssue({ code: 'custom', path: ['sources'], message: 'a source is listed twice' });
+    }
+    const same = sourcesWithSameEvents(body.sources);
+    if (same !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['sources'], message: sameEventsMessage(same) });
     }
     if (body.system === 'windows' && (body.channels === undefined || body.channels.length === 0)) {
       ctx.addIssue({ code: 'custom', path: ['channels'], message: 'choose at least one channel' });
