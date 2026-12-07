@@ -4,12 +4,17 @@
  * analyst can do: test it, turn it off or on, replace its secret, remove it. Error text
  * comes from the server and is rendered as text. A secret typed here leaves the page with
  * the request and is cleared from it at once; nothing ever shows one.
+ *
+ * A stored connector this version of Centinela cannot read comes after them, with what
+ * names it and one thing to do: remove it (S17-R16).
  */
 import {
+  connectorKindSchema,
   type ConnectorError,
   type ConnectorStatus,
   type ConnectorSummary,
   type ConnectorTestResult,
+  type UnreadableConnector,
 } from '@centinela/shared';
 import { FlaskConical, KeyRound, Power, Trash2 } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
@@ -126,7 +131,13 @@ function ReplaceSecret({ connector, onDone }: { connector: ConnectorSummary; onD
   );
 }
 
-function ConfirmRemove({ connector, onDone }: { connector: ConnectorSummary; onDone: () => void }) {
+function ConfirmRemove({
+  connector,
+  onDone,
+}: {
+  connector: { id: string; name: string };
+  onDone: () => void;
+}) {
   const { t } = useTranslation();
   const remove = useRemoveConnector();
   const flight = useSingleFlight();
@@ -315,17 +326,60 @@ function ConnectorCard({
   );
 }
 
+/** A connector as stored that this version cannot read: its name, and how to be rid of it. */
+function UnreadableCard({ connector }: { connector: UnreadableConnector }) {
+  const { t } = useTranslation();
+  const headingId = useId();
+  const [removing, setRemoving] = useState(false);
+  const name = connector.name;
+  // The kind as stored: a name this version has a word for, or the stored text itself.
+  const kind = connectorKindSchema.safeParse(connector.kind);
+  return (
+    <article
+      aria-labelledby={headingId}
+      className="flex flex-col gap-4 border-t border-line pt-5 first:border-t-0 first:pt-0"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <h3 id={headingId} className="break-all text-lead font-semibold text-fg">
+            {name}
+          </h3>
+          <Badge>{kind.success ? t(`connectors.kinds.${kind.data}`) : connector.kind}</Badge>
+          <StatusLine tone="warn">{t('connectors.unreadable.status')}</StatusLine>
+        </div>
+        <Button
+          size="sm"
+          variant="danger"
+          icon={Trash2}
+          aria-label={t('connectors.actions.removeName', { name })}
+          aria-expanded={removing}
+          onClick={() => setRemoving(!removing)}
+        >
+          {t('connectors.actions.remove')}
+        </Button>
+      </div>
+      <p className="max-w-prose text-fg">{t('connectors.unreadable.explain')}</p>
+      {removing ? <ConfirmRemove connector={connector} onDone={() => setRemoving(false)} /> : null}
+    </article>
+  );
+}
+
 export function ConnectorList({
   connectors,
+  unreadable,
   available,
 }: {
   connectors: readonly ConnectorSummary[];
+  unreadable: readonly UnreadableConnector[];
   available: boolean;
 }) {
   return (
     <div className="flex flex-col gap-5">
       {connectors.map((connector) => (
         <ConnectorCard key={connector.id} connector={connector} available={available} />
+      ))}
+      {unreadable.map((connector) => (
+        <UnreadableCard key={connector.id} connector={connector} />
       ))}
     </div>
   );

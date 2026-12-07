@@ -15,6 +15,7 @@ import {
   m365CredentialsSchema,
   m365SettingsSchema,
   mailDomainSchema,
+  unreadableConnectorSchema,
 } from '../src/index.js';
 
 const TENANT = '00000000-0000-4000-8000-00000000aaaa';
@@ -149,5 +150,46 @@ describe('connector schemas', () => {
         lastError: { code: 'nope', message: '', at: summary.createdAt },
       }).success,
     ).toBe(false);
+  });
+
+  it('list a stored connector that cannot be read by what names it and nothing else (S17-R16)', () => {
+    const unreadable = {
+      id: '01930f6e-8a4b-7c2d-9e1f-0a1b2c3d4e60',
+      name: 'm365-viejo',
+      kind: 'a-kind-of-a-later-version',
+      updatedAt: '2026-12-07T10:00:00.000Z',
+    };
+    expect(
+      connectorListSchema.parse({ items: [], unreadable: [unreadable], available: true }),
+    ).toEqual({
+      items: [],
+      unreadable: [unreadable],
+      available: true,
+    });
+    // An answer from before the field has none.
+    expect(connectorListSchema.parse({ items: [], available: false }).unreadable).toEqual([]);
+    expect(Object.keys(unreadableConnectorSchema.shape).sort()).toEqual([
+      'id',
+      'kind',
+      'name',
+      'updatedAt',
+    ]);
+    // What is stored for it does not come along, whatever the server sent.
+    expect(
+      unreadableConnectorSchema.parse({
+        ...unreadable,
+        settings: { tenantId: TENANT },
+        credentials: SECRET,
+      }),
+    ).toEqual(unreadable);
+    for (const bad of [
+      { ...unreadable, id: 'x' },
+      { ...unreadable, name: '' },
+      { ...unreadable, name: 'n'.repeat(65) },
+      { ...unreadable, kind: 'k'.repeat(65) },
+      { ...unreadable, updatedAt: 'yesterday' },
+    ]) {
+      expect(unreadableConnectorSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });

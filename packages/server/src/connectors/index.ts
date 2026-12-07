@@ -45,6 +45,7 @@ import {
 } from './secrets.js';
 import {
   ConnectorGoneError,
+  ConnectorUnreadableError,
   RECORD_MEMORY_MS,
   countConnectors,
   dueConnectors,
@@ -120,6 +121,12 @@ export function describeFailure(err: unknown): Failure {
     return {
       code: 'credentials_unreadable',
       message: 'the stored secret cannot be read with this CONNECTOR_SECRET_KEY; enter it again',
+    };
+  }
+  if (err instanceof ConnectorUnreadableError) {
+    return {
+      code: 'internal',
+      message: 'this version cannot read the connector as stored; remove it and add it again',
     };
   }
   const state = sqlState(err);

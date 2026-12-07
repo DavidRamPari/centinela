@@ -8,9 +8,13 @@
  */
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createConnectors, type Connectors } from '../../src/connectors/index.js';
+import { createConnectors, describeFailure, type Connectors } from '../../src/connectors/index.js';
 import { readPosition } from '../../src/connectors/m365/run.js';
-import { getConnector, insertConnector } from '../../src/connectors/store.js';
+import {
+  ConnectorUnreadableError,
+  getConnector,
+  insertConnector,
+} from '../../src/connectors/store.js';
 import { createDetector } from '../../src/detection/index.js';
 import { createPipeline, type Detector, type Pipeline } from '../../src/pipeline/index.js';
 import { repoRoot } from '../../src/paths.js';
@@ -1007,6 +1011,19 @@ describe('Microsoft 365 connector', () => {
         message: 'connector skipped: this version cannot read its stored settings',
       },
     ]);
+
+    // Read on its own, such a row says what it is (S17-R16), and a run that finds its row
+    // turned into one says what to do about it.
+    const unreadable = await getConnector(db.pool, other).catch((err: unknown) => err);
+    expect(unreadable).toBeInstanceOf(ConnectorUnreadableError);
+    expect((unreadable as ConnectorUnreadableError).connector).toEqual({
+      id: other,
+      name: 'm365-otro',
+    });
+    expect(describeFailure(unreadable)).toEqual({
+      code: 'internal',
+      message: 'this version cannot read the connector as stored; remove it and add it again',
+    });
   });
 
   it('keeps the token for the next run, and asks again for new credentials', async () => {

@@ -272,6 +272,83 @@ describe('connectors API', () => {
     ]);
   });
 
+  it('lists a connector it cannot read apart, refuses to change or test it, and removes it (S17-R16)', async () => {
+    const good = await create();
+    const broken = await create({ name: 'm365-otro' });
+    // As another version would have left it: settings this one does not accept.
+    await db.pool.query(
+      `UPDATE connectors SET settings = settings || '{"pollSeconds": "often"}' WHERE id = $1`,
+      [broken.id],
+    );
+
+    const list = await request(app).get('/api/connectors').expect(200);
+    expectNoSecret(JSON.stringify(list.body), 'the list');
+    const parsed = connectorListSchema.parse(list.body);
+    expect(parsed.items.map((item) => item.id)).toEqual([good.id]);
+    expect(parsed.unreadable).toEqual([
+      { id: broken.id, name: 'm365-otro', kind: 'm365', updatedAt: expect.any(String) as string },
+    ]);
+    // What names it and nothing else: none of what is stored for it.
+    expect(Object.keys((list.body as { unreadable: object[] }).unreadable[0] ?? {}).sort()).toEqual(
+      ['id', 'kind', 'name', 'updatedAt'],
+    );
+
+    const message =
+      'This version of Centinela cannot read this connector as it is stored; remove it and add it again';
+    const tokensAsked = fake.tokenRequests;
+    for (const refused of [
+      await request(app).patch(`/api/connectors/${broken.id}`).send({ enabled: false }),
+      await request(app)
+        .patch(`/api/connectors/${broken.id}`)
+        .send({ credentials: { clientSecret: NEW_SECRET } }),
+      await request(app).post(`/api/connectors/${broken.id}/test`),
+    ]) {
+      expect(refused.status).toBe(409);
+      expect(problemSchema.parse(refused.body)).toMatchObject({ status: 409, detail: message });
+      expectNoSecret(JSON.stringify(refused.body), 'the refusal');
+    }
+    expect(fake.tokenRequests).toBe(tokensAsked);
+
+    await request(app).delete(`/api/connectors/${broken.id}`).expect(204);
+    const after = connectorListSchema.parse(
+      (await request(app).get('/api/connectors').expect(200)).body,
+    );
+    expect(after).toMatchObject({ items: [{ id: good.id }], unreadable: [] });
+    expect((await auditRows()).map((r) => [r.action, r.target, r.details])).toEqual([
+      ['connector.create', good.id, expect.anything() as unknown],
+      ['connector.create', broken.id, expect.anything() as unknown],
+      ['connector.delete', broken.id, { kind: 'm365', name: 'm365-otro' }],
+    ]);
+  });
+
+  it('lists a connector of a kind this version does not know, and removes it (S17-R16)', async () => {
+    const created = await create();
+    // A later version added a kind and its check; this one finds the row.
+    await db.pool.query('ALTER TABLE connectors DROP CONSTRAINT connectors_kind_check');
+    try {
+      await db.pool.query(`UPDATE connectors SET kind = $2 WHERE id = $1`, [
+        created.id,
+        `gws-${'x'.repeat(100)}`,
+      ]);
+      const list = connectorListSchema.parse(
+        (await request(app).get('/api/connectors').expect(200)).body,
+      );
+      expect(list.items).toEqual([]);
+      expect(list.unreadable).toMatchObject([{ id: created.id, name: 'm365-andes' }]);
+      expect(list.unreadable[0]?.kind).toBe(`gws-${'x'.repeat(60)}`);
+      await request(app).delete(`/api/connectors/${created.id}`).expect(204);
+      expect((await auditRows()).at(-1)).toMatchObject({
+        action: 'connector.delete',
+        details: { kind: `gws-${'x'.repeat(60)}`, name: 'm365-andes' },
+      });
+    } finally {
+      await db.pool.query('DELETE FROM connectors');
+      await db.pool.query(
+        `ALTER TABLE connectors ADD CONSTRAINT connectors_kind_check CHECK (kind IN ('m365'))`,
+      );
+    }
+  });
+
   it('tests a connector: a token and the subscriptions, or why not, without Microsoft text', async () => {
     const created = await create();
     fake.enabled.add('Audit.AzureActiveDirectory');
@@ -397,7 +474,7 @@ describe('connectors API without CONNECTOR_SECRET_KEY', () => {
     const list = connectorListSchema.parse(
       (await request(app).get('/api/connectors').expect(200)).body,
     );
-    expect(list).toEqual({ items: [], available: false });
+    expect(list).toEqual({ items: [], unreadable: [], available: false });
     const refused = await request(app).post('/api/connectors').send(body()).expect(503);
     expect(problemSchema.parse(refused.body).detail).toBe(
       'Connectors are off on this server: set CONNECTOR_SECRET_KEY and restart',
