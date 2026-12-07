@@ -2,6 +2,7 @@
 import { createApp } from './app.js';
 import { isDevPassword } from './auth/password.js';
 import { ConfigError, DEV_ADMIN_PASSWORD, loadConfig, type Config } from './config.js';
+import { createConnectors } from './connectors/index.js';
 import { loadContentPack } from './content/pack.js';
 import { createPgAlertSink } from './db/alert-sink.js';
 import { createPool } from './db/pool.js';
@@ -67,7 +68,17 @@ const pipeline = createPipeline({
   onEventWriteError: ({ error, refused }) =>
     logger.warn({ err: error, refused: refused.length }, 'the database refused events'),
 });
-const app = createApp({ config, logger, pool, pipeline, rules, hub });
+// Connectors (S17): sources Centinela polls itself, such as Microsoft 365. Without
+// CONNECTOR_SECRET_KEY none runs and none can be added; `start` says why, as an error in
+// production when connectors exist.
+const connectors = createConnectors({
+  pool,
+  pipeline,
+  secretKey: config.connectors.secretKey,
+  log: logger,
+  isProduction: config.isProduction,
+});
+const app = createApp({ config, logger, pool, pipeline, rules, hub, connectors });
 
 // Compile the rules and load their persisted flags now rather than on the first request.
 rules.ready().then(
@@ -105,6 +116,7 @@ logger.info(
   { waitMinutes: MONITOR_GRACE_MS / 60_000 },
   'monitors started; they raise alerts after the wait',
 );
+await connectors.start();
 
 // Content-pack playbooks (optional): read once now, served from memory.
 const content = loadContentPack(config.contentDir);
@@ -126,6 +138,7 @@ const shutdown = createShutdown({
   // next start continues from here.
   beforeClose: async () => {
     clearInterval(checkpointTimer);
+    await connectors.stop();
     await monitors.stop();
     pipeline.stop();
     if (await pipeline.checkpoint()) logger.info('detector state saved');

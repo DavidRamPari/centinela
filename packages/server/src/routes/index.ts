@@ -13,6 +13,7 @@ import type { AppDeps } from '../deps.js';
 import { createIngestRouter } from '../ingest/router.js';
 import { createAlertsRouter } from './alerts.js';
 import { createAttackRouter } from './attack.js';
+import { createConnectorsRouter } from './connectors.js';
 import { createEventsRouter } from './events.js';
 import { createHealthRouter } from './health.js';
 import { createHostsRouter } from './hosts.js';
@@ -38,6 +39,7 @@ export function createApiRouter(deps: AppDeps, auth: Auth): Router {
   router.use(createStatsRouter(deps));
   router.use(createAttackRouter(deps));
   router.use(createHostsRouter(deps));
+  router.use(createConnectorsRouter(deps));
   router.use(auth.trackStreams, createStreamRouter(deps));
   router.use(auth.adminRouter);
   router.use(createNotImplementedRouter());
