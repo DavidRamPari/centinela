@@ -13,7 +13,7 @@ What it did:
 - The eleven Linux configurations the generator makes, read as YAML 1.2 and as YAML 1.1 with strict settings: no error, no warning, no key twice.
 - The guide's `sed` and `jq` command on sixteen lines in the shape `plugins/out_file/file.c` writes, and the capture sanitizer on records with a raw host, user, address and machine identifier, with `date` as text and as a number.
 
-Two defects were fixed, each with tests that fail without the fix. Three findings stay open because they need a decision; S14b had written down one of them. Files touched: `packages/server/src/shippers/fluent-bit.ts` and four of its snapshots, `packages/shared/src/hosts.ts` (one exported constant), `packages/web/src/features/hosts/AddHost.tsx`, their tests (`test/shippers/fluent-bit.test.ts`, `test/routes/hosts.test.ts`, `packages/web/test/hosts.test.tsx`), a test helper (`test/helpers/fluent-bit.ts`), `scripts/captures/README.md`, `docs/ARCHITECTURE.md` §2.5 and `docs/decisions/S14b.md`. No dependency was added.
+Two defects were fixed, each with tests that fail without the fix. Three findings were left open because they needed a decision; S14b had written down one of them. They were decided the same day by the session that built S14b, and each says below what was decided. Files touched by the review: `packages/server/src/shippers/fluent-bit.ts` and four of its snapshots, `packages/shared/src/hosts.ts` (one exported constant), `packages/web/src/features/hosts/AddHost.tsx`, their tests (`test/shippers/fluent-bit.test.ts`, `test/routes/hosts.test.ts`, `packages/web/test/hosts.test.tsx`), a test helper (`test/helpers/fluent-bit.ts`), `scripts/captures/README.md`, `docs/ARCHITECTURE.md` §2.5 and `docs/decisions/S14b.md`. No dependency was added.
 
 ## S14b-R01 — Each delivery of the journal made the next one (2026-12-07, S14b review)
 
@@ -35,7 +35,7 @@ Fixed in `24329c2`. Severity: low. In the form, ticking the journal clears the a
 
 Tests: `packages/web/test/hosts.test.tsx`, "chooses the journal from the keyboard alone, told beforehand that it clears auth.log (S14b-R02)" and the Spanish case of "says in Spanish why the journal and auth.log are one or the other"; both fail without the fix. The first also goes through the boxes with Tab and Space only, in both directions, and checks that focus stays on the box that was ticked and what the request body holds.
 
-## S14b-R03 — Open: the form asks for the name before the sources, and the name depends on them (2026-12-07, S14b review)
+## S14b-R03 — The form asked for the name before the sources, and the name depends on them (2026-12-07, S14b review)
 
 Severity: low. S14 put the system before the name "since the hint depends on it". Since S14b the command under the name depends on the sources too: `hostname -s` for the auth log, `hostname` once the journal is ticked (S14b-05). The sources come after the name, so the analyst reads `hostname -s`, types what it prints, ticks the journal, and the command above changes where nobody is looking. Where the machine's name is a full one (`app-01.corp.example`) the two commands differ, and the token, scoped to the exact name, refuses every journal entry.
 
@@ -43,17 +43,27 @@ When the journal is the host's only source, the hosts page shows refused lines a
 
 Choices: put "What to collect" before the name on Linux, as the system already is, which changes the form's order and the keyboard test that walks it; add a sentence to the hint saying that the journal carries the machine's full name and to read it again with the command above; or keep it, since S14b-05 records the cost. The review would take the first: it is S14's own rule applied once more.
 
-## S14b-R04 — Open: the machine that runs Centinela echoes its own request log (2026-12-07, S14b review)
+Decided on 2026-12-07 by the session that built S14b (working rule 4 of `CLAUDE.md`): the first, on both systems. The form asks for the system, then what to collect, then the name, then the address. By the time the name is typed, the command under it is the one for the sources chosen; and when a source is changed afterwards, the command changes just under the boxes, where the analyst is looking, and no longer above them. On Windows the name does not depend on the logs chosen; the order is the same there so that the form is one form. No text changed.
+
+What it does not give: a name already typed is not checked against the sources, since Centinela cannot know what a machine calls itself. And a host that sends a web log beside a journal refused for its name is still listed as `ok` with its refused lines counted: that is the hosts page's reading of a host (S14), not this form's, and it is left as a known gap.
+
+Tests: `packages/web/test/hosts.test.tsx`, "asks what to collect before the name, whose command depends on it (S14b-R03)", which goes from the system to the name with Tab, ticks the journal on the way and adds a host under a full name; and "adds a Windows host with the channels chosen, from the keyboard alone", which walks the new order. Both fail with the old one.
+
+## S14b-R04 — The machine that runs Centinela echoes its own request log (2026-12-07, S14b review)
 
 Severity: low; it needs Centinela run as a service on a machine added with its journal, which S14 allows for a trial (`http://localhost`). Centinela logs every request but the health check (`pino-http` in `app.ts`). Where those lines go to the journal, each delivery of the journal writes a line that the next delivery carries, the same loop as S14b-R01 with one entry per flush, 17,280 a day. The filter of S14b-R01 knows Fluent Bit's program, not Centinela's, whose `_EXE` is Node's. The same has been true since S14 of a host whose nginx stands in front of Centinela and sends its access log.
 
 Choices: say it where hosts are documented and leave the rest to the analyst, who can add a rule for the unit Centinela runs as; stop logging requests to `/api/ingest` that worked, as the health check is not logged, which costs the record of who sent what; or have the form warn when the address is this machine. The review wrote it into S14b's known gaps and would stop there until a real installation shows the volume.
 
-## S14b-R05 — Open, as S14b records it: the same host added twice sends both (2026-12-07, S14b review)
+Decided on 2026-12-07 (as S14b-R03): say it where an operator reads about hosts, and stop there. `docs/SECURITY.md` now says not to send the journal of the machine that runs Centinela while Centinela logs to it, and why. Not chosen: leaving `/api/ingest` out of the request log, which is the record of who sent what and when, given up for every host to spare one; and a warning by the address in the form, which would catch `localhost` and miss the same machine under its name or its address. The cost of the mistake is known beforehand and does not grow: one stored entry for each delivery.
+
+## S14b-R05 — The same host added twice sends both, as S14b records (2026-12-07, S14b review)
 
 Severity: low. The refusal is per request (S14b-03, and S14b's known gaps). Measured: `web-01` added with the auth log, then again with the journal, as the steps tell an analyst to do after a wrong name; both configurations accepted; five failed logins sent through each. Ten events were stored and `centinela-ssh-bruteforce` raised with five failures. A token made on the Security page for both sources and that host is accepted too (`201`). It takes two Fluent Bit configurations running on one machine, which replacing the file does not leave, and the hosts page then lists both sources for the host.
 
 Choices: keep it; refuse (`409`) a host that has an active token for the other source of the pair, which leaves a gap while a host changes from one to the other; or answer `201` and say so on the screen that shows the configuration. The review would keep it, and take the third if a real host shows the mistake being made.
+
+Decided on 2026-12-07 (as S14b-R03): keep it, and say how a host changes from one to the other. A refusal would make the analyst revoke the auth log's token before the journal is on its way, and Fluent Bit drops what a revoked token is refused (`401`), so the change itself would lose events. Two events for one sign-in make a rule that counts raise early, with fewer failures, and miss nothing. `docs/SECURITY.md` now gives the order: add the host again with the journal, replace its file, restart Fluent Bit, then revoke the old token.
 
 ## What the review checked and found right
 
