@@ -2,12 +2,18 @@
  * The connectors page (S17): each connector with its state, last run and last error; adding
  * a Microsoft 365 connector whose secret is sent once and never shown; testing, turning
  * off, replacing the secret and removing one; the page without CONNECTOR_SECRET_KEY on the
- * server. Server text renders as text, and the add form works from the keyboard.
+ * server; a stored connector the server cannot read, which can only be removed (S17-R16).
+ * Server text renders as text, and the add form works from the keyboard.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { mockConnectors, setConnectorsAvailable } from '../src/features/connectors/mocks';
+import {
+  mockConnectors,
+  setConnectorsAvailable,
+  setUnreadableConnectors,
+} from '../src/features/connectors/mocks';
 import { HOSTILE } from '../src/mocks/fixtures/build';
 import { renderApp } from './render';
 import { server } from './setup';
@@ -234,6 +240,92 @@ describe('connectors page', () => {
       expect(screen.queryByRole('article', { name: 'm365-sucursal' })).not.toBeInTheDocument(),
     );
     expect(mockConnectors().map((c) => c.name)).toEqual(['m365-andes']);
+  });
+
+  describe('a stored connector the server cannot read (S17-R16)', () => {
+    const stale = {
+      id: '01930f6e-8a4b-7c2d-9e1f-0000000000aa',
+      name: 'm365-viejo',
+      kind: 'm365',
+      updatedAt: '2026-12-01T09:00:00.000Z',
+    };
+
+    it('is listed after the others with why it does not run, and can only be removed', async () => {
+      setUnreadableConnectors([stale]);
+      const user = userEvent.setup();
+      renderApp({ path: '/connectors', language: 'en' });
+      const card = await connector('m365-viejo');
+      expect(within(card).getByText('Microsoft 365')).toBeInTheDocument();
+      expect(within(card).getByText('Cannot be read')).toBeInTheDocument();
+      expect(
+        within(card).getByText(/cannot read what is stored for this connector, so it does not run/),
+      ).toBeInTheDocument();
+      // One thing to do with it.
+      expect(
+        within(card)
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual(['Remove']);
+      // The connectors that can be read are all there, before it.
+      expect(
+        screen.getAllByRole('article').map((a) => a.getAttribute('aria-labelledby')),
+      ).toHaveLength(3);
+      expect(await connector('m365-andes')).toBeInTheDocument();
+
+      await user.click(within(card).getByRole('button', { name: 'Remove m365-viejo' }));
+      expect(
+        within(card).getByText(/^Remove m365-viejo\? Centinela stops reading it/),
+      ).toBeInTheDocument();
+      await user.click(
+        within(card).getAllByRole('button', { name: 'Remove m365-viejo' })[1] as HTMLElement,
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('article', { name: 'm365-viejo' })).not.toBeInTheDocument(),
+      );
+      expect(mockConnectors().map((c) => c.name)).toEqual(['m365-andes', 'm365-sucursal']);
+    });
+
+    it('is in Spanish too', async () => {
+      setUnreadableConnectors([stale]);
+      renderApp({ path: '/connectors', language: 'es' });
+      const card = await connector('m365-viejo');
+      expect(within(card).getByText('No se puede leer')).toBeInTheDocument();
+      expect(
+        within(card).getByText(/no puede leer lo que hay guardado de este conector/),
+      ).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Eliminar m365-viejo' })).toBeInTheDocument();
+    });
+
+    it('shows a kind this version has no word for as the text that is stored', async () => {
+      setUnreadableConnectors([
+        { ...stale, kind: HOSTILE.script },
+        { ...stale, id: '01930f6e-8a4b-7c2d-9e1f-0000000000ab', name: 'otro', kind: '__proto__' },
+      ]);
+      renderApp({ path: '/connectors', language: 'en' });
+      const card = await connector('m365-viejo');
+      expect(within(card).getByText(HOSTILE.script)).toBeInTheDocument();
+      expect(card.querySelector('script')).toBeNull();
+      expect(within(await connector('otro')).getByText('__proto__')).toBeInTheDocument();
+    });
+
+    it('is the whole list when no connector can be read', async () => {
+      server.use(
+        http.get('/api/connectors', () =>
+          HttpResponse.json({ items: [], unreadable: [stale], available: true }),
+        ),
+      );
+      renderApp({ path: '/connectors', language: 'en' });
+      expect(await connector('m365-viejo')).toBeInTheDocument();
+      expect(screen.queryByText('No connectors yet')).not.toBeInTheDocument();
+    });
+
+    it('reads the list of a server that names no such connectors', async () => {
+      server.use(
+        http.get('/api/connectors', () => HttpResponse.json({ items: [], available: true })),
+      );
+      renderApp({ path: '/connectors', language: 'en' });
+      expect(await screen.findByText('No connectors yet')).toBeInTheDocument();
+    });
   });
 
   it('adds a connector from the keyboard alone', async () => {

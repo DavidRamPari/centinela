@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español**
 
-Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, logs de acceso de servidores web, el registro de eventos de Windows (Seguridad, Sysmon y PowerShell) y syslog de equipos de red como los firewalls FortiGate, detecta ataques con 2,579 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
+Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticación de Linux, el journal de systemd y Sysmon para Linux, logs de acceso de servidores web, el registro de eventos de Windows (Seguridad, Sysmon y PowerShell), syslog de equipos de red como los firewalls FortiGate y, de forma experimental, el registro de auditoría de Microsoft 365, detecta ataques con 2,579 reglas Sigma y de correlación, y muestra cada alerta mapeada a MITRE ATT&CK con una guía de respuesta en español o en inglés. Corre en una computadora portátil con tres comandos.
 
 ![El Resumen: alertas nuevas por severidad y las primeras que conviene revisar](docs/screenshots/overview.png)
 
@@ -12,7 +12,7 @@ Centinela es un SIEM pequeño y de código abierto: ingiere logs de autenticaci�
 
 ## Qué es y qué no es
 
-Centinela es un proyecto de aprendizaje que implementa de punta a punta el núcleo de un SIEM: ingesta, normalización de eventos, detección con Sigma y correlación, clasificación de alertas, mapeo a ATT&CK y guías de respuesta bilingües. No compite con Wazuh, Elastic ni Splunk: no tiene agentes, ni clústeres, ni cuentas por analista, y lee tres formatos de log. Lo que busca hacer bien es ser correcto, explicable y seguro frente a datos hostiles, y demostrarlo con pruebas.
+Centinela es un proyecto de aprendizaje que implementa de punta a punta el núcleo de un SIEM: ingesta, normalización de eventos, detección con Sigma y correlación, clasificación de alertas, mapeo a ATT&CK y guías de respuesta bilingües. No compite con Wazuh, Elastic ni Splunk: no tiene agentes, ni clústeres, ni cuentas por analista, y lee diez tipos de log. Lo que busca hacer bien es ser correcto, explicable y seguro frente a datos hostiles, y demostrarlo con pruebas.
 
 ## Puntos destacados
 
@@ -32,7 +32,7 @@ Centinela es un proyecto de aprendizaje que implementa de punta a punta el núcl
 
 La guía para operadores es [docs/SECURITY.md](docs/SECURITY.md) (en inglés).
 
-**Prácticas de ingeniería.** TypeScript en modo estricto con zod en cada frontera; 2,192 pruebas en 138 archivos (Vitest, Supertest contra un PostgreSQL real, React Testing Library); CI en cada pull request (lint, typecheck, migraciones, pruebas, build); y un registro de decisiones por cada sesión ([docs/decisions](docs/decisions)).
+**Prácticas de ingeniería.** TypeScript en modo estricto con zod en cada frontera; 2,596 pruebas en 156 archivos (Vitest, Supertest contra un PostgreSQL real, React Testing Library); CI en cada pull request (lint, typecheck, migraciones, pruebas, build); y un registro de decisiones por cada sesión ([docs/decisions](docs/decisions)).
 
 **Un dataset público.** El mismo generador cubrió todas las carpetas de reglas de SigmaHQ (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance` y `rules-placeholder`): [DavidRamPari/sigma-playbooks](https://github.com/DavidRamPari/sigma-playbooks) reúne guías bilingües para **3,784 de 3,804 reglas**; el motor de Centinela comprobó sus eventos de prueba en todas las reglas que soporta, y **pasan 14,660 de 14,661 casos (99.9 %)**. El que falla reveló una regla de SigmaHQ que ningún evento puede activar; SigmaHQ incorporó el arreglo ([SigmaHQ/sigma#6546](https://github.com/SigmaHQ/sigma/pull/6546)).
 
@@ -120,7 +120,7 @@ npm run dev                            # API en :3000 (modo watch), panel en htt
 | `npm run lint` · `npm run typecheck` · `npm run format` | ESLint y revisión de Prettier · `tsc` en cada paquete · Prettier con escritura |
 | `npm run db:migrate` | aplica las migraciones pendientes a `DATABASE_URL` |
 | `npm run demo [-- --reset]` | genera, ingiere y detecta el conjunto de demostración, y lo contrasta con la verdad de referencia |
-| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`, `syslog`, `fortigate`) |
+| `npm run ingest -- --source <tipo> --host <nombre> --file <ruta>` | ingiere un archivo de log por el pipeline (`linux_auth`, `nginx_access`, `apache_access`, `sysmon`, `windows_event`, `syslog`, `fortigate`, `sysmon_linux`, `journald`, `m365_audit`) |
 | `npm run loggen -- [--small] [--seed n] [--out dir]` | escribe los logs de demostración y `ground-truth.json` (por defecto en `samples/`) |
 | `npm run rules:report` · `npm run bench` | informe de carga de reglas ([docs/rules-report.md](docs/rules-report.md)) · benchmark del motor |
 | `npm run content:validate` | pasa cada caso de prueba del paquete de contenido por el motor y escribe el informe |
@@ -168,7 +168,7 @@ docker compose up -d --wait postgres
 npm run lint && npm run typecheck && npm run db:migrate && npm test && npm run build
 ```
 
-`npm test` ejecuta 2,192 pruebas en 138 archivos de los cinco paquetes; cada prueba de base de datos crea un esquema desechable. Cubren cada tipo de mensaje de los parsers, cada modificador y construcción de la gramática, las ventanas de correlación en sus límites, cada endpoint de la API con su validación y paginación, la autenticación (bloqueo, CSRF, los dos modos de cookies, un `401` en cada ruta protegida), los 24 escenarios de punta a punta, las muestras de regresión de SigmaHQ, los casos del paquete de contenido y el panel (paridad de claves de i18n, cadenas hostiles mostradas como texto, navegación con teclado, contraste, la Content Security Policy). La CI ejecuta la misma secuencia en el runner de dos CPU de GitHub ([`ci.yml`](.github/workflows/ci.yml)).
+`npm test` ejecuta 2,596 pruebas en 156 archivos de los cinco paquetes; cada prueba de base de datos crea un esquema desechable. Cubren cada tipo de mensaje de los parsers, cada modificador y construcción de la gramática, las ventanas de correlación en sus límites, cada endpoint de la API con su validación y paginación, la autenticación (bloqueo, CSRF, los dos modos de cookies, un `401` en cada ruta protegida), los 24 escenarios de punta a punta, las muestras de regresión de SigmaHQ, los casos del paquete de contenido y el panel (paridad de claves de i18n, cadenas hostiles mostradas como texto, navegación con teclado, contraste, la Content Security Policy). La CI ejecuta la misma secuencia en el runner de dos CPU de GitHub ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Hoja de ruta y limitaciones conocidas
 
@@ -183,7 +183,7 @@ Limitaciones conocidas, tomadas de los registros de decisiones de cada sesión:
 - **Firefox** no se revisó; Chromium y WebKit sí ([S7b-18](docs/decisions/S7b.md)).
 - Una sola cuenta de administrador sin segundo factor, y el estado de detección en un solo proceso ([modelo de amenazas](docs/THREAT_MODEL.md#residual-risks)).
 
-Próximos pasos: la [hoja de ruta](docs/ROADMAP.md) es el camino a la versión 1.0. Su primera fase, la ingesta real, va avanzada: ya están los eventos enviados por Fluent Bit, el syslog de equipos de red, la detección con eventos que llegan desordenados y el registro de seguridad de Windows; siguen Sysmon para Linux, journald y Microsoft 365.
+Próximos pasos: la [hoja de ruta](docs/ROADMAP.md) es el camino a la versión 1.0. Su primera fase, la ingesta real, está construida: los eventos enviados por Fluent Bit, el syslog de equipos de red, la detección con eventos que llegan desordenados, el registro de seguridad de Windows, Sysmon para Linux, journald y, de forma experimental, Microsoft 365. Falta lo que cierra la fase: siete días de eventos reales de un equipo Windows, un servidor Linux y una tercera fuente.
 
 ## Guía del repositorio
 

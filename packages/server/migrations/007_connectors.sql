@@ -36,4 +36,8 @@ CREATE TABLE connectors (
 -- The events connectors stored stay, with their streams (kind 'connector'), and so do the
 -- connector.create, connector.update and connector.delete rows of audit_log, since the
 -- audit log is never rewritten; an older version lists them as stored (S14-R10).
+-- The events stay, but a version from before S17 cannot show them: its reader of stored
+-- events knows no source 'm365_audit', so a page of events that holds one fails, and so
+-- does the detector's reading of stored events when the server starts (S17-R17). They are
+-- read again by a version that knows the source.
 DROP TABLE connectors;

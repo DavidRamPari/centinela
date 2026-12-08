@@ -61,6 +61,26 @@ const COLUMNS = `id, kind, name, settings, credentials, enabled, position, last_
   last_success_at, last_error_code, last_error, last_error_at, failures, next_run_at,
   created_at, updated_at`;
 
+/**
+ * A row this version cannot read: its kind or its settings do not validate, because
+ * another version wrote them or someone did by hand (S17-R13, S17-R16). It never runs; the
+ * API lists it apart and lets it be removed.
+ */
+export class ConnectorUnreadableError extends Error {
+  constructor(readonly connector: { id: string; name: string }) {
+    super('this version cannot read the connector as it is stored');
+    this.name = 'ConnectorUnreadableError';
+  }
+}
+
+/** What is shown of a row that cannot be read: what names it, as stored. */
+export interface UnreadableRow {
+  id: string;
+  kind: string;
+  name: string;
+  updatedAt: Date;
+}
+
 /** A connector was deleted while it ran: its position has nowhere to go. */
 export class ConnectorGoneError extends Error {
   constructor() {
@@ -80,11 +100,20 @@ function lastErrorOf(row: ConnectorRow): ConnectorError | null {
 }
 
 function fromRow(row: ConnectorRow): StoredConnector {
+  let kind: ConnectorKind;
+  let settings: M365Settings;
+  try {
+    kind = connectorKindSchema.parse(row.kind);
+    settings = m365SettingsSchema.parse(row.settings);
+  } catch (err) {
+    if (!(err instanceof ZodError)) throw err;
+    throw new ConnectorUnreadableError({ id: row.id, name: row.name });
+  }
   return {
     id: row.id,
-    kind: connectorKindSchema.parse(row.kind),
+    kind,
     name: row.name,
-    settings: m365SettingsSchema.parse(row.settings),
+    settings,
     credentials: row.credentials,
     enabled: row.enabled,
     position: row.position,
@@ -98,14 +127,46 @@ function fromRow(row: ConnectorRow): StoredConnector {
   };
 }
 
-export async function listConnectors(db: Queryable): Promise<StoredConnector[]> {
+/**
+ * Every connector, by name. A row that cannot be read is listed apart instead of failing
+ * the list: it has to be seen to be removed (S17-R16).
+ */
+export async function listConnectors(
+  db: Queryable,
+): Promise<{ connectors: StoredConnector[]; unreadable: UnreadableRow[] }> {
   const { rows } = await db.query<ConnectorRow>(
     `SELECT ${COLUMNS} FROM connectors WHERE tenant_id = $1 ORDER BY name`,
     [DEFAULT_TENANT_ID],
   );
-  return rows.map(fromRow);
+  const connectors: StoredConnector[] = [];
+  const unreadable: UnreadableRow[] = [];
+  for (const row of rows) {
+    try {
+      connectors.push(fromRow(row));
+    } catch (err) {
+      if (!(err instanceof ConnectorUnreadableError)) throw err;
+      unreadable.push({ id: row.id, kind: row.kind, name: row.name, updatedAt: row.updated_at });
+    }
+  }
+  return { connectors, unreadable };
 }
 
+/**
+ * What names a connector, read without its settings: enough to remove one whose row
+ * cannot be read, and to say in the audit log what was removed.
+ */
+export async function connectorIdentity(
+  db: Queryable,
+  id: string,
+): Promise<{ id: string; kind: string; name: string } | undefined> {
+  const { rows } = await db.query<{ id: string; kind: string; name: string }>(
+    'SELECT id, kind, name FROM connectors WHERE tenant_id = $1 AND id = $2',
+    [DEFAULT_TENANT_ID, id],
+  );
+  return rows[0];
+}
+
+/** One connector; throws `ConnectorUnreadableError` for a row that cannot be read. */
 export async function getConnector(
   db: Queryable,
   id: string,
@@ -224,8 +285,8 @@ export async function dueConnectors(
     try {
       due.push(fromRow(row));
     } catch (err) {
-      if (!(err instanceof ZodError)) throw err;
-      onUnreadable?.({ id: row.id, name: row.name });
+      if (!(err instanceof ConnectorUnreadableError)) throw err;
+      onUnreadable?.(err.connector);
     }
   }
   return due;
@@ -269,6 +330,60 @@ export async function recordFailure(
       WHERE tenant_id = $1 AND id = $2`,
     [DEFAULT_TENANT_ID, id, run.at, run.code, run.message.slice(0, 500), run.nextRunAt],
   );
+}
+
+/**
+ * How long the id of a stored record is kept (S17-R15): longer than Microsoft keeps
+ * content, seven days, so a record the feed repeats while it can still be read is known.
+ */
+export const RECORD_MEMORY_MS = 9 * 24 * 60 * 60_000;
+
+/** Which of these record ids (GUIDs in lower case) the connector stored before. */
+export async function storedRecordIds(
+  db: Queryable,
+  connectorId: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await db.query<{ record_id: string }>(
+    `SELECT record_id FROM connector_records
+      WHERE tenant_id = $1 AND connector_id = $2 AND record_id = ANY($3::uuid[])`,
+    [DEFAULT_TENANT_ID, connectorId, ids],
+  );
+  return new Set(rows.map((row) => row.record_id));
+}
+
+/**
+ * Remember the records a chunk stores. The connector runs it in the chunk's transaction,
+ * after the position, so the ids are kept exactly when the events are.
+ */
+export async function rememberRecords(
+  db: Queryable,
+  connectorId: string,
+  ids: readonly string[],
+  at: Date,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await db.query(
+    `INSERT INTO connector_records (tenant_id, connector_id, record_id, stored_at)
+     SELECT $1, $2, record_id, $4 FROM unnest($3::uuid[]) AS record_id
+     ON CONFLICT DO NOTHING`,
+    [DEFAULT_TENANT_ID, connectorId, ids, at],
+  );
+}
+
+/** Forget the records a connector stored before `before`; answers how many. */
+export async function forgetRecords(
+  db: Queryable,
+  connectorId: string,
+  before: Date,
+): Promise<number> {
+  const { rowCount } = await db.query(
+    `DELETE FROM connector_records
+      WHERE tenant_id = $1 AND connector_id = $2 AND stored_at < $3`,
+    [DEFAULT_TENANT_ID, connectorId, before],
+  );
+  return rowCount ?? 0;
 }
 
 /** Events each connector stored, by name, as its delivery streams count them. */

@@ -8,9 +8,13 @@
  */
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createConnectors, type Connectors } from '../../src/connectors/index.js';
+import { createConnectors, describeFailure, type Connectors } from '../../src/connectors/index.js';
 import { readPosition } from '../../src/connectors/m365/run.js';
-import { getConnector, insertConnector } from '../../src/connectors/store.js';
+import {
+  ConnectorUnreadableError,
+  getConnector,
+  insertConnector,
+} from '../../src/connectors/store.js';
 import { createDetector } from '../../src/detection/index.js';
 import { createPipeline, type Detector, type Pipeline } from '../../src/pipeline/index.js';
 import { repoRoot } from '../../src/paths.js';
@@ -1007,6 +1011,19 @@ describe('Microsoft 365 connector', () => {
         message: 'connector skipped: this version cannot read its stored settings',
       },
     ]);
+
+    // Read on its own, such a row says what it is (S17-R16), and a run that finds its row
+    // turned into one says what to do about it.
+    const unreadable = await getConnector(db.pool, other).catch((err: unknown) => err);
+    expect(unreadable).toBeInstanceOf(ConnectorUnreadableError);
+    expect((unreadable as ConnectorUnreadableError).connector).toEqual({
+      id: other,
+      name: 'm365-otro',
+    });
+    expect(describeFailure(unreadable)).toEqual({
+      code: 'internal',
+      message: 'this version cannot read the connector as stored; remove it and add it again',
+    });
   });
 
   it('keeps the token for the next run, and asks again for new credentials', async () => {
@@ -1022,5 +1039,287 @@ describe('Microsoft 365 connector', () => {
     await connectors.runDue();
     expect(fake.tokenRequests).toBe(2);
     expect(fake.requests.some((r) => r.authorization === `Bearer ${ACCESS_TOKEN}`)).toBe(true);
+  });
+
+  describe("records Microsoft's feed holds more than once (S17-R15)", () => {
+    const failures = (ids: string[]) =>
+      ids.map((id, i) =>
+        signin({
+          at: new Date(at('10:55:00').getTime() + i * 15_000),
+          user: 'ana@example.org',
+          ip: `203.0.113.${20 + i}`,
+          failed: true,
+          id,
+        }),
+      );
+    const guid = (n: number) => `0f1e2d3c-4b5a-4687-9a0b-${n.toString(16).padStart(12, '0')}`;
+
+    async function remembered(): Promise<string[]> {
+      const { rows } = await db.pool.query<{ record_id: string }>(
+        'SELECT record_id FROM connector_records WHERE connector_id = $1 ORDER BY record_id',
+        [CONNECTOR_ID],
+      );
+      return rows.map((row) => row.record_id);
+    }
+
+    it('raises no brute-force alert for five failed sign-ins the feed repeats in a second blob', async () => {
+      const { connectors, pipeline } = process({
+        detector: createDetector({ rulesDir: join(repoRoot, 'rules') }),
+      });
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      const five = failures([1, 2, 3, 4, 5].map(guid));
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          records: five,
+        },
+        // The same five records, as the feed repeats them: other content, another address.
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(2),
+          created: at('11:20:00'),
+          records: five.map((record) => ({ ...record })),
+        },
+      ];
+      await connectors.runDue();
+      await pipeline.drain();
+      expect(await state()).toMatchObject({ failures: 0, lastError: null });
+      await expectEachOnce(5);
+      // Ten events would reach the rule's threshold; the organization saw five failures.
+      const { rows: alerts } = await db.pool.query<{ rule_title: string }>(
+        'SELECT rule_title FROM alerts',
+      );
+      expect(alerts).toEqual([]);
+      // Both blobs are read through: the repeats count as read.
+      expect(
+        readPosition((await state()).position).types['Audit.AzureActiveDirectory']?.done.map(
+          (d) => d.id,
+        ),
+      ).toEqual([blobId(1), blobId(2)]);
+    });
+
+    it('still raises it for ten different failures, five in each blob', async () => {
+      const { connectors, pipeline } = process({
+        detector: createDetector({ rulesDir: join(repoRoot, 'rules') }),
+      });
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      const ten = failures(Array.from({ length: 10 }, (_, i) => guid(i + 1)));
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          records: ten.slice(0, 5),
+        },
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(2),
+          created: at('11:20:00'),
+          records: ten.slice(5),
+        },
+      ];
+      await connectors.runDue();
+      await pipeline.drain();
+      await expectEachOnce(10);
+      const { rows: alerts } = await db.pool.query<{ rule_title: string }>(
+        'SELECT rule_title FROM alerts',
+      );
+      expect(alerts).toEqual([
+        { rule_title: 'Many failed Microsoft 365 sign-ins for one account' },
+      ]);
+    });
+
+    it('stores once a record repeated in a blob, in a later run and with its id in upper case', async () => {
+      const logged: Array<Record<string, unknown>> = [];
+      const pipeline = createPipeline({ pool: db.pool, detector: noDetection });
+      pipelines.push(pipeline);
+      const connectors = createConnectors({
+        pool: db.pool,
+        pipeline,
+        secretKey: KEY,
+        fetch: fake.fetch,
+        now: () => clock,
+        log: {
+          info: (details) => logged.push(details),
+          warn: () => undefined,
+          error: () => undefined,
+        },
+      });
+      services.push(connectors);
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      const [first, second, third] = failures([guid(1), guid(2), guid(3)]);
+      if (!first || !second || !third) throw new Error('three records');
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          // Twice in one blob.
+          records: [first, second, { ...first }],
+        },
+      ];
+      await connectors.runDue();
+      await expectEachOnce(2);
+      expect(logged.at(-1)).toMatchObject({ records: 3, repeats: 1 });
+      expect(await remembered()).toEqual([guid(1), guid(2)]);
+
+      // Five minutes later the feed has a blob with one of them again, in upper case, and
+      // a new one.
+      clock = new Date(NOW.getTime() + 300_000);
+      fake.blobs.push({
+        contentType: 'Audit.AzureActiveDirectory',
+        id: blobId(2),
+        created: new Date(NOW.getTime() + 60_000),
+        records: [{ ...second, Id: guid(2).toUpperCase() }, third],
+      });
+      await connectors.runDue();
+      await expectEachOnce(3);
+      expect(logged.at(-1)).toMatchObject({ records: 2, repeats: 1 });
+      const { rows: streams } = await db.pool.query<{ accepted: string }>(
+        'SELECT accepted FROM ingest_streams',
+      );
+      expect(streams).toEqual([{ accepted: '3' }]);
+    });
+
+    it('stores once a record repeated across the chunks of one blob, and across a restart between them', async () => {
+      let calls = 0;
+      const first = process({
+        wrap: (pipeline) => ({
+          ...pipeline,
+          // The process dies right after the first chunk and its position were committed.
+          ingest: async (lines, ctx) => {
+            const summary = await pipeline.ingest(lines, ctx);
+            calls += 1;
+            if (calls === 1) throw new Error('the process died here');
+            return summary;
+          },
+        }),
+      });
+      await addConnector(first.connectors, ['Audit.AzureActiveDirectory']);
+      const records = Array.from({ length: 1500 }, (_, i) =>
+        signin({
+          at: new Date(at('11:00:00').getTime() + i * 1000),
+          user: `user${i % 40}@example.org`,
+          ip: '198.51.100.7',
+          failed: false,
+          id: guid(i + 1),
+        }),
+      );
+      // The feed repeats the first 300 records with a later time: they sort into the
+      // second chunk, after the 1,000 records the first one stores.
+      const repeated = records
+        .slice(0, 300)
+        .map((record) => ({ ...record, CreationTime: '2026-12-07T11:59:00' }));
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:40:00'),
+          records: [...records, ...repeated],
+        },
+      ];
+      await first.connectors.runDue();
+      expect((await storedCounts()).size).toBe(1000);
+      await first.connectors.stop();
+
+      const second = process();
+      clock = new Date(NOW.getTime() + 60 * 60_000);
+      await second.connectors.runNow(CONNECTOR_ID);
+      expect(await state()).toMatchObject({ failures: 0, lastError: null });
+      await expectEachOnce(1500);
+    });
+
+    it('never takes a record for a repeat when its id is not a GUID', async () => {
+      const { connectors } = process();
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      const [first, second] = failures(['not-a-guid', 'not-a-guid']);
+      if (!first || !second) throw new Error('two records');
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          records: [first, second],
+        },
+      ];
+      await connectors.runDue();
+      expect((await storedCounts()).get('not-a-guid')).toBe(2);
+      expect(await remembered()).toEqual([]);
+    });
+
+    it('remembers nothing of a chunk whose transaction fails, and stores it on the next run', async () => {
+      await db.pool.query(`
+        CREATE OR REPLACE FUNCTION fail_chunk() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          RAISE EXCEPTION 'could not extend file' USING ERRCODE = '53100';
+        END $$`);
+      await db.pool.query(
+        'CREATE TRIGGER fail_chunk BEFORE UPDATE OF position ON connectors FOR EACH ROW EXECUTE FUNCTION fail_chunk()',
+      );
+      const { connectors } = process();
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          records: failures([guid(1), guid(2)]),
+        },
+      ];
+      await connectors.runDue();
+      expect((await state()).lastError).toMatchObject({ code: 'storage' });
+      expect((await storedCounts()).size).toBe(0);
+      expect(await remembered()).toEqual([]);
+
+      await db.pool.query('DROP TRIGGER fail_chunk ON connectors');
+      clock = new Date(NOW.getTime() + 60_000);
+      await connectors.runDue();
+      await expectEachOnce(2);
+      expect(await remembered()).toEqual([guid(1), guid(2)]);
+    });
+
+    it('forgets an id after nine days, and with its connector', async () => {
+      const { connectors } = process();
+      await addConnector(connectors, ['Audit.AzureActiveDirectory']);
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(1),
+          created: at('11:10:00'),
+          records: failures([guid(1)]),
+        },
+      ];
+      await connectors.runDue();
+      expect(await remembered()).toEqual([guid(1)]);
+
+      // Eight days later it is still known: Microsoft keeps content for seven.
+      const day = 24 * 60 * 60_000;
+      fake.blobs = [];
+      clock = new Date(NOW.getTime() + 8 * day);
+      await connectors.runDue();
+      expect(await state()).toMatchObject({ failures: 0 });
+      expect(await remembered()).toEqual([guid(1)]);
+
+      clock = new Date(NOW.getTime() + 9 * day + 60_000);
+      await connectors.runDue();
+      expect(await state()).toMatchObject({ failures: 0 });
+      expect(await remembered()).toEqual([]);
+
+      fake.blobs = [
+        {
+          contentType: 'Audit.AzureActiveDirectory',
+          id: blobId(2),
+          created: new Date(clock.getTime() - 60_000),
+          records: failures([guid(2)]),
+        },
+      ];
+      clock = new Date(clock.getTime() + 300_000);
+      await connectors.runDue();
+      expect(await remembered()).toEqual([guid(2)]);
+      await db.pool.query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
+      expect(await remembered()).toEqual([]);
+    });
   });
 });

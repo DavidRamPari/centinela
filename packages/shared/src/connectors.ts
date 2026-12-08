@@ -224,8 +224,24 @@ export const connectorSummarySchema = z.object({
 });
 export type ConnectorSummary = z.infer<typeof connectorSummarySchema>;
 
+/**
+ * A stored connector this version cannot read (S17-R16): its kind or its settings do not
+ * validate, because another version wrote them, or someone did by hand. It does not run
+ * and shows only what names it; it can be removed, and added again.
+ */
+export const unreadableConnectorSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1).max(64),
+  /** The kind as stored, which this version may not know. */
+  kind: z.string().max(64),
+  updatedAt: utcTimestampSchema,
+});
+export type UnreadableConnector = z.infer<typeof unreadableConnectorSchema>;
+
 export const connectorListSchema = z.object({
   items: z.array(connectorSummarySchema),
+  /** Stored connectors this version cannot read; they are not among `items`. */
+  unreadable: z.array(unreadableConnectorSchema).default([]),
   /**
    * False when the server has no `CONNECTOR_SECRET_KEY`: no connector runs and none can
    * be added until it is set.

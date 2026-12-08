@@ -2,7 +2,9 @@
  * Connectors (S17, ARCHITECTURE §9), behind the dashboard session (and CSRF for changes):
  *
  * - `GET /api/connectors`: every connector with its state, last run and last error, and
- *   whether connectors can run on this server (`available`).
+ *   whether connectors can run on this server (`available`). A stored connector this
+ *   version cannot read is listed apart (`unreadable`), with what names it: it can be
+ *   removed, and nothing else (S17-R16).
  * - `POST /api/connectors`: add one. Its credentials are sealed before they are stored.
  * - `PATCH /api/connectors/:id`: turn it on or off, change what it reads, or replace its
  *   secret. Any change makes it due at once.
@@ -22,12 +24,15 @@ import {
   type ConnectorSummary,
   type M365Settings,
 } from '@centinela/shared';
+import type { Pool } from 'pg';
 import { Router } from 'express';
 import { v7 as uuidv7 } from 'uuid';
 import { recordAudit, type JsonValue } from '../auth/audit.js';
 import { authOf } from '../auth/guard.js';
 import { TestInProgressError, toSummary } from '../connectors/index.js';
 import {
+  ConnectorUnreadableError,
+  connectorIdentity,
   connectorNameTaken,
   countConnectors,
   deleteConnector,
@@ -52,6 +57,20 @@ const KEY_MISSING = 'Connectors are off on this server: set CONNECTOR_SECRET_KEY
  */
 const TENANT_FIXED =
   'The tenant of a connector cannot change; add another connector for the other tenant';
+
+/** A change or a test of a connector whose row this version cannot read (S17-R16). */
+const UNREADABLE =
+  'This version of Centinela cannot read this connector as it is stored; remove it and add it again';
+
+/** The connector to change or test: `undefined` when there is none, 409 when unreadable. */
+async function readableConnector(pool: Pool, id: string): Promise<StoredConnector | undefined> {
+  try {
+    return await getConnector(pool, id);
+  } catch (err) {
+    if (err instanceof ConnectorUnreadableError) throw new HttpError(409, UNREADABLE);
+    throw err;
+  }
+}
 
 /** What the audit log keeps of settings: all of them, since none is secret. */
 function settingsDetails(settings: M365Settings): Record<string, JsonValue> {
@@ -79,11 +98,17 @@ export function createConnectorsRouter({ pool, connectors }: AppDeps): Router {
   }
 
   router.get('/connectors', async (_req, res) => {
-    const [items, stored] = await Promise.all([listConnectors(pool), eventsStoredByName(pool)]);
+    const [rows, stored] = await Promise.all([listConnectors(pool), eventsStoredByName(pool)]);
     const response: ConnectorList = {
-      items: items.map((connector) =>
+      items: rows.connectors.map((connector) =>
         toSummary(connector, { available, eventsStored: stored.get(connector.name) ?? 0 }),
       ),
+      unreadable: rows.unreadable.map((row) => ({
+        id: row.id,
+        name: row.name,
+        kind: row.kind.slice(0, 64),
+        updatedAt: row.updatedAt.toISOString(),
+      })),
       available,
     };
     res.json(response);
@@ -137,7 +162,7 @@ export function createConnectorsRouter({ pool, connectors }: AppDeps): Router {
     if (body.credentials !== undefined && (connectors === undefined || !connectors.available)) {
       throw new HttpError(503, KEY_MISSING);
     }
-    const existing = await getConnector(pool, id);
+    const existing = await readableConnector(pool, id);
     if (existing === undefined) throw new HttpError(404, 'Connector not found');
     if (body.settings !== undefined && body.settings.tenantId !== existing.settings.tenantId) {
       throw new HttpError(409, TENANT_FIXED);
@@ -177,14 +202,16 @@ export function createConnectorsRouter({ pool, connectors }: AppDeps): Router {
     const { id } = validate(uuidParamsSchema, req.params, 'path');
     const actor = authOf(res).session.username;
     const removed = await withTransaction(pool, async (client) => {
-      const existing = await getConnector(client, id);
+      // By what names it, not through its settings: a row that cannot be read can still
+      // be removed (S17-R16).
+      const existing = await connectorIdentity(client, id);
       if (existing === undefined || !(await deleteConnector(client, id))) return false;
       await recordAudit(client, {
         actor,
         action: 'connector.delete',
         target: id,
         ip: clientIp(req),
-        details: { kind: existing.kind, name: existing.name },
+        details: { kind: existing.kind.slice(0, 64), name: existing.name },
       });
       return true;
     });
@@ -195,7 +222,7 @@ export function createConnectorsRouter({ pool, connectors }: AppDeps): Router {
   router.post('/connectors/:id/test', async (req, res) => {
     const { id } = validate(uuidParamsSchema, req.params, 'path');
     if (connectors === undefined || !connectors.available) throw new HttpError(503, KEY_MISSING);
-    const connector = await getConnector(pool, id);
+    const connector = await readableConnector(pool, id);
     if (connector === undefined) throw new HttpError(404, 'Connector not found');
     try {
       res.json(await connectors.test(connector));

@@ -18,6 +18,10 @@
  * records it holds. A run that fails keeps what it stored; the next one goes on from the
  * position. The position is read from the database at the start of every run, never kept
  * in memory between runs, so a commit whose answer was lost cannot mislead it.
+ *
+ * The feed itself can hold a record twice, in one blob or in two (S17-R15). `ingestChunk`
+ * leaves out the records it stored before, by their `Id`, and says how many: the position
+ * counts them as read, like the others.
  */
 import {
   M365_CONTENT_TYPES,
@@ -113,6 +117,8 @@ export interface RunStats {
   lost: number;
   /** Array entries of a blob that were not records: not objects, or without a time or an id. */
   skippedEntries: number;
+  /** Records the feed held more than once: read, and stored the first time only. */
+  repeats: number;
 }
 
 export interface M365RunContext {
@@ -120,8 +126,14 @@ export interface M365RunContext {
   position: M365Position;
   client: M365Client;
   now: () => Date;
-  /** Store the records' events and write `position` in the same transaction. */
-  ingestChunk(records: readonly AuditRecordJson[], position: M365Position): Promise<void>;
+  /**
+   * Store the records' events and write `position` in the same transaction. Records stored
+   * before are left out; the answer says how many of these were.
+   */
+  ingestChunk(
+    records: readonly AuditRecordJson[],
+    position: M365Position,
+  ): Promise<{ repeats: number }>;
   /** Write `position` alone (nothing to store with it). */
   savePosition(position: M365Position): Promise<void>;
   /** A period expired before it could be read (logged by the scheduler). */
@@ -174,7 +186,7 @@ function compareBlobs(a: ContentBlob, b: ContentBlob): number {
 }
 
 export async function runM365(ctx: M365RunContext): Promise<RunStats> {
-  const stats: RunStats = { blobs: 0, records: 0, lost: 0, skippedEntries: 0 };
+  const stats: RunStats = { blobs: 0, records: 0, lost: 0, skippedEntries: 0, repeats: 0 };
   let position: M365Position = ctx.position;
   const types = contentTypesOf(ctx.settings);
 
@@ -255,10 +267,11 @@ export async function runM365(ctx: M365RunContext): Promise<RunStats> {
               current: { id: blob.id, created: blob.created, uri: blob.uri, stored },
             };
       const nextPosition = withType(type, next);
-      await ctx.ingestChunk(chunk, nextPosition);
+      const { repeats } = await ctx.ingestChunk(chunk, nextPosition);
       typePosition = next;
       position = nextPosition;
       stats.records += chunk.length;
+      stats.repeats += repeats;
     }
     stats.blobs += 1;
     return typePosition;

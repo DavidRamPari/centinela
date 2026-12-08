@@ -10,6 +10,7 @@ import {
   uuidParamsSchema,
   type ConnectorSummary,
   type ConnectorTestResult,
+  type UnreadableConnector,
 } from '@centinela/shared';
 import { http, HttpResponse } from 'msw';
 import { HOSTILE } from '../../mocks/fixtures/build';
@@ -79,11 +80,18 @@ function initialConnectors(now = Date.now()): ConnectorSummary[] {
 }
 
 let connectors = initialConnectors();
+let unreadable: UnreadableConnector[] = [];
 let available = true;
 
 export function resetConnectorsMock(): void {
   connectors = initialConnectors();
+  unreadable = [];
   available = true;
+}
+
+/** Tests add a stored connector the server cannot read, as another version leaves one. */
+export function setUnreadableConnectors(value: readonly UnreadableConnector[]): void {
+  unreadable = [...value];
 }
 
 /** Tests turn connectors off, as a server without CONNECTOR_SECRET_KEY does. */
@@ -109,6 +117,12 @@ const keyMissing = () =>
     'Service Unavailable',
     'Connectors are off on this server: set CONNECTOR_SECRET_KEY and restart',
   );
+const cannotBeRead = () =>
+  problem(
+    409,
+    'Conflict',
+    'This version of Centinela cannot read this connector as it is stored; remove it and add it again',
+  );
 
 async function jsonBody(request: Request): Promise<unknown> {
   try {
@@ -128,6 +142,7 @@ export function createConnectorsHandlers() {
             items: [...connectors]
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((c) => (available ? c : { ...c, status: 'unavailable' as const })),
+            unreadable,
             available,
           })
         : unauthorized(),
@@ -183,6 +198,7 @@ export function createConnectorsHandlers() {
       const body = connectorPatchBodySchema.safeParse(await jsonBody(request));
       if (!id.success || !body.success) return problem(400, 'Bad Request', 'Invalid body');
       if (body.data.credentials !== undefined && !available) return keyMissing();
+      if (unreadable.some((c) => c.id === id.data.id)) return cannotBeRead();
       const found = connectors.find((c) => c.id === id.data.id);
       if (!found) return problem(404, 'Not Found', 'Connector not found');
       if (body.data.enabled !== undefined) found.enabled = body.data.enabled;
@@ -211,9 +227,13 @@ export function createConnectorsHandlers() {
     http.delete('/api/connectors/:id', ({ params }) => {
       if (!mockSignedIn()) return unauthorized();
       const id = uuidParamsSchema.safeParse(params);
-      const found = id.success ? connectors.find((c) => c.id === id.data.id) : undefined;
+      const found = id.success
+        ? (connectors.find((c) => c.id === id.data.id) ??
+          unreadable.find((c) => c.id === id.data.id))
+        : undefined;
       if (!found) return problem(404, 'Not Found', 'Connector not found');
       connectors = connectors.filter((c) => c !== found);
+      unreadable = unreadable.filter((c) => c !== found);
       audit({
         actor: MOCK_USERNAME,
         action: 'connector.delete',
@@ -227,6 +247,7 @@ export function createConnectorsHandlers() {
       if (!mockSignedIn()) return unauthorized();
       if (!available) return keyMissing();
       const id = uuidParamsSchema.safeParse(params);
+      if (id.success && unreadable.some((c) => c.id === id.data.id)) return cannotBeRead();
       const found = id.success ? connectors.find((c) => c.id === id.data.id) : undefined;
       if (!found) return problem(404, 'Not Found', 'Connector not found');
       const checkedAt = new Date().toISOString();

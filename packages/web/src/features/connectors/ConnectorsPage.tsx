@@ -62,7 +62,7 @@ export default function ConnectorsPage() {
               {connectors.isRefetchError ? (
                 <RefreshFailed error={connectors.error} onRetry={() => connectors.refetch()} />
               ) : null}
-              {data.items.length === 0 ? (
+              {data.items.length === 0 && data.unreadable.length === 0 ? (
                 <EmptyState
                   compact
                   icon={PlugZap}
@@ -70,7 +70,11 @@ export default function ConnectorsPage() {
                   description={t(data.available ? 'connectors.emptyHint' : 'connectors.emptyOff')}
                 />
               ) : (
-                <ConnectorList connectors={data.items} available={data.available} />
+                <ConnectorList
+                  connectors={data.items}
+                  unreadable={data.unreadable}
+                  available={data.available}
+                />
               )}
             </>
           )}

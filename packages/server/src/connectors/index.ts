@@ -34,6 +34,7 @@ import type { EventStore } from '../pipeline/types.js';
 import { SourceError, type Fetch } from './http.js';
 import { createM365Client } from './m365/client.js';
 import { envelopeLine } from './m365/envelope.js';
+import { recordKeys, withoutRepeats } from './m365/repeats.js';
 import { readPosition, runM365, type AuditRecordJson, type M365Position } from './m365/run.js';
 import {
   CredentialsError,
@@ -44,12 +45,17 @@ import {
 } from './secrets.js';
 import {
   ConnectorGoneError,
+  ConnectorUnreadableError,
+  RECORD_MEMORY_MS,
   countConnectors,
   dueConnectors,
+  forgetRecords,
   getConnector,
   recordFailure,
   recordSuccess,
+  rememberRecords,
   savePosition,
+  storedRecordIds,
   type StoredConnector,
 } from './store.js';
 
@@ -115,6 +121,12 @@ export function describeFailure(err: unknown): Failure {
     return {
       code: 'credentials_unreadable',
       message: 'the stored secret cannot be read with this CONNECTOR_SECRET_KEY; enter it again',
+    };
+  }
+  if (err instanceof ConnectorUnreadableError) {
+    return {
+      code: 'internal',
+      message: 'this version cannot read the connector as stored; remove it and add it again',
     };
   }
   const state = sqlState(err);
@@ -255,13 +267,22 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   /**
    * Store a chunk's events and write the position that counts them, in one transaction
    * (S17-04). The pipeline hands the chunk to this call's own store; when no record of the
-   * chunk is stored (all rejected), the position is written on its own.
+   * chunk is stored (all rejected, or all stored before), the position is written on its
+   * own.
+   *
+   * Records the connector stored before are left out, here and not in the store, so that
+   * detection never sees them either (S17-R15). Their ids are read before the chunk goes
+   * to the pipeline and written in the chunk's transaction: one run of a connector at a
+   * time is all that writes them, so nothing can come between the two.
    */
   async function ingestChunk(
     connector: StoredConnector,
     records: readonly AuditRecordJson[],
     position: M365Position,
-  ): Promise<void> {
+  ): Promise<{ repeats: number }> {
+    const known = await storedRecordIds(pool, connector.id, recordKeys(records));
+    const chunk = withoutRepeats(records, known);
+    const receivedAt = now();
     let stored = false;
     const store: EventStore = {
       async insertMany(events, meta) {
@@ -269,24 +290,29 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         stored = true;
         return withTransaction(pool, async (client) => {
           const refused = await insertEventsInTransaction(client, events, meta?.streamId ?? null);
+          // The position first: it says so when the connector is gone.
           await savePosition(client, connector.id, position);
+          await rememberRecords(client, connector.id, chunk.keys, receivedAt);
           return refused;
         });
       },
     };
-    await pipeline.ingest(
-      records.map((record) => envelopeLine(record, connector.settings.domains)),
-      {
-        source: 'm365_audit',
-        host: connector.name,
-        receivedAt: now(),
-        timezone: 'UTC',
-        stream: { kind: 'connector', tokenId: null },
-        ack: 'stored',
-        store,
-      },
-    );
+    if (chunk.records.length > 0) {
+      await pipeline.ingest(
+        chunk.records.map((record) => envelopeLine(record, connector.settings.domains)),
+        {
+          source: 'm365_audit',
+          host: connector.name,
+          receivedAt,
+          timezone: 'UTC',
+          stream: { kind: 'connector', tokenId: null },
+          ack: 'stored',
+          store,
+        },
+      );
+    }
     if (!stored) await savePosition(pool, connector.id, position);
+    return { repeats: chunk.repeats };
   }
 
   /** Enabled, and its next run not in the future, or further in it than any wait goes. */
@@ -366,6 +392,18 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
           at: finished,
           nextRunAt: new Date(finished.getTime() + connector.settings.pollSeconds * 1000),
         });
+        // An id older than the source keeps content cannot come again (S17-R15). The run
+        // succeeded whether or not its old ids could be removed: the next one tries again.
+        await forgetRecords(
+          pool,
+          connector.id,
+          new Date(finished.getTime() - RECORD_MEMORY_MS),
+        ).catch((forgetErr: unknown) =>
+          log.warn(
+            { connector: connector.name, err: forgetErr },
+            'old record ids were not removed',
+          ),
+        );
         log.info(
           { connector: connector.name, ...stats, ms: finished.getTime() - started.getTime() },
           'connector run finished',
