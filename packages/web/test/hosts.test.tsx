@@ -246,6 +246,45 @@ describe('hosts page', () => {
     });
   });
 
+  it('asks what to collect before the name, whose command depends on it (S14b-R03)', async () => {
+    const user = userEvent.setup();
+    const bodies = captureBodies('POST', '/api/hosts');
+    renderApp({ path: '/hosts', language: 'en' });
+    const name = await screen.findByLabelText('Host name');
+    const group = screen.getByRole('group', { name: 'What to collect' });
+    // On the page the boxes come before the name, and so they do from the keyboard.
+    expect(group.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    screen.getByRole('button', { name: 'Windows' }).focus();
+    await user.tab();
+    expect(within(group).getByRole('checkbox', { name: 'Linux auth.log' })).toHaveFocus();
+    await user.tab();
+    expect(
+      within(group).getByRole('checkbox', { name: 'journald (systemd journal)' }),
+    ).toHaveFocus();
+    await user.keyboard(' ');
+    await user.tab();
+    await user.tab();
+    expect(within(group).getByRole('checkbox', { name: 'Apache access log' })).toHaveFocus();
+    await user.tab();
+    expect(name).toHaveFocus();
+    // So the command read when the name is typed is already the journal's: where the
+    // machine has a full name, `hostname -s` would print one every journal entry is
+    // refused under.
+    expect(screen.getByText('hostname')).toBeInTheDocument();
+    expect(screen.queryByText('hostname -s')).not.toBeInTheDocument();
+    await user.keyboard('app-01.corp.example');
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText('app-01.corp.example is ready to send')).toBeInTheDocument();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({
+      name: 'app-01.corp.example',
+      system: 'linux',
+      sources: ['journald'],
+      serverUrl: window.location.origin,
+    });
+  });
+
   it('adds a Windows host with the channels chosen, from the keyboard alone', async () => {
     const user = userEvent.setup();
     const bodies = captureBodies('POST', '/api/hosts');
@@ -257,7 +296,13 @@ describe('hosts page', () => {
     expect(screen.getByRole('button', { name: 'Windows' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Windows' })).toHaveAttribute('aria-pressed', 'true');
-    // The name is the full one its events carry, and the form shows how to read it.
+    // What to collect comes next (S14b-R03): past the Security log, then untick Sysmon.
+    await user.tab();
+    expect(screen.getByRole('checkbox', { name: 'Security log' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('checkbox', { name: 'Sysmon (installed separately)' })).toHaveFocus();
+    await user.keyboard(' ');
+    // Then the name: the full one its events carry, and the form shows how to read it.
     await user.tab();
     const name = screen.getByLabelText('Host name');
     expect(name).toHaveFocus();
@@ -267,12 +312,6 @@ describe('hosts page', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('hostname -s')).not.toBeInTheDocument();
     await user.keyboard('ws-0190.corp.example');
-    // Past the command and the Security log, then untick Sysmon.
-    await user.tab();
-    await user.tab();
-    await user.tab();
-    expect(screen.getByRole('checkbox', { name: 'Sysmon (installed separately)' })).toHaveFocus();
-    await user.keyboard(' ');
     screen.getByLabelText(/Centinela's address/).focus();
     await user.keyboard('{Enter}');
 

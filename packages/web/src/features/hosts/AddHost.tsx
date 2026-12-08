@@ -1,6 +1,8 @@
 /**
- * Add a host (S14): its system, its name as its logs carry it, what to collect, and
- * Centinela's address as the host reaches it. The answer is a token scoped to that exact
+ * Add a host (S14): its system, what to collect, its name as its logs carry it, and
+ * Centinela's address as the host reaches it. The name is asked last of the three because
+ * it depends on the other two: a Windows event, the auth log and the journal can each name
+ * the same machine differently (S14b-R03). The answer is a token scoped to that exact
  * name and those sources and the Fluent Bit configuration that uses it, shown once, with
  * the steps to install Fluent Bit from its official page and verify it. Centinela never
  * downloads or runs an installer.
@@ -124,22 +126,6 @@ function AddHostForm({
         value={system}
         onChange={chooseSystem}
       />
-      {/* The system comes first: how a machine names itself depends on it. */}
-      <div className="flex max-w-xl flex-col gap-1.5">
-        <TextField
-          label={t('hosts.add.name')}
-          hint={t(`hosts.add.nameHints.${system}`)}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={255}
-          spellCheck={false}
-          autoCapitalize="none"
-          autoComplete="off"
-          aria-invalid={invalid === 'name' || undefined}
-        />
-        <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
-        <CodeBlock text={hostNameCommand(system, sources)} />
-      </div>
       {system === 'linux' ? (
         // Ticking the journal clears the auth log and the other way round, which nothing
         // announces: the hint that says so is read with the group, not only printed under it.
@@ -174,6 +160,23 @@ function AddHostForm({
           </div>
         </fieldset>
       )}
+      {/* The name comes after the system and what to collect: the command under it, and
+          the name it prints, depend on both (S14b-R03). */}
+      <div className="flex max-w-xl flex-col gap-1.5">
+        <TextField
+          label={t('hosts.add.name')}
+          hint={t(`hosts.add.nameHints.${system}`)}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={255}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          aria-invalid={invalid === 'name' || undefined}
+        />
+        <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
+        <CodeBlock text={hostNameCommand(system, sources)} />
+      </div>
       <TextField
         label={t('hosts.add.serverUrl')}
         hint={t('hosts.add.serverUrlHint')}
