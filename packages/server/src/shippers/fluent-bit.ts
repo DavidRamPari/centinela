@@ -4,7 +4,12 @@
  * combination of system and sources.
  *
  * - Linux: `tail` of the auth log and the web access logs, the raw line under `message`
- *   (what a `line` source reads from an NDJSON object, §9).
+ *   (what a `line` source reads from an NDJSON object, §9); or, in place of the auth log,
+ *   the systemd journal with the `systemd` input, each entry as journald names its fields,
+ *   which the `journald` parser reads (§4.8). The journal's own time of an entry is not
+ *   among its fields: Fluent Bit carries it as the record's time, so the output for the
+ *   journal writes it under `date`, where the parser looks for it. A `grep` filter leaves
+ *   out the entries Fluent Bit itself wrote (`JOURNAL_OWN_ENTRIES`).
  * - Windows: `winevtlog` of the Security and Sysmon channels, with the event data as a map
  *   of named fields (`event_data_as_map`), which the `windows_event` parser reads (§4.4).
  * - One `http` output per source, since a request carries one source: NDJSON with gzip,
@@ -18,9 +23,12 @@
  */
 import {
   FLUENT_BIT_INSTALL_URL,
+  FLUENT_BIT_LINUX_PROGRAM,
   FLUENT_BIT_STATE_DIR,
   SHIPPER_SOURCES,
   fluentBitCommands,
+  sameEventsMessage,
+  sourcesWithSameEvents,
   type ShipperConfig,
   type ShipperSystem,
   type SourceType,
@@ -177,11 +185,39 @@ function checkOptions(options: FluentBitOptions): ServerTarget {
       throw new ShipperConfigError(`${source} is not read on ${options.system}`);
     }
   }
+  const same = sourcesWithSameEvents(options.sources);
+  if (same !== undefined) throw new ShipperConfigError(sameEventsMessage(same));
   if (options.system === 'windows' && (options.channels ?? []).length === 0) {
     throw new ShipperConfigError('choose at least one Windows channel');
   }
   return parseServerUrl(options.serverUrl);
 }
+
+/**
+ * The key the journal's output writes each record's time under (`journald` parser, §4.8).
+ * No journal field can have this name: journald takes upper-case letters, digits and `_`.
+ */
+export const JOURNAL_TIME_KEY = 'date';
+
+/**
+ * The rule of the `grep` filter that keeps Fluent Bit's own messages out of what the
+ * journal sends (S14b-R01). Its `http` output writes a line for every delivery (the
+ * status, then the answer's body) and for every one that failed, and run as a service it
+ * writes them to the journal, which this file reads: sent like any other entry, each
+ * delivery would make the next one, every flush for as long as the host runs, and while
+ * Centinela cannot be reached every failed try would add to what waits to be sent.
+ *
+ * Its entries are known by the program journald saw write them, `_EXE`: a name journald
+ * reads from the kernel and no sender can set, unlike `SYSLOG_IDENTIFIER`, so the rule
+ * hides only what that program writes about itself (what sudo or systemd log about it
+ * has their `_EXE`). The rule is `KEY REGEX`. The path holds letters, `/` and `-`, so it
+ * is its own expression, and `^` goes first for two reasons: the same path under another
+ * folder (`/home/…/opt/fluent-bit/bin/fluent-bit`) is another program, and Fluent Bit
+ * reads an expression that begins with `/` as `/expression/options` (`src/flb_regex.c`).
+ * A Fluent Bit installed somewhere else is not matched: its messages are sent, and the
+ * rule needs its path.
+ */
+export const JOURNAL_OWN_ENTRIES = `_EXE ^${FLUENT_BIT_LINUX_PROGRAM}`;
 
 function output(target: ServerTarget, options: FluentBitOptions, source: SourceType): string[] {
   const uri = `${target.prefix}/api/ingest?source=${source}&host=${options.host}&ack=stored`;
@@ -192,7 +228,10 @@ function output(target: ServerTarget, options: FluentBitOptions, source: SourceT
     `      port: ${target.port}`,
     `      uri: ${q(uri)}`,
     `      format: json_lines`,
-    `      json_date_key: false`,
+    // A line or a Windows event carries its own time. A journal entry's is the record's.
+    ...(source === 'journald'
+      ? [`      json_date_key: ${q(JOURNAL_TIME_KEY)}`, `      json_date_format: iso8601`]
+      : [`      json_date_key: false`]),
     `      compress: gzip`,
     `      header: ${q(`Authorization Bearer ${options.token}`)}`,
     `      tls: ${target.tls ? 'on' : 'off'}`,
@@ -240,6 +279,20 @@ export function fluentBitConfig(options: FluentBitOptions): ShipperConfig {
       paths: LINUX_PATHS[source] ?? [],
     }));
     for (const input of inputs) {
+      if (input.source === 'journald') {
+        lines.push(
+          `    - name: systemd`,
+          `      tag: ${q('centinela.journald')}`,
+          `      db: ${q(`${state}/journald.db`)}`,
+          // From now on: without it the first start sends the whole journal the host keeps.
+          `      read_from_tail: on`,
+          // The parser reads journald's own field names (`_PID`, `MESSAGE`).
+          `      lowercase: off`,
+          `      strip_underscores: off`,
+          `      storage.type: filesystem`,
+        );
+        continue;
+      }
       lines.push(
         `    - name: tail`,
         `      tag: ${q(`centinela.${input.source}`)}`,
@@ -250,6 +303,14 @@ export function fluentBitConfig(options: FluentBitOptions): ShipperConfig {
         `      storage.type: filesystem`,
       );
     }
+  }
+  if (sources.includes('journald')) {
+    lines.push(
+      `  filters:`,
+      `    - name: grep`,
+      `      match: ${q('centinela.journald')}`,
+      `      exclude: ${q(JOURNAL_OWN_ENTRIES)}`,
+    );
   }
   lines.push(`  outputs:`);
   for (const source of sources) lines.push(...output(target, options, source));

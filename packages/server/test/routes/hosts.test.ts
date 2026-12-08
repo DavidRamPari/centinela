@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { createTestApp } from '../helpers/app.js';
 import { TEST_USERNAME } from '../helpers/auth.js';
 import { createTestDatabase, type TestDatabase } from '../helpers/db.js';
+import { fluentBitOwnEntries, passesFilters } from '../helpers/fluent-bit.js';
 import { MAX_ACTIVE_TOKENS, createToken } from '../../src/auth/ingest-tokens.js';
 import { hostTokenLabel, hostTokenScope } from '../../src/routes/hosts.js';
 
@@ -326,6 +327,99 @@ describe('hosts API', () => {
         eventsLast24h: 0,
         linesRejected: 0,
       });
+    });
+
+    it('adds a host that sends its systemd journal: each entry at the time the journal gave it', async () => {
+      const app01 = await addHost(
+        { ...LINUX_BODY, name: 'app-01', sources: ['journald'] },
+        'journald',
+      );
+      expect(app01.created.token).toMatchObject({ sources: ['journald'], hosts: ['app-01'] });
+      expect(app01.created.config.text).toContain('name: systemd');
+
+      // A record as Fluent Bit's systemd input and the configuration's output give it: the
+      // fields of the entry, without the journal's `__` ones, and the record's time.
+      const entry = (host: string, second: number) =>
+        JSON.stringify({
+          _TRANSPORT: 'syslog',
+          PRIORITY: '6',
+          SYSLOG_FACILITY: '4',
+          SYSLOG_IDENTIFIER: 'sshd',
+          SYSLOG_PID: '811',
+          MESSAGE: `Failed password for root from 203.0.113.45 port 4000${second} ssh2`,
+          _PID: '811',
+          _UID: '0',
+          _COMM: 'sshd',
+          _HOSTNAME: host,
+          date: `2026-11-30T14:00:0${second}.250000Z`,
+        });
+      expect(
+        await app01.send([entry('app-01', 1), entry('db-01', 2), entry('APP-01', 3)]),
+      ).toMatchObject({
+        accepted: 2,
+        rejected: 1,
+        rejections: [{ line: 2, reason: 'host not allowed for this token' }],
+      });
+      // Not the time they arrived: a backlog sent after an outage keeps its order.
+      const { rows } = await db.pool.query<{ ts: Date; action: string; outcome: string }>(
+        `SELECT ts, action, outcome FROM events WHERE source = 'journald' ORDER BY ts`,
+      );
+      expect(rows).toEqual([
+        { ts: new Date('2026-11-30T14:00:01.250Z'), action: 'ssh_login', outcome: 'failure' },
+        { ts: new Date('2026-11-30T14:00:03.250Z'), action: 'ssh_login', outcome: 'failure' },
+      ]);
+      expect(await hostNamed('app-01')).toMatchObject({ sources: ['journald'], linesRejected: 1 });
+
+      // The token is the journal's: the auth log of the same host is outside its scope.
+      await request(app)
+        .post('/api/ingest?source=linux_auth&host=app-01')
+        .set(...app01.header)
+        .type('text/plain')
+        .send('x')
+        .expect(403);
+      await db.pool.query(`DELETE FROM events WHERE source = 'journald'`);
+    });
+
+    it("gives a journal host a configuration that leaves Fluent Bit's own messages out (S14b-R01)", async () => {
+      const app01 = await addHost(
+        { ...LINUX_BODY, name: 'app-01', sources: ['journald'] },
+        'journald',
+      );
+      // After a delivery Fluent Bit writes its status and the answer's body, and as a
+      // service it writes them to the journal. Centinela takes them like any entry and
+      // answers with a body again, so sending them would make two more, every flush.
+      const own = fluentBitOwnEntries('app-01', '2026-11-30T14:00:05.250000Z');
+      const answer = await app01.send(own.map((entry) => JSON.stringify(entry)));
+      expect(answer).toMatchObject({ accepted: 2, rejected: 0 });
+      expect(JSON.stringify(answer)).not.toBe('');
+
+      // So the file tells Fluent Bit to leave its own entries out, and only those.
+      const sshd = {
+        SYSLOG_IDENTIFIER: 'sshd',
+        MESSAGE: 'Failed password for root from 203.0.113.45 port 40001 ssh2',
+        _COMM: 'sshd',
+        _EXE: '/usr/sbin/sshd',
+        _HOSTNAME: 'app-01',
+      };
+      const sent = [...own, sshd].filter((record) =>
+        passesFilters(app01.created.config.text, 'centinela.journald', record),
+      );
+      expect(sent).toEqual([sshd]);
+      await db.pool.query(`DELETE FROM events WHERE source = 'journald'`);
+    });
+
+    it('refuses a host that would send the auth log and the journal: each sign-in twice', async () => {
+      const before = await tokenCount();
+      const res = await request(app)
+        .post('/api/hosts')
+        .send({ ...LINUX_BODY, sources: ['journald', 'linux_auth'] })
+        .expect(400);
+      expect(JSON.stringify(res.body)).toContain(
+        'linux_auth and journald carry the same events: choose one',
+      );
+      expect(await hostNamed('Web-01')).toBeUndefined();
+      expect(await tokenCount()).toBe(before);
+      expect(await auditRows('host.create')).toEqual([]);
     });
 
     it('takes a Windows computer by the full name in its events, in any letter case (S14-R08)', async () => {

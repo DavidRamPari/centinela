@@ -1,6 +1,8 @@
 /**
- * Add a host (S14): its system, its name as its logs carry it, what to collect, and
- * Centinela's address as the host reaches it. The answer is a token scoped to that exact
+ * Add a host (S14): its system, what to collect, its name as its logs carry it, and
+ * Centinela's address as the host reaches it. The name is asked last of the three because
+ * it depends on the other two: a Windows event, the auth log and the journal can each name
+ * the same machine differently (S14b-R03). The answer is a token scoped to that exact
  * name and those sources and the Fluent Bit configuration that uses it, shown once, with
  * the steps to install Fluent Bit from its official page and verify it. Centinela never
  * downloads or runs an installer.
@@ -17,7 +19,7 @@ import {
   type WindowsChannel,
 } from '@centinela/shared';
 import { Download, Plus, Server } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button';
 import { CodeBlock } from '../../components/ui/CodeBlock';
@@ -27,7 +29,7 @@ import { Checkbox, Segmented, TextField } from '../../components/ui/Fields';
 import { Section } from '../../components/ui/Section';
 import { ErrorState } from '../../components/ui/States';
 import { useSingleFlight } from '../../lib/single-flight';
-import { HOST_NAME_COMMANDS, acceptableServerUrl } from './form';
+import { acceptableServerUrl, hostNameCommand, withSource } from './form';
 import { useCreateHost } from './hooks';
 
 type Invalid = 'name' | 'sources' | 'serverUrl';
@@ -71,6 +73,7 @@ function AddHostForm({
   const [channels, setChannels] = useState<WindowsChannel[]>([...WINDOWS_CHANNELS]);
   const [serverUrl, setServerUrl] = useState(defaultServerUrl);
   const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const sourcesHintId = useId();
 
   function chooseSystem(next: ShipperSystem) {
     setSystem(next);
@@ -123,24 +126,10 @@ function AddHostForm({
         value={system}
         onChange={chooseSystem}
       />
-      {/* The system comes first: how a machine names itself depends on it. */}
-      <div className="flex max-w-xl flex-col gap-1.5">
-        <TextField
-          label={t('hosts.add.name')}
-          hint={t(`hosts.add.nameHints.${system}`)}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={255}
-          spellCheck={false}
-          autoCapitalize="none"
-          autoComplete="off"
-          aria-invalid={invalid === 'name' || undefined}
-        />
-        <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
-        <CodeBlock text={HOST_NAME_COMMANDS[system]} />
-      </div>
       {system === 'linux' ? (
-        <fieldset className="flex flex-col gap-2">
+        // Ticking the journal clears the auth log and the other way round, which nothing
+        // announces: the hint that says so is read with the group, not only printed under it.
+        <fieldset className="flex flex-col gap-2" aria-describedby={sourcesHintId}>
           <legend className="mb-1 font-semibold text-fg">{t('hosts.add.sources')}</legend>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             {SHIPPER_SOURCES.linux.map((source) => (
@@ -148,10 +137,13 @@ function AddHostForm({
                 key={source}
                 label={t(`sources.${source}`)}
                 checked={sources.includes(source)}
-                onChange={(event) => setSources(toggle(sources, source, event.target.checked))}
+                onChange={(event) => setSources(withSource(sources, source, event.target.checked))}
               />
             ))}
           </div>
+          <p id={sourcesHintId} className="max-w-prose text-small text-muted">
+            {t('hosts.add.sourcesHint')}
+          </p>
         </fieldset>
       ) : (
         <fieldset className="flex flex-col gap-2">
@@ -168,6 +160,23 @@ function AddHostForm({
           </div>
         </fieldset>
       )}
+      {/* The name comes after the system and what to collect: the command under it, and
+          the name it prints, depend on both (S14b-R03). */}
+      <div className="flex max-w-xl flex-col gap-1.5">
+        <TextField
+          label={t('hosts.add.name')}
+          hint={t(`hosts.add.nameHints.${system}`)}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={255}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          aria-invalid={invalid === 'name' || undefined}
+        />
+        <p className="text-small text-muted">{t(`hosts.add.nameCommands.${system}`)}</p>
+        <CodeBlock text={hostNameCommand(system, sources)} />
+      </div>
       <TextField
         label={t('hosts.add.serverUrl')}
         hint={t('hosts.add.serverUrlHint')}

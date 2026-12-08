@@ -347,6 +347,87 @@ describe('journald: values, time and host', () => {
     ).toBe('invalid timestamp');
   });
 
+  describe("the shipper's time of the record (`date`)", () => {
+    /** An entry as Fluent Bit sends it: no journal time of its own, and the record's under `date`. */
+    const shipped = (date: unknown, fields: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        ...(JSON.parse(
+          journalEntry({
+            _SOURCE_REALTIME_TIMESTAMP: undefined,
+            __REALTIME_TIMESTAMP: undefined,
+            SYSLOG_TIMESTAMP: undefined,
+            ...fields,
+          }),
+        ) as Record<string, unknown>),
+        date,
+      });
+
+    it.each([
+      ["Fluent Bit's iso8601, to the microsecond", '2026-10-21T19:03:12.131204Z', '.131Z'],
+      ['iso8601 without a fraction', '2026-10-21T19:03:12Z', '.000Z'],
+      ['iso8601 to the nanosecond', '2026-10-21T19:03:12.131204999Z', '.131Z'],
+      ['seconds with a fraction (`double`)', 1792609392.131204, '.131Z'],
+      ['whole seconds (`epoch`)', 1792609392, '.000Z'],
+      ['milliseconds (`epoch_ms`)', 1792609392131, '.131Z'],
+    ])('reads %s', (_label, date, fraction) => {
+      expect(parse(shipped(date)).ts).toBe(`2026-10-21T19:03:12${fraction}`);
+    });
+
+    it("comes after journald's own times and before the syslog one and the receive time", () => {
+      const date = '2026-10-21T19:03:12.131204Z';
+      expect(parse(shipped(date, { _SOURCE_REALTIME_TIMESTAMP: '1792609300000000' })).ts).toBe(
+        '2026-10-21T19:01:40.000Z',
+      );
+      expect(parse(shipped(date, { __REALTIME_TIMESTAMP: '1792609300000000' })).ts).toBe(
+        '2026-10-21T19:01:40.000Z',
+      );
+      expect(parse(shipped(date, { SYSLOG_TIMESTAMP: 'Oct 21 14:00:00 ' })).ts).toBe(
+        '2026-10-21T19:03:12.131Z',
+      );
+      // A journal time that is not one does not hide it.
+      expect(parse(shipped(date, { __REALTIME_TIMESTAMP: 'soon' })).ts).toBe(
+        '2026-10-21T19:03:12.131Z',
+      );
+    });
+
+    it.each([
+      ['a time without a zone', '2026-10-21T19:03:12'],
+      ['a time with an offset', '2026-10-21T14:03:12-05:00'],
+      ['a date alone', '2026-10-21'],
+      ['a day the month does not have', '2026-02-31T19:03:12Z'],
+      ['an hour the day does not have', '2026-10-21T25:03:12Z'],
+      ['words', 'yesterday'],
+      ['an empty text', ''],
+      ['zero', 0],
+      ['a negative number', -1792609392],
+      ['a number of microseconds', 1792609392131204],
+    ])(
+      'takes %s for no time: the entry is rejected rather than given the receive time',
+      (_l, date) => {
+        expect(rejection(shipped(date))).toBe('invalid timestamp');
+      },
+    );
+
+    it('falls back on the syslog time when `date` is not a time', () => {
+      expect(parse(shipped('yesterday', { SYSLOG_TIMESTAMP: 'Oct 21 14:03:12 ' })).ts).toBe(
+        '2026-10-21T19:03:12.000Z',
+      );
+    });
+
+    it.each([
+      ['an object', { $date: 1 }],
+      ['a list', ['2026-10-21T19:03:12Z']],
+      ['true', true],
+    ])('refuses an entry whose `date` is %s', (_label, date) => {
+      expect(rejection(shipped(date))).toBe('not a journald entry (a field of an unexpected type)');
+    });
+
+    it('keeps `date` out of the fields, like every key a sender chooses', () => {
+      const event = parse(shipped('2026-10-21T19:03:12.131204Z'));
+      expect(Object.keys(event.fields)).not.toContain('date');
+    });
+  });
+
   it("takes the host from _HOSTNAME, else the request's", () => {
     expect(parse(journalEntry({})).host).toBe('host01');
     expect(parse(journalEntry({ _HOSTNAME: undefined })).host).toBe('fallback-host');

@@ -6,6 +6,7 @@
 import {
   SHIPPER_SOURCES,
   WINDOWS_CHANNELS,
+  sourcesWithSameEvents,
   type SourceType,
   type WindowsChannel,
 } from '@centinela/shared';
@@ -13,11 +14,13 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import {
+  JOURNAL_OWN_ENTRIES,
   ShipperConfigError,
   fluentBitConfig,
   parseServerUrl,
   type FluentBitOptions,
 } from '../../src/shippers/fluent-bit.js';
+import { fluentBitOwnEntries, passesFilters } from '../helpers/fluent-bit.js';
 
 const TOKEN = `cnt_${'Q'.repeat(20)}-${'z'.repeat(22)}`;
 const SERVER = 'https://siem.example.org';
@@ -56,7 +59,11 @@ const windows = (
 const entrySchema = z.record(z.string(), z.unknown());
 const fileSchema = z.object({
   service: entrySchema,
-  pipeline: z.object({ inputs: z.array(entrySchema), outputs: z.array(entrySchema) }),
+  pipeline: z.object({
+    inputs: z.array(entrySchema),
+    filters: z.array(entrySchema).optional(),
+    outputs: z.array(entrySchema),
+  }),
 });
 
 /** The file as Fluent Bit's YAML reader sees it. */
@@ -75,7 +82,10 @@ function refusal(options: FluentBitOptions): string {
 }
 
 describe('Fluent Bit configuration: snapshots', () => {
-  const linuxCases = subsets(SHIPPER_SOURCES.linux);
+  // Every choice a host can make: the auth log and the journal are one or the other.
+  const linuxCases = subsets(SHIPPER_SOURCES.linux).filter(
+    (sources) => sourcesWithSameEvents(sources) === undefined,
+  );
   const windowsCases = subsets(WINDOWS_CHANNELS);
 
   it.each(linuxCases.map((sources) => [sources.join('+'), sources] as const))(
@@ -135,6 +145,96 @@ describe('Fluent Bit configuration: what it tells Fluent Bit', () => {
       ['centinela.linux_auth', '/api/ingest?source=linux_auth&host=web-01&ack=stored'],
       ['centinela.nginx_access', '/api/ingest?source=nginx_access&host=web-01&ack=stored'],
     ]);
+  });
+
+  it('reads the systemd journal from now on, with its own field names, and sends each entry with its time', () => {
+    const file = read(fluentBitConfig(linux(['journald', 'nginx_access'])).text);
+    expect(file.pipeline.inputs).toEqual([
+      {
+        name: 'systemd',
+        tag: 'centinela.journald',
+        db: '/var/lib/fluent-bit/centinela/journald.db',
+        // Off by default in Fluent Bit: without it the first start sends the whole journal.
+        read_from_tail: 'on',
+        lowercase: 'off',
+        strip_underscores: 'off',
+        'storage.type': 'filesystem',
+      },
+      expect.objectContaining({ name: 'tail', tag: 'centinela.nginx_access' }),
+    ]);
+    const [journal, nginx] = file.pipeline.outputs;
+    expect(journal).toMatchObject({
+      match: 'centinela.journald',
+      uri: '/api/ingest?source=journald&host=web-01&ack=stored',
+      format: 'json_lines',
+      // The journal's time of an entry is the record's, not one of its fields.
+      json_date_key: 'date',
+      json_date_format: 'iso8601',
+      compress: 'gzip',
+      'tls.verify_hostname': 'on',
+    });
+    // A line carries its own time: no key is added to it.
+    expect(nginx).toMatchObject({ match: 'centinela.nginx_access', json_date_key: false });
+    expect(nginx).not.toHaveProperty('json_date_format');
+  });
+
+  it("keeps Fluent Bit's own messages out of what the journal sends (S14b-R01)", () => {
+    // Fluent Bit writes a line for every delivery, and as a service its lines go to the
+    // journal. Sent like any other entry, each delivery would make the next one, for ever.
+    const text = fluentBitConfig(linux(['journald', 'nginx_access'])).text;
+    expect(read(text).pipeline.filters).toEqual([
+      {
+        name: 'grep',
+        match: 'centinela.journald',
+        // By the program journald saw write them (`_EXE`), which no sender can set.
+        exclude: '_EXE ^/opt/fluent-bit/bin/fluent-bit',
+      },
+    ]);
+    // One key and one expression, which does not begin with `/`: Fluent Bit would read
+    // `/…/…` as an expression between slashes followed by its options.
+    expect(JOURNAL_OWN_ENTRIES).toMatch(/^_EXE \^\/[A-Za-z/-]+$/);
+    const sent = (record: Record<string, unknown>) =>
+      passesFilters(text, 'centinela.journald', record);
+    const own = fluentBitOwnEntries('web-01', '2026-11-30T14:00:05.250000Z');
+    expect(own.map(sent)).toEqual([false, false]);
+    // Also while its binary is being replaced by an upgrade, as `/proc` then names it.
+    expect(sent({ ...own[0], _EXE: '/opt/fluent-bit/bin/fluent-bit (deleted)' })).toBe(false);
+
+    // Everything else is sent: what other programs log, an entry that only calls itself
+    // Fluent Bit's (`logger -t fluent-bit`), the same name in another folder, and an entry
+    // journald could not name the program of.
+    const sshd = {
+      SYSLOG_IDENTIFIER: 'sshd',
+      MESSAGE: 'Failed password for root from 203.0.113.45 port 40001 ssh2',
+      _COMM: 'sshd',
+      _EXE: '/usr/sbin/sshd',
+    };
+    expect(sent(sshd)).toBe(true);
+    expect(sent({ ...own[0], _COMM: 'logger', _EXE: '/usr/bin/logger' })).toBe(true);
+    expect(sent({ ...own[0], _EXE: '/home/user01/opt/fluent-bit/bin/fluent-bit' })).toBe(true);
+    expect(sent({ ...sshd, _EXE: undefined })).toBe(true);
+    expect(sent({ ...sshd, _CMDLINE: '/opt/fluent-bit/bin/fluent-bit --version' })).toBe(true);
+  });
+
+  it('filters nothing where no journal is read: a log file does not hold its messages', () => {
+    for (const sources of subsets<SourceType>(['linux_auth', 'nginx_access', 'apache_access'])) {
+      expect(read(fluentBitConfig(linux(sources)).text).pipeline).not.toHaveProperty('filters');
+    }
+    for (const channels of subsets(WINDOWS_CHANNELS)) {
+      expect(read(fluentBitConfig(windows(channels)).text).pipeline).not.toHaveProperty('filters');
+    }
+  });
+
+  it('reads the auth log or the journal, never both: every sign-in would be sent twice', () => {
+    expect(refusal(linux(['linux_auth', 'journald']))).toBe(
+      'linux_auth and journald carry the same events: choose one',
+    );
+    expect(refusal(linux(['journald', 'apache_access', 'linux_auth']))).toBe(
+      'linux_auth and journald carry the same events: choose one',
+    );
+    expect(refusal(windows(['security'], { sources: ['journald'] }))).toBe(
+      'journald is not read on windows',
+    );
   });
 
   it('sends NDJSON with gzip, the token, TLS verifying the certificate and its name, and unlimited retries', () => {
@@ -275,6 +375,40 @@ describe('Fluent Bit configuration: hostile input', () => {
       refusal(linux(['linux_auth'], { serverUrl }));
     },
   );
+
+  it('refuses them for a host that reads its journal too, whose new lines hold nothing typed', () => {
+    for (const host of hostileHosts) {
+      expect(refusal(linux(['journald'], { host }))).toMatch(/host name/);
+    }
+    for (const serverUrl of hostileUrls) {
+      // Throws if the configuration is made.
+      refusal(linux(['journald', 'nginx_access'], { serverUrl }));
+    }
+    // The systemd input and the filter are the same lines whatever name, address and
+    // token were given, and the journal's output differs only where every output does.
+    const one = read(fluentBitConfig(linux(['journald'])).text).pipeline;
+    const other = read(
+      fluentBitConfig(
+        linux(['journald'], {
+          host: 'A.B-c_d',
+          serverUrl: 'https://[2001:db8::7]:8443/centinela/',
+          token: `cnt_${'x'.repeat(43)}`,
+        }),
+      ).text,
+    ).pipeline;
+    expect(other.inputs).toEqual(one.inputs);
+    expect(other.filters).toEqual(one.filters);
+    const typed = ['host', 'port', 'uri', 'header'];
+    const fixed = (output: Record<string, unknown> | undefined) =>
+      Object.entries(output ?? {}).filter(([key]) => !typed.includes(key));
+    expect(fixed(other.outputs[0])).toEqual(fixed(one.outputs[0]));
+    expect(other.outputs[0]).toMatchObject({
+      host: '2001:db8::7',
+      port: 8443,
+      uri: '/centinela/api/ingest?source=journald&host=A.B-c_d&ack=stored',
+      header: `Authorization Bearer cnt_${'x'.repeat(43)}`,
+    });
+  });
 
   it('writes an international host name the way DNS knows it', () => {
     expect(parseServerUrl('https://ñandú.example/')).toEqual({

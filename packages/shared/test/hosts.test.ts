@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALERT_RULE_TYPES,
   RULE_TYPES,
+  SHIPPER_SOURCES,
   alertSchema,
   fluentBitCommands,
   hostCreateBodySchema,
@@ -14,6 +15,8 @@ import {
   isMonitorId,
   monitorMetaSchema,
   ruleMetaSchema,
+  sameEventsMessage,
+  sourcesWithSameEvents,
 } from '../src/index.js';
 import { validAlert, validRule } from './fixtures.js';
 
@@ -53,6 +56,10 @@ describe('host schemas', () => {
       { system: 'windows', sources: ['linux_auth'], channels: ['security'] },
     ],
     ['a source twice', { sources: ['linux_auth', 'linux_auth'] }],
+    ['the auth log and the journal together', { sources: ['linux_auth', 'journald'] }],
+    ['every Linux source', { sources: [...SHIPPER_SOURCES.linux] }],
+    ['the journal on Windows', { system: 'windows', sources: ['journald'], channels: ['sysmon'] }],
+    ['Sysmon for Linux, which the journal carries', { sources: ['sysmon_linux'] }],
     ['no source', { sources: [] }],
     ['channels on Linux', { channels: ['security'] }],
     ['Windows without channels', { system: 'windows', sources: ['windows_event'] }],
@@ -61,6 +68,28 @@ describe('host schemas', () => {
     ['a server address over 2,048 characters', { serverUrl: `https://${'a'.repeat(2048)}` }],
   ])('refuse %s', (_name, change) => {
     expect(hostCreateBodySchema.safeParse({ ...linux, ...change }).success).toBe(false);
+  });
+
+  it('accept the systemd journal in place of the auth log, and say why not both', () => {
+    for (const sources of [['journald'], ['journald', 'nginx_access', 'apache_access']]) {
+      expect(hostCreateBodySchema.parse({ ...linux, sources }).sources).toEqual(sources);
+    }
+    const both = hostCreateBodySchema.safeParse({ ...linux, sources: ['journald', 'linux_auth'] });
+    expect(both.error?.issues).toEqual([
+      expect.objectContaining({
+        path: ['sources'],
+        message: 'linux_auth and journald carry the same events: choose one',
+      }),
+    ]);
+    expect(sourcesWithSameEvents(['journald', 'nginx_access', 'linux_auth'])).toEqual([
+      'linux_auth',
+      'journald',
+    ]);
+    expect(sourcesWithSameEvents(['journald', 'nginx_access'])).toBeUndefined();
+    expect(sourcesWithSameEvents([])).toBeUndefined();
+    expect(sameEventsMessage(['linux_auth', 'journald'])).toBe(
+      'linux_auth and journald carry the same events: choose one',
+    );
   });
 
   it('take a limit from a minute to a year, or null, and a note up to 1,000 characters', () => {
