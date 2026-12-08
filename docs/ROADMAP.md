@@ -65,6 +65,17 @@ Centinela does not ship its own agent. An agent is a privileged program on every
 
 **Out of this phase.** An agent of its own, AWS and other clouds (they enter when a pilot needs them), and any response action on a host.
 
+## Between phases 1 and 2 — the dashboard's design
+
+**Goal.** A dashboard an analyst can work in all day without it tiring them, and that reads as a product with a brand of its own. The look of 0.1 was chosen for a personal project (the arcade palette of S7b). It is replaced before phase 2 builds its first new screen, so that search, tuning and cases are built once, on the new design. It ships with version 0.3. The two sessions were planned after the rest and carry the next free numbers; they run here.
+
+| Session | Builds | Checked by |
+| --- | --- | --- |
+| S49 | The design contract, before any code: who looks at each screen and to decide what; the principles taken from published guidance on dense interfaces used for hours, each with its source; the brand (whether the name can be told apart from other security products, the mark, the palette of the light and dark themes, the type, and the voice of the texts in Spanish and English); and the main screens as mock-ups in at least two directions. It can run during the seven days that close phase 1 | David chooses a direction from the mock-ups; every pair of colors in use is measured against WCAG 2.2 AA; the document names each decision of S7b it replaces |
+| S50 | The design system in code (tokens and components) and every existing screen moved to it, in both themes and both languages | Each screen photographed before and after, at desktop and phone widths; automated accessibility checks on every page; someone who has not seen the new design triages an alert, investigates it and adds a host, and what slowed them down is recorded; no gate drops |
+
+**Out of these sessions.** New features: a screen changes how it looks and how it is ordered, not what it does.
+
 ## Phase 2 — storage and search at scale (0.3)
 
 **Goal.** Keep months of events from a real organization, search them in seconds, and delete or archive what is old. Measure first, change afterwards: a second storage engine enters only if the numbers ask for it.
